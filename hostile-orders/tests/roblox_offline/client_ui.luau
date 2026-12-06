@@ -282,8 +282,9 @@ end
 local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap", "TeammateMarkers",
-	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
-	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords", "RangePanel",
+	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "CampaignGuidance", "GameplayLook",
+	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords",
+	"ZombiesCombatHud", "RangePanel",
 	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses",
 }) do
 	local item = create("ModuleScript", name, client)
@@ -445,6 +446,9 @@ end
 do
 	local touch = runModule(client.TouchLayout)
 	local layout = runModule(client.ResponsiveLayout)
+	local function overlaps(a, b)
+		return a.x < b.x + b.w and a.x + a.w > b.x and a.y < b.y + b.h and a.y + a.h > b.y
+	end
 	for _, dimensions in ipairs(compactSizes) do
 		local viewport = roblox.Vector2.new(table.unpack(dimensions))
 		for _, leftHanded in ipairs({ false, true }) do
@@ -467,6 +471,37 @@ do
 							"Default touch buttons overlap at compact viewport: " .. control.key)
 					end
 					table.insert(prior, { x, y, radius })
+				end
+				local compact = layout.isCompact(viewport)
+				local zombies = layout.hud(viewport, true, false, false, leftHanded, true, not compact, options, true)
+				local ammo = { x = zombies.ammoX, y = zombies.ammoY, w = zombies.ammoWidth, h = zombies.ammoHeight }
+				local health = { x = zombies.healthX, y = zombies.healthY, w = zombies.healthWidth, h = 49 }
+				local teamWidth = math.floor(math.min(183, viewport.X * 0.29))
+				local squad = { x = if leftHanded then viewport.X - teamWidth - 12 else 12,
+					y = if viewport.Y < 265 then 111 else 124, w = teamWidth, h = 106 }
+				local obstacles = {}
+				for _, box in ipairs({ ammo, health, squad }) do
+					table.insert(obstacles, { Visible = true, Position = roblox.UDim2.fromOffset(box.x, box.y),
+						Size = roblox.UDim2.fromOffset(box.w, box.h) })
+				end
+				local badges = assert(layout.zombiesUpgrades(viewport, options, 4, obstacles), "Zombies needs room for four upgrade badges")
+				local strip = { x = badges.x, y = badges.y, w = badges.width, h = badges.height }
+				assert(strip.x >= 0 and strip.x + strip.w <= viewport.X and strip.y + strip.h <= viewport.Y)
+				assert(strip.y > viewport.Y * 0.5 + 12, "Zombie upgrades must clear the center of aim.")
+				for _, box in ipairs({ ammo, health, squad }) do
+					assert(not overlaps(strip, box), "Zombies upgrade badges must clear the ammo, health, and squad panels.")
+				end
+				if compact then
+					assert(ammo.y == 8 and ammo.h == 49, "Compact Zombies must fit equipment inside the corner ammo card.")
+					assert(not overlaps(ammo, health) and not overlaps(ammo, squad))
+					assert(ammo.x + ammo.w <= zombies.clockX or ammo.x >= zombies.clockX + zombies.clockWidth,
+						"Mirrored compact ammo must keep the Zombies round header clear.")
+				end
+				for _, bounds in ipairs(prior) do
+					local x, y, radius = bounds[1], bounds[2], bounds[3]
+					local button = { x = x - radius, y = y - radius, w = radius * 2, h = radius * 2 }
+					assert(not overlaps(strip, button), "Zombies upgrade badges must not cover touch actions.")
+					assert(not overlaps(ammo, button), "Zombies equipment must not cover touch actions.")
 				end
 			end
 		end
@@ -1199,16 +1234,89 @@ click("UseWeapon")
 click("Gunsmith1")
 assert(find("GunsmithPreview") and find("HostileOrdersWeapon"))
 assert(find("TestInRange"), "Gunsmith did not provide a firing-range shortcut")
-click("Category1")
-click("Attachment1")
-assert(find("AttachmentOptics"), "Gunsmith preview should create the selected optic geometry")
+do
+	local lastProfileCall = profile.LastAction
+	local previousInput = service.UserInputService.PreferredInput
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	click("Category1")
+	click("Attachment1")
+	assert(find("AttachmentOptics") and find("AttachmentPreviewName").Text == "Reflex")
+	assert(find("GunsmithRatingaccuracy").Text:find("75 → 80", 1, true))
+	assert(find("GunsmithRatinghandling").Text:find("68 → 65", 1, true))
+	assert(find("ApplyAttachment").Active and profile.LastAction == lastProfileCall)
+	auditMenu("Touch gunsmith comparison")
+	click("Back")
+	assert(not find("AttachmentOptics") and find("GunsmithRatingaccuracy").Text:find("75 → 75", 1, true),
+		"Leaving a preview should not change the draft")
+	click("Category1")
+	click("Attachment1")
+	click("ApplyAttachment")
+	assert(find("AttachmentOptics") and find("ApplyAttachment").Text == "CURRENT FIT")
+	assert(profile.LastAction == lastProfileCall, "Equipping into a draft must not write to the profile")
+	local arsenal = runModule(shared.Arsenal)
+	local primary = arsenal.getWeapon("weapon.ar.01")
+	local weaponProgress = profile.State.weaponProgressById[primary.id]
+	local originalLevel = weaponProgress.level
+	weaponProgress.level = 1
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	local locked = find("Attachment2")
+	locked.SelectionGained:Fire()
+	local required = arsenal.getAttachmentUnlockRank(primary.id, primary.compatibleAttachmentIds[2])
+	assert(find("AttachmentPreviewName").Text == "Holographic"
+		and find("ApplyAttachment").Text == "WEAPON LEVEL " .. required and not find("ApplyAttachment").Active)
+	assert(find("GunsmithRatingrange").Text:find("65 → 70", 1, true) and find("GunsmithRatingaccuracy").Text:find("80 → 75", 1, true),
+		"Replacement preview must compare against the currently fitted attachment")
+	assert(locked.NextSelectionLeft == find("ApplyAttachment") and find("ApplyAttachment").NextSelectionRight == locked)
+	click("ApplyAttachment")
+	weaponProgress.level = originalLevel
+	click("RemoveAttachment")
+	assert(find("ApplyAttachment").Text == "REMOVE ATTACHMENT")
+	assert(find("GunsmithRatingaccuracy").Text:find("80 → 75", 1, true))
+	service.UserInputService.PreferredInput = previousInput
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+end
 click("Back")
 click("Back")
 click("SaveClass")
 assert(#profile.State.customLoadouts["1"].attachments["weapon.ar.01"] == 1)
+assert(profile.State.customLoadouts["1"].attachments["weapon.ar.01"][1] == "attachment.optics.01")
 click("SelectCustom")
 action("Class", "class.custom.1")
 click("Back")
+do
+	local record = table.clone(profile.State.customLoadouts["1"])
+	local original = profile.State.customLoadouts["5"]
+	record.attachments = { ["weapon.ar.01"] = {
+		"attachment.optics.01", "attachment.muzzles.01", "attachment.barrels.01", "attachment.underbarrels.01", "attachment.magazines.03",
+	} }
+	profile.State.customLoadouts["5"] = record
+	click("Custom5")
+	click("Gunsmith1")
+	click("Category6")
+	local arsenal = runModule(shared.Arsenal)
+	local weapon = arsenal.getWeapon("weapon.ar.01")
+	local stockIndex = table.find(weapon.compatibleAttachmentIds, "attachment.stocks.01")
+	assert(stockIndex)
+	click("Attachment" .. stockIndex)
+	assert(find("ApplyAttachment").Text == "REMOVE ONE FIRST" and not find("ApplyAttachment").Active)
+	assert(find("GunsmithMagazineReload").Text:find("Mag 35 → 35", 1, true), "A full preview must not silently discard the fitted magazine")
+	click("Back")
+	click("Category5")
+	click("Attachment" .. table.find(weapon.compatibleAttachmentIds, "attachment.magazines.04"))
+	assert(find("ApplyAttachment").Active and find("GunsmithMagazineReload").Text:find("Mag 35 → 39", 1, true),
+		"A same-category replacement can preview and apply with all five slots in use")
+	click("ApplyAttachment")
+	assert(find("GunsmithMagazineReload").Text:find("Mag 39 → 39", 1, true))
+	click("RemoveAttachment")
+	click("ApplyAttachment")
+	assert(find("GunsmithMagazineReload").Text:find("Mag 30 → 30", 1, true) and #record.attachments[weapon.id] == 5)
+	click("Back")
+	click("Back")
+	click("Back")
+	profile.State.customLoadouts["5"] = original
+end
 click("Back")
 click("Barracks")
 auditMenu("Barracks")
@@ -1824,6 +1932,39 @@ frame()
 local survivorRow = assert(find("Survivor1"))
 assert(find("SurvivalTeam").Visible and survivorRow:FindFirstChild("SurvivorCondition").Text == "READY")
 assert(string.find(find("ActivityNotice").Text, "1/2 ready", 1, true) and string.find(find("ActivityNotice").Text, "10s", 1, true))
+do
+	local kit = player.Character
+	kit:SetAttribute("ZombiesLethalCharges", 2)
+	kit:SetAttribute("ZombiesTacticalCharges", 1)
+	kit:SetAttribute("ZombiesUpgradeMask", 39) -- Trauma, Recovery, Handling, Supply
+	frame()
+	local readout = assert(find("EquipmentReadout"))
+	assert(readout.Visible and find("LethalName").Text == "Frag Grenade" and find("TacticalName").Text == "Flashbang")
+	assert(find("LethalCount").Text == "2" and find("TacticalCount").Text == "1")
+	assert(find("LethalHint").Visible and find("LethalHint").Text == "RB" and find("TacticalHint").Text == "LB")
+	local upgrades = assert(find("ZombiesSurvivalUpgrades"))
+	assert(upgrades.Visible and upgrades:FindFirstChild("supply_harness").Visible and upgrades:FindFirstChild("trauma_kit").Visible)
+	assert(upgrades:FindFirstChild("rapid_recovery").Visible and upgrades:FindFirstChild("quick_handling").Visible)
+	assert(not upgrades:FindFirstChild("endurance").Visible)
+	local originalInput = service.UserInputService.PreferredInput
+	local safe, hud = assert(find("Screen")), assert(find("MatchHud"))
+	local previousSafe, previousHud = safe.AbsoluteSize, hud.AbsoluteSize
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	safe.AbsoluteSize, hud.AbsoluteSize = roblox.Vector2.new(480, 224), roblox.Vector2.new(480, 224)
+	kit:SetAttribute("ZombiesLethalCharges", 0)
+	kit:SetAttribute("ZombiesTacticalCharges", 2)
+	kit:SetAttribute("ZombiesUpgradeMask", 24) -- Endurance and Team Medic
+	frame()
+	assert(not readout.Visible and find("ZombiesEquipmentCompact").Visible)
+	assert(find("ZombiesFragCount").Text == "FRAG 0" and find("ZombiesFlashCount").Text == "FLASH 2")
+	assert(upgrades.Visible and upgrades:FindFirstChild("endurance").Visible and upgrades:FindFirstChild("team_medic").Visible)
+	assert(not upgrades:FindFirstChild("trauma_kit").Visible and not upgrades:FindFirstChild("supply_harness").Visible)
+	safe.AbsoluteSize, hud.AbsoluteSize = previousSafe, previousHud
+	service.UserInputService.PreferredInput = originalInput
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+end
 player:SetAttribute("ZombiesLateJoinOpen", true)
 player:SetAttribute("ZombiesOpenSeats", 2)
 input("Pause")
@@ -1847,6 +1988,7 @@ player:SetAttribute("ZombiesBleedoutEndsAt", time + 23)
 player:SetAttribute("ZombiesRemaining", 99)
 frame()
 assert(not cover.Enabled and find("SurvivalTeam").Visible and not find("ActivityPrimary"), "Co-op downed state preserves the active world HUD.")
+assert(not find("ZombiesSurvivalUpgrades").Visible and not find("EquipmentReadout").Visible, "Downed Zombies players must not see the live equipment HUD.")
 assert(string.find(find("ActivityNotice").Text, "Bleedout 23s", 1, true) and not find("ZombiesReviveTrack").Visible)
 player:SetAttribute("ZombiesReviveRole", "Receiving")
 player:SetAttribute("ZombiesReviveStartedAt", time - 1)
@@ -1938,6 +2080,7 @@ action("ZombiesExtraction", false)
 player:SetAttribute("ZombiesActive", false)
 partner:SetAttribute("ZombiesActive", false)
 frame()
+assert(not find("ZombiesSurvivalUpgrades").Visible and not find("ZombiesEquipmentCompact").Visible)
 click("ComingSoon")
 click("CampaignMenu")
 auditMenu("Campaign")
@@ -1977,9 +2120,80 @@ assert(world.CurrentCamera.CFrame.Position.X > 0 and world.CurrentCamera.CFrame.
 click("ActivityPrimary")
 action("CampaignSkip")
 player:SetAttribute("CampaignPhase", "Gameplay")
+player:SetAttribute("CampaignCameraActive", false)
 frame()
 assert(world.CurrentCamera.CameraType == roblox.Enum.CameraType.Custom)
 assert(cover.Enabled and cover.Reticle.Visible)
+do
+	local camera = world.CurrentCamera
+	local originalCamera = camera.CFrame
+	local previousInput = service.UserInputService.PreferredInput
+	local hud = assert(find("MatchHud"))
+	local viewport = hud.AbsoluteSize
+	local marker = assert(find("CampaignWaypointMarker"))
+	local notice = assert(find("ActivityNotice"))
+	local projected = roblox.Vector3.new(300, 170, 30)
+	local onScreen = true
+	function camera:WorldToScreenPoint()
+		return projected, onScreen
+	end
+	local origin = rootPart.Position
+	camera.CFrame = roblox.CFrame.new(origin)
+	player:SetAttribute("CampaignObjective", "Recover the dispatch records")
+	player:SetAttribute("CampaignWaypoint", origin + roblox.Vector3.new(0, 0, -30))
+	player:SetAttribute("CampaignWaypointLabel", "Dispatch Office")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+	assert(marker.Visible and marker.Plate.Visible and find("CampaignWaypointLabel").Text:find("Dispatch Office", 1, true))
+	assert(find("CampaignWaypointLabel").Text:find("30 studs", 1, true))
+	input("Pause")
+	assert(not marker.Visible)
+	click("Resume")
+	assert(marker.Visible)
+	onScreen = false
+	player:SetAttribute("CampaignWaypoint", origin + roblox.Vector3.new(40, 0, -30))
+	frame()
+	assert(not marker.Visible and notice.Text:find("Turn right", 1, true) and notice.Text:find("50 studs", 1, true))
+	player:SetAttribute("CampaignWaypoint", origin + roblox.Vector3.new(0, 0, 40))
+	frame()
+	assert(not marker.Visible and notice.Text:find("Turn around", 1, true))
+	onScreen = true
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	hud.AbsoluteSize = roblox.Vector2.new(480, 224)
+	projected = roblox.Vector3.new(215, 135, 30)
+	local touchBounds = {}
+	for _, button in ipairs(find("TouchActions"):GetChildren()) do
+		if button:IsA("GuiButton") then
+			touchBounds[button] = { button.AbsolutePosition, button.AbsoluteSize }
+			button.AbsolutePosition = roblox.Vector2.new(402, 155)
+			button.AbsoluteSize = roblox.Vector2.new(40, 40)
+		end
+	end
+	frame()
+	frame()
+	assert(marker.Visible and not marker.Plate.Visible and notice.Text:find("Dispatch Office", 1, true),
+		"Android should show a clear diamond and put the waypoint text in the objective band")
+	find("TouchFIRE").AbsolutePosition = roblox.Vector2.new(200, 120)
+	frame()
+	assert(not marker.Visible and notice.Text:find("Dispatch Office", 1, true), "A custom touch button should hide the overlapping diamond")
+	for button, bounds in pairs(touchBounds) do
+		button.AbsolutePosition, button.AbsoluteSize = bounds[1], bounds[2]
+	end
+	hud.AbsoluteSize = viewport
+	player:SetAttribute("CampaignPhase", "Ending")
+	frame()
+	assert(not marker.Visible and not notice.Visible)
+	player:SetAttribute("CampaignWaypoint", nil)
+	player:SetAttribute("CampaignWaypointLabel", nil)
+	player:SetAttribute("CampaignPhase", "Gameplay")
+	camera.WorldToScreenPoint = nil
+	camera.CFrame = originalCamera
+	service.UserInputService.PreferredInput = previousInput
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+end
 do
 	local previousInput = service.UserInputService.PreferredInput
 	player:SetAttribute("CampaignTitle", "Contract Day")

@@ -9,6 +9,10 @@ local categoryNames = {
 	pistol = "Pistols", launcher = "Launchers", melee = "Melee",
 	["rear-grips"] = "Rear grips",
 }
+local ratingFields = {
+	{ "damage", "Damage" }, { "fireRate", "Fire rate" }, { "accuracy", "Accuracy" }, { "range", "Range" },
+	{ "control", "Control" }, { "mobility", "Mobility" }, { "handling", "Handling" }, { "reload", "Reload" },
+}
 
 local function titleCase(value)
 	return categoryNames[value] or string.upper(string.sub(value, 1, 1)) .. string.sub(value, 2)
@@ -380,22 +384,38 @@ function Loadouts.open(page, context)
 		local selected = draft.attachments[attachmentWeapon] or {}
 		local stats = arsenal.getWeaponStats(attachmentWeapon, selected)
 		local record = profile.weaponProgressById[attachmentWeapon] or {}
+		local comparing = screen == "AttachmentCategory"
 		label(weapon.displayName, 0, 0, 313, 34, 24, Color.Text, true)
 		label(string.format("Weapon level %d   •   %d / %d attachments", record.level or 1, #selected, arsenal.MaximumAttachments), 0, 39, 320, 23, 14, Color.Muted)
-		local view = ModelPreview.mount(content, "GunsmithPreview", UDim2.fromOffset(0, 67), UDim2.fromOffset(318, 130))
+		local view = ModelPreview.mount(content, "GunsmithPreview", UDim2.fromOffset(0, 67), UDim2.fromOffset(318, 107))
 		local finish = camouflageSelected(weapon.id)
 		showWeapon(view, weapon, selected, finish)
-		local ratings = { "damage", "fireRate", "accuracy", "range", "control", "mobility", "handling", "reload" }
-		for index, key in ipairs(ratings) do
-			local value = stats.ratings[key] or weapon.ratings[key]
-			if value then
-				local caption = key == "fireRate" and "Fire rate" or titleCase(key)
+		local comparison = label(if comparing then "DRAFT → PREVIEW" else "BASE → DRAFT", 0, 177, 318, 22, 13, Color.Muted, true)
+		comparison.Name = "GunsmithComparison"
+		local ratings = {}
+		for index, field in ipairs(ratingFields) do
+			local key, caption = table.unpack(field)
+			if weapon.ratings[key] then
 				local x = index > 4 and 162 or 0
-				local y = 201 + ((index - 1) % 4) * 21
-				label(string.format("%s   %d → %d", caption, weapon.ratings[key], value), x, y, 154, 20, 12, Color.Text)
+				local y = 200 + ((index - 1) % 4) * 19
+				local row = label("", x, y, 154, 19, 12, Color.Text)
+				row.Name = "GunsmithRating" .. key
+				ratings[key] = { label = row, caption = caption }
 			end
 		end
-		local list = Presentation.scroller(content, "AttachmentChoices", UDim2.fromOffset(329, 0), UDim2.fromOffset(495, 276))
+		local handling = label("", 0, 277, 318, 17, 12, Color.Muted, true)
+		handling.Name = "GunsmithMagazineReload"
+		local function compare(before, after)
+			for key, row in pairs(ratings) do
+				local from, to = before.ratings[key], after.ratings[key]
+				row.label.Text = string.format("%s   %d → %d", row.caption, from, to)
+				row.label.TextColor3 = if to > from then Color.Accent elseif to < from then Color.Warning else Color.Text
+			end
+			handling.Text = if weapon.capacity > 0 then string.format("Mag %d → %d  •  Reload %.2fs → %.2fs",
+				before.capacity, after.capacity, before.reloadDuration, after.reloadDuration) else ""
+		end
+		compare(if comparing then stats else weapon, stats)
+		local list = Presentation.scroller(content, "AttachmentChoices", UDim2.fromOffset(329, 0), UDim2.fromOffset(495, if comparing then 228 else 276))
 		local first
 		local byCategory = {}
 		for _, id in ipairs(selected) do
@@ -419,35 +439,64 @@ function Loadouts.open(page, context)
 				first = first or option
 			end
 		else
-			first = Presentation.listButton(list, "RemoveAttachment", "No " .. string.lower(titleCase(attachmentCategory)), function()
-				if context.canEdit and not context.canEdit() then
-					setStatus("Class editing is available between matches.")
+			local equipped = byCategory[attachmentCategory]
+			local equippedId = equipped and equipped.id
+			local fitted, canApply
+			local previewed
+			local previewName = label("", 329, 235, 278, 42, 15, Color.Text, true)
+			previewName.Name = "AttachmentPreviewName"
+			local apply = button("ApplyAttachment", "EQUIP", 613, 235, 211, 44, function()
+				if not canApply or (context.canEdit and not context.canEdit()) then
 					return
 				end
-				local equipped = byCategory[attachmentCategory]
-				if equipped then
-					table.remove(selected, table.find(selected, equipped.id))
-					draft.attachments[attachmentWeapon] = selected
-					setStatus("Unsaved changes")
-				end
+				draft.attachments[attachmentWeapon] = fitted
+				setStatus("Unsaved changes")
 				render()
-			end, 0)
-			local function previewAttachment(id)
-				local fitted = {}
-				for _, current in ipairs(selected) do
-					local item = arsenal.getAttachment(current)
-					if item.category ~= attachmentCategory and #fitted < arsenal.MaximumAttachments - (id and 1 or 0) then
-						table.insert(fitted, current)
+			end)
+			local function previewAttachment(id, option)
+				local attachment = id and arsenal.getAttachment(id)
+				local required = id and arsenal.getAttachmentUnlockRank(weapon.id, id) or 1
+				local full = id ~= nil and not equipped and #selected >= arsenal.MaximumAttachments
+				local locked = (record.level or 1) < required
+				local editable = context.canEdit == nil or context.canEdit()
+				fitted = table.clone(selected)
+				if not full and id ~= equippedId then
+					if equippedId then
+						table.remove(fitted, table.find(fitted, equippedId))
+					end
+					if id then
+						table.insert(fitted, id)
 					end
 				end
-				if id then
-					table.insert(fitted, id)
+				canApply = editable and not full and not locked and id ~= equippedId
+				apply.Active = canApply
+				apply.TextTransparency = if canApply then 0 else 0.28
+				apply.Text = if id == equippedId then "CURRENT FIT"
+					elseif not editable then "BETWEEN MATCHES"
+					elseif full then "REMOVE ONE FIRST"
+					elseif locked then "WEAPON LEVEL " .. required
+					elseif id then "EQUIP IN DRAFT" else "REMOVE ATTACHMENT"
+				apply.NextSelectionRight = option
+				if previewed then
+					previewed.TextColor3 = Color.Text
 				end
+				previewed = option
+				option.TextColor3 = Color.Accent
+				previewName.Text = attachment and attachment.displayName or ("No " .. string.lower(titleCase(attachmentCategory)))
+				compare(stats, arsenal.getWeaponStats(weapon.id, fitted))
 				showWeapon(view, weapon, fitted, finish)
 			end
-			watchPreview(first, function()
-				previewAttachment(nil)
-			end)
+			local function addOption(name, text, id, order)
+				local option
+				local function show()
+					previewAttachment(id, option)
+				end
+				option = Presentation.listButton(list, name, text, show, order)
+				option.NextSelectionLeft = apply
+				watchPreview(option, show)
+				return option
+			end
+			first = addOption("RemoveAttachment", "No " .. string.lower(titleCase(attachmentCategory)), nil, 0)
 			local compatible = 0
 			for index, id in ipairs(weapon.compatibleAttachmentIds) do
 				local attachment = arsenal.getAttachment(id)
@@ -455,38 +504,18 @@ function Loadouts.open(page, context)
 					compatible += 1
 					local required = arsenal.getAttachmentUnlockRank(weapon.id, id)
 					local labelText = attachment.displayName
-					local selectedInCategory = byCategory[attachmentCategory]
-					if selectedInCategory and selectedInCategory.id == id then
+					if equippedId == id then
 						labelText ..= "   •   Equipped"
 					elseif (record.level or 1) < required then
 						labelText ..= "   •   Weapon level " .. required
-					else
-						local boost = attachment.capacityBonus > 0 and (math.round(attachment.capacityBonus * 100) .. "%") or attachment.improvementPoints
-						labelText ..= string.format("   •   +%s %s / −%d %s", tostring(boost), attachment.improvement, attachment.tradeOffPoints, attachment.tradeOff)
 					end
-					local choice = Presentation.listButton(list, "Attachment" .. index, labelText, function()
-						previewAttachment(id)
-						if context.canEdit and not context.canEdit() then
-							setStatus("Class editing is available between matches.")
-						elseif (record.level or 1) < required then
-							setStatus("Requires weapon level " .. required .. ".")
-						elseif not selectedInCategory and #selected >= arsenal.MaximumAttachments then
-							setStatus("Remove an attachment before equipping another.")
-						else
-							if selectedInCategory then
-								table.remove(selected, table.find(selected, selectedInCategory.id))
-							end
-							table.insert(selected, id)
-							draft.attachments[attachmentWeapon] = selected
-							setStatus("Unsaved changes")
-							render()
-						end
-					end, index)
-					watchPreview(choice, function()
-						previewAttachment(id)
-					end)
+					local option = addOption("Attachment" .. index, labelText, id, index)
+					if equippedId == id then
+						first = option
+					end
 				end
 			end
+			previewAttachment(equippedId, first)
 			if compatible == 0 then
 				setStatus("This weapon has no compatible attachments in this category.")
 			end
@@ -743,7 +772,9 @@ function Loadouts.open(page, context)
 		else
 			screen = "Edit"
 		end
-		status = profile and profile.savePending and "Changes are awaiting save" or ""
+		if status ~= "Unsaved changes" or (screen ~= "Edit" and screen ~= "Gunsmith") then
+			status = profile and profile.savePending and "Changes are awaiting save" or ""
+		end
 		render()
 	end
 

@@ -316,6 +316,7 @@ local function spawn(player)
 end
 local function disconnect(player)
 	players.PlayerRemoving:Fire(player)
+	assert(player:GetAttribute("CampaignWaypoint") == nil and player:GetAttribute("CampaignWaypointLabel") == nil)
 	if player.Character then
 		assert(not player.Character.PrimaryPart.Anchored, "Campaign cleanup left the avatar anchored")
 		player.Character:Destroy()
@@ -357,6 +358,16 @@ local function checkPhase(player, phase, checkpoint)
 	assert(player:GetAttribute("CampaignPhase") == phase, "Expected phase " .. phase)
 	assert(player:GetAttribute("CampaignCheckpoint") == checkpoint, "Expected " .. checkpoint)
 	assert(Campaign.isPlaying(player) == (phase == "Gameplay"))
+	if phase == "Gameplay" then
+		assert(typeof(player:GetAttribute("CampaignWaypoint")) == "Vector3" and type(player:GetAttribute("CampaignWaypointLabel")) == "string")
+	else
+		assert(player:GetAttribute("CampaignWaypoint") == nil and player:GetAttribute("CampaignWaypointLabel") == nil)
+	end
+end
+
+local function checkWaypoint(player, prompt)
+	assert(prompt and (player:GetAttribute("CampaignWaypoint") - prompt.Parent.Position).Magnitude < 0.001,
+		"The current objective must point to the required interaction.")
 end
 
 local owner = newPlayer(31)
@@ -432,21 +443,29 @@ for number, mission in Catalog.Missions do
 		end
 
 		if objective.interactions then
+			checkWaypoint(owner, findPrompt(owner, "Copy record", mission.evidence[1].title))
 			local recordA = perform(owner, "Copy record", mission.evidence[1].title)
 			assert(owner:GetAttribute("CampaignObjective"):find("1/3", 1, true))
+			checkWaypoint(owner, findPrompt(owner, "Copy record", mission.evidence[2].title))
 			recordA.Triggered:Fire(owner)
 			checkPhase(owner, "Gameplay", mission.checkpoints[index])
 			assert(Campaign.retry(owner))
 			spawn(owner)
 			restarted += 1
-			assert(findPrompt(owner, "Copy record", mission.evidence[1].title))
+			checkWaypoint(owner, findPrompt(owner, "Copy record", mission.evidence[1].title))
+			perform(owner, "Copy record", mission.evidence[1].title)
 			perform(owner, "Collect evidence", mission.evidence[1].title)
-			for _, record in mission.evidence do
+			assert(owner:GetAttribute("CampaignObjective"):find("1/3", 1, true), "Optional evidence must leave the displayed terminal count intact")
+			for recordIndex = 2, #mission.evidence do
+				local record = mission.evidence[recordIndex]
+				checkWaypoint(owner, findPrompt(owner, "Copy record", record.title))
 				perform(owner, "Copy record", record.title)
 			end
 		elseif objective.kind == "escort" then
+			checkWaypoint(owner, findPrompt(owner, "Start escort"))
 			perform(owner, "Start escort")
 			local safe = assert(findPrompt(owner, "Finish escort"))
+			checkWaypoint(owner, safe)
 			goTo(owner, safe)
 			safe.Triggered:Fire(owner)
 			checkPhase(owner, "Gameplay", mission.checkpoints[index])
@@ -462,7 +481,11 @@ for number, mission in Catalog.Missions do
 			advance(6)
 			perform(owner, "Finish escort")
 		elseif objective.kind == "defend" or objective.kind == "survive" then
+			local starter = assert(findPrompt(owner, "Begin"))
+			checkWaypoint(owner, starter)
+			local startPosition = starter.Parent.Position
 			perform(owner, "Begin")
+			assert((owner:GetAttribute("CampaignWaypoint") - startPosition).Magnitude >= 9, "An active encounter must guide players to its area")
 			local combatants = {}
 			for _, item in stageFor(owner):GetChildren() do
 				if item:IsA("Model") and item.Name == "Opposing guard" then
@@ -501,6 +524,7 @@ for number, mission in Catalog.Missions do
 				elseif objective.kind == "interact" then "Operate"
 				else "Regroup"
 			local prompt = assert(findPrompt(owner, action, objective.prompt))
+			checkWaypoint(owner, prompt)
 			if number == 1 and index == 1 then
 				local old = owner.Character:GetPivot()
 				owner.Character:PivotTo(CFrame.new(prompt.Parent.Position + Vector3.new(0, 10, 80)))
@@ -538,6 +562,7 @@ for number, mission in Catalog.Missions do
 			spawn(owner)
 			restarted += 1
 			checkPhase(owner, "Gameplay", saved)
+			checkWaypoint(owner, findPrompt(owner, "Start escort"))
 		elseif number == 5 and index == 1 then
 			assert(Campaign.setDifficulty(owner, "Veteran"))
 			assert(owner:GetAttribute("CampaignDifficulty") == "Veteran" and stored[31].checkpoint.difficulty == "Veteran")

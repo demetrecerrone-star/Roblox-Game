@@ -178,6 +178,15 @@ local function syncHealth(run, player)
 	end
 	avatar:SetAttribute("LethalReady", participant.lethal > 0)
 	avatar:SetAttribute("TacticalReady", participant.tactical > 0)
+	attribute(avatar, "LethalCharges", participant.lethal)
+	attribute(avatar, "TacticalCharges", participant.tactical)
+	local upgradeMask = 0
+	for index, upgrade in ipairs(Catalog.Upgrades) do
+		if participant.upgrades[upgrade.id] then
+			upgradeMask = bit32.bor(upgradeMask, bit32.lshift(1, index - 1))
+		end
+	end
+	attribute(avatar, "UpgradeMask", upgradeMask)
 	avatar:SetAttribute("perk.quick-hands", participant.upgrades.quick_handling == true)
 	avatar:SetAttribute("perk.fleetfoot", participant.upgrades.endurance == true)
 	local root = avatar:FindFirstChild("HumanoidRootPart")
@@ -449,6 +458,7 @@ local function populateStations(run)
 		local station = Maps.makeStation(map, zone, upgrade.name, upgradeOffsets[(index - 1) % #upgradeOffsets + 1])
 		addPrompt(run, station, upgrade.name, "Buy  " .. upgrade.price, function(player)
 			if Session.buySurvivalUpgrade(session, player.UserId, upgrade.id) then
+				syncHealth(run, player)
 				status(run, upgrade.name .. " equipped", player)
 			else
 				status(run, "Check power, credits and your four-upgrade limit.", player)

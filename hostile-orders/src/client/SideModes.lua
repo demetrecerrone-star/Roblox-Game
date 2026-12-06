@@ -1,5 +1,6 @@
 local Presentation = require(script.Parent.Presentation)
 local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
+local CampaignGuidance = require(script.Parent.CampaignGuidance)
 local Color = Presentation.Color
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -585,6 +586,7 @@ function SideModes.mountHud(parent, player, lobby, screen)
 	notice.TextXAlignment = Enum.TextXAlignment.Center
 	notice.TextWrapped = true
 	notice.Visible = false
+	local updateCampaignGuidance = CampaignGuidance.mount(parent, player)
 
 	local team = Presentation.frame(parent, "SurvivalTeam", UDim2.fromOffset(15, 119), UDim2.fromOffset(183, 117), Color.Background, 0.18)
 	Presentation.stroke(team)
@@ -728,6 +730,7 @@ function SideModes.mountHud(parent, player, lobby, screen)
 	end
 
 	return function(mode)
+		local campaignHint = updateCampaignGuidance(mode == "Campaign")
 		notice.Visible = mode ~= nil
 		ready.Visible = false
 		stay.Visible = false
@@ -842,6 +845,9 @@ function SideModes.mountHud(parent, player, lobby, screen)
 			notice.Position, notice.Size = UDim2.fromOffset(x, 61), UDim2.fromOffset(width, 44)
 			notice.TextColor3 = Color.Text
 			notice.Text = player:GetAttribute("CampaignObjective") or ""
+			if campaignHint then
+				notice.Text ..= "\n" .. campaignHint
+			end
 		end
 	end, tryAction, function()
 		return SideModes.active(player) == "Zombies" and tryVote(false)

@@ -178,9 +178,11 @@ avatar:PivotTo(service.getSpawn(owner))
 service.bindCharacter(owner, avatar)
 assert(humanoid.Health == 150 and humanoid.MaxHealth == 150)
 assert(avatar:GetAttribute("LethalReady") and avatar:GetAttribute("TacticalReady"))
+assert(avatar:GetAttribute("ZombiesLethalCharges") == 1 and avatar:GetAttribute("ZombiesTacticalCharges") == 1)
+assert(avatar:GetAttribute("ZombiesUpgradeMask") == 0)
 assert(service.useEquipment(owner, "Tactical", roblox.Vector3.new(0, 0, -1)))
 assert(not service.useEquipment(owner, "Tactical", roblox.Vector3.new(0, 0, -1)))
-assert(not avatar:GetAttribute("TacticalReady"))
+assert(not avatar:GetAttribute("TacticalReady") and avatar:GetAttribute("ZombiesTacticalCharges") == 0)
 
 local arena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
 assert(arena.PersistentPlayers[owner])
@@ -752,10 +754,62 @@ for mapIndex, map in Catalog.Maps do
 	assert(assert(read(teammate, "archive")).maps[mapIndex].unlocked)
 	assert(rewards[reader.UserId][map.rewardId].zombiesXP == 1000 and rewards[teammate.UserId][map.rewardId].zombiesXP == 1000)
 
+	if mapIndex == 1 then
+		local avatar = reader.Character
+		local supplyBit = bit32.lshift(1, table.find(Catalog.Upgrades, Catalog.UpgradeById.supply_harness) - 1)
+		usePrompt(stations, "Supply Harness", reader, true)
+		assert(avatar:GetAttribute("ZombiesUpgradeMask") == supplyBit and avatar:GetAttribute("ZombiesLethalCharges") == 2
+			and avatar:GetAttribute("ZombiesTacticalCharges") == 2, "a real powered upgrade must publish both extra charges")
+		assert(teammate.Character:GetAttribute("ZombiesUpgradeMask") == 0
+			and teammate.Character:GetAttribute("ZombiesTacticalCharges") == 1, "upgrades and charges stay on the buyer")
+		local head = instance("Part")
+		head.Name, head.Parent, head.Position = "Head", avatar, avatar.Root.Position
+		local aim = roblox.Vector3.new(0, 1, 0)
+		assert(service.useEquipment(reader, "Lethal", aim))
+		assert(avatar:GetAttribute("ZombiesLethalCharges") == 1 and avatar:GetAttribute("LethalReady"))
+		assert(service.useEquipment(reader, "Lethal", aim))
+		assert(avatar:GetAttribute("ZombiesLethalCharges") == 0 and not avatar:GetAttribute("LethalReady"))
+		assert(not service.useEquipment(reader, "Lethal", aim), "an empty slot cannot spend twice")
+		assert(service.useEquipment(reader, "Tactical", aim) and avatar:GetAttribute("ZombiesTacticalCharges") == 1)
+		usePrompt(stations, "Equipment Supply", reader, true)
+		assert(avatar:GetAttribute("ZombiesLethalCharges") == 2 and avatar:GetAttribute("ZombiesTacticalCharges") == 2)
+
+		assert(service.ready(reader) and service.ready(teammate))
+		advance(0.6)
+		local enemy = assert(findInfected(storyArena))
+		local position = enemy:GetPivot().Position
+		avatar.Root.Position = position + roblox.Vector3.new(0, 0, 1)
+		teammate.Character.Root.Position = position + roblox.Vector3.new(0, 0, 4)
+		damageNext = avatar.Root.Position
+		advance(0.2)
+		advance(0.2)
+		assert(reader:GetAttribute("ZombiesState") == "Downed" and avatar:GetAttribute("ZombiesUpgradeMask") == supplyBit)
+		local revivePrompt = assert(avatar.Root:FindFirstChild("ZombiesRevive"))
+		revivePrompt.PromptButtonHoldBegan:Fire(teammate)
+		advance(Catalog.ReviveSeconds + 0.2)
+		assert(reader:GetAttribute("ZombiesState") == "Alive" and avatar:GetAttribute("ZombiesUpgradeMask") == supplyBit
+			and avatar:GetAttribute("ZombiesLethalCharges") == 2, "revival must restore the upgrade and charges on the live HUD")
+		advance(Catalog.ReviveProtectionSeconds + 0.2)
+		damageNext = avatar.Root.Position
+		advance(0.2)
+		assert(reader:GetAttribute("ZombiesState") == "Downed")
+		advance(Catalog.BleedoutSeconds + 0.2)
+		assert(reader:GetAttribute("ZombiesState") == "Eliminated" and avatar:GetAttribute("ZombiesUpgradeMask") == 0,
+			"elimination must clear the lost survival upgrades")
+	end
+
 	service.stop(reader)
 	service.stop(teammate)
 	assert(not read(reader, "field"))
 	local returningReader = newPlayer(reader.UserId)
 	assert(assert(read(returningReader, "archive")).maps[mapIndex].unlocked, "the archive must follow the stored account after a session")
+	if mapIndex == 1 then
+		assert(service.start(returningReader, map.id))
+		local fresh = bind(returningReader)
+		assert(fresh:GetAttribute("ZombiesUpgradeMask") == 0 and fresh:GetAttribute("ZombiesLethalCharges") == 1
+			and fresh:GetAttribute("ZombiesTacticalCharges") == 1, "survival upgrades never carry into a new run")
+		service.stop(returningReader)
+		print("Live Zombies prompt fixtures passed equipment spend/refill, powered Supply Harness, revive retention and elimination reset.")
+	end
 end
 print("All three Zombies quest prompt chains passed stage feedback, shared field reads, normal wave completion, independent saved archives, and reward retry.")

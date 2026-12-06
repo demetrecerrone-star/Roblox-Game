@@ -54,6 +54,11 @@ local function setDisplay(session, objective, subtitle, speaker)
 	player:SetAttribute("CampaignNotice", objective)
 end
 
+local function setWaypoint(session, position, label)
+	session.player:SetAttribute("CampaignWaypoint", position)
+	session.player:SetAttribute("CampaignWaypointLabel", label)
+end
+
 local function allocateSlot()
 	local slot = 1
 	while occupiedSlots[slot] do
@@ -241,10 +246,7 @@ local function evidenceProps(session)
 			device = preparePrompt(session, evidence.title, "Collect evidence", position, function()
 				if Rules.collectEvidence(session.state, evidence.id) then
 					device:Destroy()
-					local active = Rules.currentObjective(session.state)
-					if active then
-						setDisplay(session, active.prompt, "Evidence collected · " .. evidence.title)
-					end
+					session.player:SetAttribute("CampaignSubtitle", "Evidence collected · " .. evidence.title)
 				end
 			end, true)
 		end
@@ -355,11 +357,15 @@ local function escortObjective(session, stage, objective, zone)
 	local start = localPoint(session, zone, -2.75, -9, 0)
 	local destination = localPoint(session, zone, 0, zone.forwardSize / 2 - 7, 0)
 	local companion = actor(session, companionName, start, false)
+	local meetingPoint = start + Vector3.yAxis * 1.15
+	local safePoint = destination + Vector3.yAxis * 1.15
+	setWaypoint(session, meetingPoint, companionName)
 	local startPrompt
-	startPrompt = preparePrompt(session, companionName, "Start escort", start + Vector3.yAxis * 1.15, function()
+	startPrompt = preparePrompt(session, companionName, "Start escort", meetingPoint, function()
 		startPrompt:Destroy()
 		setDisplay(session, "Guide " .. companionName .. " to the safe point", zone.name)
-		preparePrompt(session, "Safe point", "Finish escort", destination + Vector3.yAxis * 1.15, function()
+		setWaypoint(session, safePoint, "Safe point")
+		preparePrompt(session, "Safe point", "Finish escort", safePoint, function()
 			if companion.Parent and (companion:GetPivot().Position - destination).Magnitude < 10 then
 				objectiveComplete(session, objective)
 			else
@@ -398,9 +404,12 @@ local function escortObjective(session, stage, objective, zone)
 end
 
 local function encounter(session, stage, objective, zone)
+	local startingPoint = localPoint(session, zone, 0, -10, 1.15)
+	setWaypoint(session, startingPoint, "Start encounter")
 	local starter
-	starter = preparePrompt(session, "Encounter", "Begin", localPoint(session, zone, 0, -10, 1.15), function()
+	starter = preparePrompt(session, "Encounter", "Begin", startingPoint, function()
 		starter:Destroy()
+		setWaypoint(session, localPoint(session, zone, 0, 0, 1.15), zone.name)
 		local targets = {}
 		local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
 		local targetCount = if objective.kind == "survive" then 4 else 3
@@ -470,24 +479,36 @@ local function gameplay(session, stage)
 	evidenceProps(session)
 
 	if objective.interactions then
+		local devices = {}
+		local function trackNextRecord()
+			for recordIndex in ipairs(objective.interactions) do
+				local device = devices[recordIndex]
+				if device then
+					setWaypoint(session, device.Position, device.Name)
+					return
+				end
+			end
+		end
 		for index, id in objective.interactions do
-			local device
-			device = preparePrompt(session, session.state.mission.evidence[index].title, "Copy record",
+			devices[index] = preparePrompt(session, session.state.mission.evidence[index].title, "Copy record",
 				localPoint(session, zone, (index - 2) * 7, 7 + index * 3, 0.36), function()
 					local accepted, finished = Rules.recordObjectiveInteraction(session.state, objective.id, id)
 					if accepted and not finished then
-						device:Destroy()
+						devices[index]:Destroy()
+						devices[index] = nil
 						local copied = 0
 						for _ in session.state.interactions do
 							copied += 1
 						end
 						setDisplay(session, ("%s · %d/%d"):format(objective.prompt, copied, #objective.interactions), zone.name)
+						trackNextRecord()
 					elseif finished then
 						save(session)
 						showStage(session)
 					end
 				end, true)
 		end
+		trackNextRecord()
 	elseif objective.kind == "escort" then
 		escortObjective(session, stage, objective, zone)
 	elseif objective.kind == "defend" or objective.kind == "survive" then
@@ -499,6 +520,7 @@ local function gameplay(session, stage)
 			else "Regroup"
 		local forward = zone.forwardSize / 2 - 8
 		local position = localPoint(session, zone, 0, forward, if objective.kind == "collect" then 0.36 else 1.15)
+		setWaypoint(session, position, zone.name)
 		preparePrompt(session, objective.prompt, action, position, function()
 			objectiveComplete(session, objective)
 		end, objective.kind == "collect")
@@ -525,6 +547,9 @@ showStage = function(session)
 					end
 				end)
 		end
+	end
+	if state.phase ~= "Gameplay" then
+		setWaypoint(session, nil, nil)
 	end
 end
 
@@ -683,6 +708,7 @@ function Campaign.stop(player)
 	player:SetAttribute("CampaignSpeaker", nil)
 	player:SetAttribute("CampaignNotice", nil)
 	player:SetAttribute("CampaignNextMission", nil)
+	setWaypoint(session, nil, nil)
 end
 
 Players.PlayerRemoving:Connect(Campaign.stop)

@@ -16,6 +16,7 @@ local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
 local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
 local ZombiesLore = require(script.Parent.ZombiesLore)
 local ZombiesRecords = require(script.Parent.ZombiesRecords)
+local ZombiesCombatHud = require(script.Parent.ZombiesCombatHud)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
 local TeamMinimap = require(script.Parent.TeamMinimap)
@@ -117,7 +118,10 @@ reloadTrack.Visible = false
 local equipmentReadout = Presentation.frame(ammo, "EquipmentReadout", UDim2.fromOffset(8, 49), UDim2.new(1, -16, 0, 27), nil, 1)
 equipmentReadout.Visible = false
 Presentation.frame(equipmentReadout, "Divider", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), Color.Border)
-local equipmentSlots = { { category = "Lethal", button = "RB" }, { category = "Tactical", button = "LB" } }
+local equipmentSlots = {
+	{ category = "Lethal", button = "RB", zombiesName = Arsenal.EquipmentById[ZombiesCatalog.StarterLethal].displayName },
+	{ category = "Tactical", button = "LB", zombiesName = Arsenal.EquipmentById[ZombiesCatalog.StarterTactical].displayName },
+}
 for index, slot in ipairs(equipmentSlots) do
 	local y = 1 + (index - 1) * 13
 	slot.hint = Presentation.label(equipmentReadout, slot.button, UDim2.fromOffset(0, y), UDim2.fromOffset(22, 13), 10, Color.Muted, true)
@@ -128,6 +132,7 @@ for index, slot in ipairs(equipmentSlots) do
 	slot.count.Name = slot.category .. "Count"
 	slot.count.TextXAlignment = Enum.TextXAlignment.Right
 end
+local updateZombiesCombatHud = ZombiesCombatHud.mount(matchHud, ammo, health, ZombiesCatalog)
 
 local respawn = Presentation.frame(matchHud, "Respawn", UDim2.new(0.5, -154, 0.5, -41), UDim2.fromOffset(308, 82), Color.Background, 0.1)
 Presentation.stroke(respawn)
@@ -1061,6 +1066,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	if not matchHud.Visible then
 		updateTeammateMarkers(false)
 		updateSideHud(nil)
+		updateZombiesCombatHud(nil)
 		if not joined or phase ~= "Active" then
 			table.clear(recentEliminations)
 		end
@@ -1120,9 +1126,15 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	local viewport = full.AbsoluteSize
 	local touchSettings = touch and playerSettings.get()
 	local leftHanded = touchSettings and touchSettings.touchLeftHanded
-	equipmentReadout.Visible = showCombatHud and alive == true and joined and phase == "Active" and not hardcore and not practicing and not activity
+	local zombiesCombat = activity == "Zombies" and showCombatHud and alive == true
+	local zombiesEquipment = zombiesCombat and type(character:GetAttribute("ZombiesLethalCharges")) == "number"
+		and type(character:GetAttribute("ZombiesTacticalCharges")) == "number"
+	local compactZombiesEquipment = zombiesEquipment and touch and ResponsiveLayout.isCompact(viewport)
+	local tdmEquipment = showCombatHud and alive == true and joined and phase == "Active" and not hardcore and not practicing and not activity
 		and type(character:GetAttribute("LethalReady")) == "boolean" and type(character:GetAttribute("TacticalReady")) == "boolean"
-	local layout = ResponsiveLayout.hud(viewport, touch, mapPanel.Visible, scoreboardButton.Visible, leftHanded, activity ~= nil, equipmentReadout.Visible, touchSettings)
+	equipmentReadout.Visible = tdmEquipment or (zombiesEquipment and not compactZombiesEquipment)
+	local layout = ResponsiveLayout.hud(viewport, touch, mapPanel.Visible, scoreboardButton.Visible, leftHanded,
+		activity ~= nil, equipmentReadout.Visible, touchSettings, activity == "Zombies")
 	local size = UDim2.fromOffset(layout.actionWidth, 42)
 	pauseButton.Position, pauseButton.Size = UDim2.fromOffset(layout.pauseX, 8), size
 	scoreboardButton.Position, scoreboardButton.Size = UDim2.fromOffset(layout.scoreX, 8), size
@@ -1151,6 +1163,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")
 	health.Visible = showCombatHud and alive and not hardcore
 	ammo.Visible = showCombatHud and alive and not hardcore
+	updateZombiesCombatHud(if zombiesCombat then character else nil, compactZombiesEquipment, viewport, if touch then touchSettings else nil)
 	respawn.Visible = showCombatHud and not alive and not activity
 	if alive then
 		characterDeathAt = nil
@@ -1160,21 +1173,26 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		local magazine = character:GetAttribute("Ammo") or 0
 		local reserve = character:GetAttribute("Reserve") or 0
 		local loading = character:GetAttribute("Reloading") == true
+		weaponLabel.Position = UDim2.fromOffset(10, if compactZombiesEquipment then 0 else 2)
+		weaponLabel.Size = UDim2.new(1, -20, 0, if compactZombiesEquipment then 15 else 21)
+		ammoLabel.Position = UDim2.fromOffset(10, if compactZombiesEquipment then 13 else 20)
+		ammoLabel.Size = UDim2.new(1, -20, 0, if compactZombiesEquipment then 20 else 25)
 		ammoLabel.Text = if loading then "RELOADING" elseif practicing then string.format("%02d  /  ∞", magazine)
 			else string.format("%02d  /  %d", magazine, reserve)
 		if equipmentReadout.Visible then
 			local showHint = preferredInput == Enum.PreferredInput.Gamepad
 			local inset = showHint and 24 or 0
 			for index, slot in ipairs(equipmentSlots) do
-				local ready = character:GetAttribute(slot.category .. "Ready")
+				local charges = if zombiesEquipment then character:GetAttribute("Zombies" .. slot.category .. "Charges")
+					elseif character:GetAttribute(slot.category .. "Ready") then 1 else 0
 				local name = character:GetAttribute(slot.category .. "Name")
 				slot.hint.Visible = showHint
 				slot.name.Position = UDim2.fromOffset(inset, 1 + (index - 1) * 13)
 				slot.name.Size = UDim2.new(1, -15 - inset, 0, 13)
-				slot.name.Text = if type(name) == "string" and name ~= "" then name else slot.category
-				slot.name.TextColor3 = if ready then Color.Text else Color.Muted
-				slot.count.Text = if ready then "1" else "0"
-				slot.count.TextColor3 = if ready then Color.Accent else Color.Muted
+				slot.name.Text = if zombiesEquipment then slot.zombiesName elseif type(name) == "string" and name ~= "" then name else slot.category
+				slot.name.TextColor3 = if charges > 0 then Color.Text else Color.Muted
+				slot.count.Text = tostring(charges)
+				slot.count.TextColor3 = if charges > 0 then Color.Accent else Color.Muted
 			end
 		end
 		local reloadStart = character:GetAttribute("ReloadStartAt") or 0
