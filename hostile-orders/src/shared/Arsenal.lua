@@ -1,4 +1,6 @@
 local Arsenal = {}
+local fullDamageFraction = 0.26
+local headshotMultiplier = 1.25
 
 local ratingNames = { "damage", "fireRate", "accuracy", "range", "control", "mobility", "handling", "reload" }
 local weaponRows = {
@@ -224,7 +226,7 @@ for index, weapon in ipairs(weaponRows) do
 	weapon.damage = math.round(template.damage * (0.70 + ratings.damage / 245))
 	weapon.minDamage = math.round(weapon.damage * template.drop)
 	weapon.range = math.round(template.range * (0.80 + ratings.range / 300))
-	weapon.effectiveRange = math.round(weapon.range * 0.52)
+	weapon.effectiveRange = weapon.range * fullDamageFraction
 	weapon.reserve = weapon.capacity * template.reserve
 	weapon.fireInterval = template.cadence * (1.35 - ratings.fireRate / 170)
 	weapon.fireMode = fireModes[weapon.id] or template.mode
@@ -348,6 +350,13 @@ function Arsenal.isEquipmentAllowed(equipmentRecord, modeId)
 	return not (equipmentRecord.unavailableInHardcore and (modeId == "mode.tdm.hardcore" or modeId == "Hardcore"))
 end
 
+function Arsenal.damagePerHit(weapon, distance, headshot)
+	local falloff = math.clamp((distance / weapon.range - fullDamageFraction) / (1 - fullDamageFraction), 0, 1)
+	local damage = weapon.damage + (weapon.minDamage - weapon.damage) * falloff
+	local multiplier = if headshot and weapon.category ~= "melee" then headshotMultiplier else 1
+	return damage * multiplier / weapon.pellets
+end
+
 function Arsenal.getWeaponStats(weaponId, attachmentIds)
 	local weapon = Arsenal.getWeapon(weaponId)
 	if not weapon or not attachmentIds or #attachmentIds == 0 then
@@ -382,7 +391,7 @@ function Arsenal.getWeaponStats(weaponId, attachmentIds)
 	end
 	stats.reloadDuration = weapon.reloadDuration * (1 - ((ratings.reload or 0) - (weapon.ratings.reload or 0)) / 150)
 	stats.range = math.round(weapon.range * (1 + (ratings.range - weapon.ratings.range) / 120))
-	stats.effectiveRange = math.round(stats.range * 0.52)
+	stats.effectiveRange = stats.range * fullDamageFraction
 	stats.reserve = stats.capacity * balance[weapon.category].reserve
 	stats.ratings = ratings
 	return stats

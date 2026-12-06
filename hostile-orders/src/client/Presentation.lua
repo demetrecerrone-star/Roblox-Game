@@ -106,6 +106,34 @@ function Presentation.clear(parent)
 	end
 end
 
+function Presentation.revealSelection(container, selected)
+	local target = selected
+	local parent = target and target.Parent
+	while parent and parent ~= container do
+		if parent:IsA("ScrollingFrame") and parent.ScrollingEnabled ~= false then
+			local windowHeight = parent.AbsoluteWindowSize.Y
+			local scroll = parent.CanvasPosition.Y
+			local padding = 4
+			if windowHeight > 0 then
+				local top = target.AbsolutePosition.Y - parent.AbsolutePosition.Y
+				local bottom = top + target.AbsoluteSize.Y
+				local difference = 0
+				if top < padding then
+					difference = top - padding
+				elseif bottom > windowHeight - padding then
+					difference = bottom - (windowHeight - padding)
+				end
+				if difference ~= 0 then
+					local limit = math.max(0, parent.AbsoluteCanvasSize.Y - windowHeight)
+					parent.CanvasPosition = Vector2.new(parent.CanvasPosition.X, math.clamp(scroll + difference, 0, limit))
+				end
+			end
+			target = parent
+		end
+		parent = parent.Parent
+	end
+end
+
 function Presentation.scroller(parent, name, position, size)
 	local frame = Instance.new("ScrollingFrame")
 	frame.Name = name

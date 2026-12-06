@@ -973,6 +973,15 @@ function Zombies.hasReservedSeat(player)
 	return hasActiveReservation(player, clock())
 end
 
+function Zombies.getReconnectSeat(userId)
+	local run = reservations[userId]
+	if not run or not Session.hasReconnectSeat(run.session, userId, clock()) then
+		return nil
+	end
+	local reservation = run.session.players[userId]
+	return { sessionId = run.session.id, mapId = run.session.map.id, expiresAt = reservation.reservedUntil }
+end
+
 function Zombies.tryRejoin(player)
 	local playerId = player.UserId
 	local run = reservations[playerId]

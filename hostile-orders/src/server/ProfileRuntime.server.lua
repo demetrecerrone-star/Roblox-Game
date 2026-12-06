@@ -3,6 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local ProfileService = require(script.Parent.ProfileService)
+local CombatService = require(script.Parent.CombatService)
 
 local request = Instance.new("RemoteFunction")
 request.Name = "ProfileRequest"
@@ -54,6 +55,14 @@ request.OnServerInvoke = function(player, action, argument, payload)
 	end
 	if not ok then
 		return nil, reason
+	end
+	if player:GetAttribute("InRange") == true then
+		local classId = player:GetAttribute("ClassId") or ""
+		local changesCurrentClass = (action == "setLoadout" or action == "resetLoadout")
+			and tonumber(string.match(classId, "^class%.custom%.([1-5])$")) == tonumber(argument)
+		if changesCurrentClass or action == "equipWeaponCamouflage" then
+			CombatService.RefreshRangeLoadout(player)
+		end
 	end
 	return ProfileService.snapshot(player)
 end

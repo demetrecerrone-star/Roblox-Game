@@ -438,6 +438,14 @@ function ProfileService.getLoadout(player, classId, modeId)
 	return nil
 end
 
+function ProfileService.validatePracticeLoadout(player, supplied)
+	local profile = ProfileService.get(player)
+	if not profile or not profile.unlockedIds["feature.custom-classes"] then
+		return nil, "Custom classes unlock at rank 5."
+	end
+	return Progression.validateLoadout(profile, supplied, "mode.tdm.standard")
+end
+
 local function filterName(player, name)
 	if type(name) ~= "string" or name == "" then
 		return nil

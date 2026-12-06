@@ -142,12 +142,27 @@ local function newRuntime()
 	}
 
 	local rangeUsers = {}
+	local rangeLoadouts = {}
 	local range = {
 		isAssigned = function(player) return rangeUsers[player] == true end,
 		assign = function(player) rangeUsers[player] = true end,
-		remove = function(player) rangeUsers[player] = nil end,
+		remove = function(player)
+			rangeUsers[player] = nil
+			rangeLoadouts[player] = nil
+		end,
 		getSpawn = function(player) return if rangeUsers[player] then { Position = { range = true } } else nil end,
 		canDamage = function() return false end,
+		damageTarget = function() return false, false end,
+		configure = function(player, option, value)
+			assert(rangeUsers[player], "configuration routed outside the range")
+			player.rangeConfiguration = { option, value }
+			return true
+		end,
+		getLoadout = function(player) return rangeLoadouts[player] end,
+		setLoadout = function(player, loadout) rangeLoadouts[player] = loadout end,
+		recordShot = function(player, landed)
+			if rangeUsers[player] then player.rangeHit = landed end
+		end,
 	}
 	local campaignUsers = {}
 	local campaign = {
@@ -251,6 +266,10 @@ local function newRuntime()
 		get = function(player) return if player:GetAttribute("ProfileStatus") == "Ready" then {} else nil end,
 		getOperator = function() return nil end,
 		getLoadout = function(_, classId) return Arsenal.getPreset(classId) end,
+		validatePracticeLoadout = function(_, supplied)
+			if supplied == "valid-practice-draft" then return Arsenal.Presets[3] end
+			return nil, "Invalid practice draft."
+		end,
 		awardMatch = function(player, id, reward)
 			assert(player:GetAttribute("ProfileStatus") == "Ready", "reward given without ready profile")
 			table.insert(awards, { player = player, id = id, reward = reward })
@@ -283,6 +302,37 @@ local function newRuntime()
 			}
 		end,
 	}
+	local reconnect = {
+		create = function(_, canTransfer)
+			return {
+				blocksActivity = function(player) return player.mockReconnectBusy == true end,
+				arrive = function() end,
+				remove = function() end,
+				advertise = function() end,
+				restore = function() end,
+				cancelOffer = function(player) player.mockReconnectOffer = nil end,
+				decline = function(player, offer)
+					if player.mockReconnectOffer ~= offer then
+						return false
+					end
+					player.mockReconnectOffer = nil
+					return true
+				end,
+				accept = function(player, offer, onAccept)
+					if player.mockReconnectOffer ~= offer or not canTransfer(player, true) then
+						return false, "Reconnect unavailable."
+					end
+					player.mockReconnectOffer = nil
+					player.mockReconnectBusy = true
+					onAccept()
+					player:SetAttribute("ZombiesCrossQueueStatus", "Joining")
+					return true
+				end,
+				start = function() end,
+			}
+		end,
+	}
+
 	local shared = { WaitForChild = function(_, key) return key end }
 	local services = {
 		HttpService = { GenerateGUID = function() return "mock-match" end },
@@ -301,6 +351,7 @@ local function newRuntime()
 		CampaignService = campaign,
 		ZombiesService = zombies,
 		ZombiesCrossService = cross,
+		ZombiesReconnectService = reconnect,
 		ZombiesCatalog = catalog,
 	}
 	local impl = assert(loadstring(serviceSource))
@@ -338,7 +389,9 @@ local function newRuntime()
 	config.BackfillScoreCutoff = 4
 	local first = { Name = "Rookwell" }
 	local second = { Name = "Harrow" }
-	local runtime = impl().create(config, state, remote, first, second)
+	local runtime = impl().create(config, state, remote, first, second, function(player)
+		player.rangeRefreshes = (player.rangeRefreshes or 0) + 1
+	end)
 	spawn(runtime.Start)
 	advance(time)
 
@@ -570,8 +623,29 @@ local side = newRuntime()
 local player = side.add(21)
 side.action(player, "Queue", "Hardcore")
 side.wait(0.2)
+side.action(player, "RangeConfigure", "Distance", "Far")
+assert(player.rangeConfiguration == nil)
+side.wait(0.2)
+side.action(player, "Range", "invalid-practice-draft")
+assert(not player:GetAttribute("InRange") and side.state:GetAttribute("QueueHardcore") == 1)
+assert(player:GetAttribute("LobbyNotice") == "Invalid practice draft.")
+side.wait(0.2)
 side.action(player, "Range")
 assert(player:GetAttribute("InRange") and side.state:GetAttribute("QueueHardcore") == 0 and player.Character.root.Position.range)
+assert(side.runtime.GetLoadout(player) == Arsenal.Presets[1])
+side.wait(0.2)
+side.action(player, "RangeConfigure", "Distance", "Far")
+assert(player.rangeConfiguration[1] == "Distance" and player.rangeConfiguration[2] == "Far")
+side.runtime.OnRangeShot(player, true)
+assert(player.rangeHit == true)
+local rangeSpawns = #player.spawns
+side.wait(0.2)
+side.action(player, "Range", "valid-practice-draft")
+assert(side.runtime.GetLoadout(player) == Arsenal.Presets[3] and #player.spawns == rangeSpawns and player.rangeRefreshes == 1)
+assert(player:GetAttribute("ClassId") == "class.assault", "practice draft changed the saved class selection")
+side.wait(0.2)
+side.action(player, "Class", Arsenal.Presets[2].id)
+assert(side.runtime.GetLoadout(player) == Arsenal.Presets[2] and #player.spawns == rangeSpawns and player.rangeRefreshes == 2)
 side.wait(0.2)
 side.action(player, "ExitRange")
 assert(not player:GetAttribute("InRange") and not player.Character.root.Position.range)
@@ -840,5 +914,26 @@ crossFixture.action(crossover, "ZombiesCrossQueue", "silent_ridge")
 crossFixture.wait(0.2)
 crossFixture.action(crossover, "Range")
 assert(crossover:GetAttribute("ZombiesCrossQueueStatus") == "" and crossover.Character.root.Position.range)
+
+local reconnectFixture = newRuntime()
+local returningZombies = reconnectFixture.add(101)
+local originalOffer = "00000000-0000-4000-8000-000000000001"
+local wrongOffer = "00000000-0000-4000-8000-000000000002"
+reconnectFixture.action(returningZombies, "ZombiesCrossQueue", "dead_freight")
+assert(returningZombies:GetAttribute("ZombiesCrossQueueStatus") == "Waiting")
+returningZombies.mockReconnectOffer = originalOffer
+reconnectFixture.wait(0.2)
+reconnectFixture.action(returningZombies, "ZombiesCrossReconnect", wrongOffer)
+assert(returningZombies:GetAttribute("ZombiesCrossQueueStatus") == "Waiting" and returningZombies.mockReconnectOffer == originalOffer)
+reconnectFixture.wait(0.2)
+reconnectFixture.action(returningZombies, "ZombiesCrossDeclineReconnect", originalOffer)
+assert(returningZombies.mockReconnectOffer == nil and returningZombies:GetAttribute("ZombiesCrossQueueStatus") == "Waiting")
+returningZombies.mockReconnectOffer = originalOffer
+reconnectFixture.wait(0.2)
+reconnectFixture.action(returningZombies, "ZombiesCrossReconnect", originalOffer)
+assert(returningZombies:GetAttribute("ZombiesCrossQueueStatus") == "Joining" and returningZombies.mockReconnectBusy)
+reconnectFixture.wait(0.2)
+reconnectFixture.action(returningZombies, "Range")
+assert(not returningZombies:GetAttribute("InRange") and #returningZombies.spawns == 1)
 
 print("Passed Match lifecycle, independent public Zombies matchmaking, map preference, group timers, cancellation, retry, and activity isolation")

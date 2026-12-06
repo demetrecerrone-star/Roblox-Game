@@ -82,6 +82,7 @@ local two = player(7)
 assert(first.load(one))
 assert(not second.load(two), "second server acquired an active lease")
 assert(second.getLoadout(two, "class.custom.1") == nil, "locked class accepted")
+assert(first.validatePracticeLoadout(one, Arsenal.getPreset("class.assault")) == nil, "locked practice editing accepted")
 local awardId = "recorded-match"
 local event = { outcome = "win", kills = 20 }
 assert(first.awardMatch(one, awardId, event))
@@ -99,6 +100,9 @@ assert(data["player:7"].profile.lifetimeStats.kills == 20)
 assert(first.snapshot(one).playerRank >= 5, "custom classes should have unlocked")
 local preset = table.clone(Arsenal.getPreset("class.assault"))
 preset.displayName = "practice"
+assert(first.validatePracticeLoadout(one, preset).primaryId == preset.primaryId)
+assert(first.validatePracticeLoadout(one, { primaryId = "not-a-weapon" }) == nil)
+assert(first.snapshot(one).customLoadouts["1"] == nil, "practice validation saved a temporary loadout")
 assert(first.setCustomLoadout(one, "1", preset))
 assert(first.getLoadout(one, "class.custom.1").displayName == "filtered practice")
 first.unload(one)

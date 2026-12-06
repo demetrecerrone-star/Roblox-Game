@@ -31,6 +31,13 @@ end
 local seconds = 100
 local timers = {}
 local heartbeat = events()
+local function runTask(thread, ...)
+	local ok, delay = coroutine.resume(thread, ...)
+	assert(ok, delay)
+	if coroutine.status(thread) == 'suspended' then
+		table.insert(timers, { time = seconds + delay, callback = function() runTask(thread) end })
+	end
+end
 local function advance(duration)
 	seconds += duration
 	for i = #timers, 1, -1 do
@@ -105,10 +112,18 @@ local enemy = player('Enemy', 'Harrow')
 local ally = player('Ally', 'Rookwell')
 attacker.Character.contents.HumanoidRootPart.Position = Vector3.zAxis * 7
 local npc = model('Test Hologram')
+local rangeTargetA = model('Lane A')
+local rangeTargetB = model('Lane B')
+local immuneTarget = model('Immune target')
+local rangeTargets = { [rangeTargetA] = true, [rangeTargetB] = true, [immuneTarget] = true }
 local workspaceMock = { hit = enemy.Character.contents.Head }
 function workspaceMock:GetServerTimeNow() return seconds end
 function workspaceMock:Raycast(_, vector)
-	if self.hit then return { Instance = self.hit, Position = vector.Unit * 8, Normal = Vector3.zAxis } end
+	local hit = self.hit
+	if self.pelletHits then
+		hit = table.remove(self.pelletHits, 1)
+	end
+	if hit then return { Instance = hit, Position = vector.Unit * 8, Normal = Vector3.zAxis } end
 end
 local thirdPersonCamo
 local weaponPresentation = { Build = function(_, _, _, camouflage)
@@ -154,7 +169,8 @@ local env = setmetatable({
 	script = { Parent = { WaitForChild = function() return equipment end } },
 	require = function(module) return module end,
 	task = {
-		spawn = function(fn, ...) fn(...) end,
+		spawn = function(fn, ...) runTask(coroutine.create(fn), ...) end,
+		wait = function(delay) coroutine.yield(delay) end,
 		delay = function(delay, fn) table.insert(timers, { time = seconds + delay, callback = fn }) end,
 	},
 	Instance = { new = object },
@@ -174,6 +190,7 @@ local combat = load()
 local remote = { OnServerEvent = events() }
 local scored, assisted, used, npcHits, pveEquipmentUsed = 0, 0, 0, 0, 0
 local testLoadouts = {}
+local rangeStats, targetDamageCalls = {}, {}
 combat.Start({
 	CombatRemote = remote,
 	IsActive = function(p) return p.activity == 'match' end,
@@ -193,8 +210,27 @@ combat.Start({
 	OnElimination = function() scored += 1 end,
 	OnAssist = function() assisted += 1 end,
 	OnWeaponUsed = function() used += 1 end,
-	CanDamageTarget = function(p, candidate) return p.activity ~= 'match' and candidate == npc end,
+	OnRangeShot = function(p, hitAny)
+		assert(p.activity == 'range' and type(hitAny) == 'boolean')
+		local counts = rangeStats[p] or { shots = 0, hits = 0 }
+		counts.shots += 1
+		counts.hits += if hitAny then 1 else 0
+		rangeStats[p] = counts
+	end,
+	CanDamageTarget = function(p, candidate)
+		return (p.activity ~= 'match' and candidate == npc) or (p.activity == 'range' and rangeTargets[candidate] == true)
+	end,
 	DamageTarget = function(_, candidate, damageValue, weaponId)
+		if rangeTargets[candidate] then
+			targetDamageCalls[candidate] = (targetDamageCalls[candidate] or 0) + 1
+			if candidate == immuneTarget then
+				return false, false
+			end
+			local humanoid = candidate.contents.Humanoid
+			local before = humanoid.Health
+			humanoid:TakeDamage(damageValue)
+			return humanoid.Health < before, humanoid.Health <= 0
+		end
 		assert(candidate == npc)
 		assert(weaponId == 'weapon.ar.01')
 		npcHits += 1
@@ -246,6 +282,7 @@ advance(0.4)
 local usedBefore = used
 fire(attacker)
 assert(npcHits == 1 and used == usedBefore and scored == 1, 'Range mutated match progression')
+assert(rangeStats[attacker].shots == 1 and rangeStats[attacker].hits == 1)
 workspaceMock.hit = nil
 advance(0.2)
 local rangeAmmo = ammo(attacker)
@@ -253,12 +290,14 @@ local rangeShot = attacker.Character:GetAttribute('ShotPulse')
 remote.OnServerEvent:Fire(attacker, 'Melee', -Vector3.zAxis)
 assert(attacker.Character:GetAttribute('MeleePulse') == 1 and ammo(attacker) == rangeAmmo)
 assert(attacker.Character:GetAttribute('ShotPulse') == rangeShot)
+assert(rangeStats[attacker].shots == 1, 'Melee incremented firearm accuracy statistics')
 attacker.activity = 'pve'
 attacker.mode = 'Zombies'
 workspaceMock.hit = npc.contents.Head
 advance(1)
 fire(attacker)
 assert(npcHits == 2 and used == usedBefore, 'PvE is not routed without match stats')
+assert(rangeStats[attacker].shots == 1, 'PvE fired into the Range shot feed')
 workspaceMock.hit = ally.Character.contents.Head
 advance(0.4)
 fire(attacker)
@@ -303,17 +342,21 @@ remote.OnServerEvent:Fire(zombie, 'Lethal', -Vector3.zAxis * 1.3)
 remote.OnServerEvent:Fire(zombie, 'Lethal', -Vector3.zAxis)
 assert(pveEquipmentUsed == 1, 'PvE equipment did not enforce aim validation and cooldown')
 assert(zombie.Character:GetAttribute('EquipmentPulse') == 1 and zombie.Character:GetAttribute('EquipmentAction') == 'Lethal')
+assert(not combat.RefreshRangeLoadout(zombie), 'Range refresh admitted a PvE player')
 print('Zombies combat mock passed: starter slot, purchase capacity, ammo carryover, reserve restock and health preservation')
 
 local tester = player('RangeTester', nil)
 tester.activity = 'range'
+testLoadouts[tester] = { primaryId = 'weapon.ar.01', perkIds = { 'perk.fleetfoot' } }
 players.PlayerAdded:Fire(tester)
+local reserveAtStart = tester.Character:GetAttribute('Reserve')
 workspaceMock.hit = nil
 for _ = 1, 30 do
 	advance(0.30)
 	fire(tester)
 end
 assert(ammo(tester) == 0)
+assert(rangeStats[tester].shots == 30 and rangeStats[tester].hits == 0)
 remote.OnServerEvent:Fire(tester, 'Reload')
 assert(tester.Character:GetAttribute('ReloadEmpty') and tester.Character:GetAttribute('Reloading'))
 local reloadEnds = tester.Character:GetAttribute('ReloadFinishAt')
@@ -339,6 +382,63 @@ assert(ammo(tester) == 0 and tester.Character:GetAttribute('Reloading'))
 advance(0.81)
 assert(ammo(tester) == 30 and not tester.Character:GetAttribute('ReloadEmpty'))
 print('Weapon action timing passed: empty reload start/cancel/finish and the original swap fire lock')
+
+for _ = 1, 4 do
+	for _ = 1, 30 do
+		advance(0.30)
+		fire(tester)
+	end
+	assert(ammo(tester) == 0)
+	remote.OnServerEvent:Fire(tester, 'Reload')
+	advance(2.31)
+	assert(ammo(tester) == 30 and tester.Character:GetAttribute('Reserve') == reserveAtStart)
+end
+assert(type(reserveAtStart) == 'number' and reserveAtStart < math.huge)
+assert(rangeStats[tester].shots == 151 and rangeStats[tester].hits == 0 and used == usedBefore)
+
+fire(tester)
+local exactCharacter = tester.Character
+assert(exactCharacter:GetAttribute('perk.fleetfoot') == true)
+testLoadouts[tester].perkIds = { 'perk.rapid-load' }
+assert(combat.RefreshRangeLoadout(tester) and tester.Character == exactCharacter)
+assert(exactCharacter:GetAttribute('perk.fleetfoot') == nil and exactCharacter:GetAttribute('perk.rapid-load') == true)
+assert(combat.GetEquippedSlot(tester) == 1 and ammo(tester) == 29)
+remote.OnServerEvent:Fire(tester, 'Reload')
+local rapidReloadEnds = exactCharacter:GetAttribute('ReloadFinishAt')
+assert(math.abs((rapidReloadEnds - seconds) - 2.3 / 1.15) < 0.0001)
+advance(2.01)
+
+testLoadouts[tester].primaryId = 'weapon.shotgun.01'
+assert(combat.RefreshRangeLoadout(tester) and exactCharacter:GetAttribute('WeaponId') == 'weapon.shotgun.01')
+local before = rangeStats[tester].shots
+workspaceMock.pelletHits = {
+	rangeTargetA.contents.Head, rangeTargetA.contents.Head, rangeTargetB.contents.Head, false, false, false,
+}
+fire(tester)
+assert(rangeStats[tester].shots == before + 1 and rangeStats[tester].hits == 1)
+assert(targetDamageCalls[rangeTargetA] == 1 and targetDamageCalls[rangeTargetB] == 1)
+workspaceMock.pelletHits = nil
+workspaceMock.hit = immuneTarget.contents.Head
+advance(2)
+fire(tester)
+assert(rangeStats[tester].shots == before + 2 and rangeStats[tester].hits == 1, 'Rejected target damage was counted as a hit')
+fire(tester)
+assert(rangeStats[tester].shots == before + 2, 'Rejected cadence attempt counted as a shot')
+
+testLoadouts[tester].primaryId = 'weapon.ar.04'
+assert(combat.RefreshRangeLoadout(tester))
+workspaceMock.hit = nil
+advance(2)
+local burstStart = rangeStats[tester].shots
+local burstInterval = exactCharacter:GetAttribute('FireInterval')
+fire(tester)
+assert(rangeStats[tester].shots == burstStart + 1)
+advance(burstInterval + 0.001)
+assert(rangeStats[tester].shots == burstStart + 2)
+advance(burstInterval + 0.001)
+assert(rangeStats[tester].shots == burstStart + 3 and ammo(tester) == exactCharacter:GetAttribute('Magazine') - 3)
+assert(rangeStats[tester].hits == 1 and used == usedBefore)
+print('Firing Range passed: unlimited reserve, unchanged cadence, per-bullet accuracy, isolated progression, and instant perk/loadout refresh')
 
 services.CollectionService = { HasTag = function() return false end }
 local movementLoad = luau.load(fs.readFile(base .. 'server/MovementService.lua'))

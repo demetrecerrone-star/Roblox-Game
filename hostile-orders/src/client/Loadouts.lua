@@ -403,6 +403,11 @@ function Loadouts.open(page, context)
 			byCategory[item.category] = item
 		end
 		if screen == "Gunsmith" then
+			if context.onTestRange then
+				Presentation.listButton(list, "TestInRange", "TEST LOADOUT IN RANGE", function()
+					context.onTestRange(copyLoadout(draft))
+				end, 0)
+			end
 			for index, category in ipairs(arsenal.AttachmentCategories) do
 				local equipped = byCategory[category]
 				local categoryLabel = titleCase(category) .. (equipped and ("   •   " .. equipped.displayName) or "")

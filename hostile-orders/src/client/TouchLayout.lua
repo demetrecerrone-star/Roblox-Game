@@ -22,14 +22,16 @@ function TouchLayout.bounds(key, viewport, options)
 	local action = byKey[key]
 	local height = math.max(1, viewport.Y)
 	local width = math.max(1, viewport.X)
-	local scale = math.min(1, height / 326, width / 570) * options.touchScale
+	local leftShift = options.touchLeftHanded and math.min(54, height * 0.16) or 0
+	local scale = math.min(math.min(1, height / 326, width / 570) * options.touchScale,
+		math.max(0.01, (height - leftShift - 4) / 220))
 	local size = math.min(action.size * scale, width, height)
 	local x = width - action.right * scale
 	local y = height - action.bottom * scale
 	if options.touchLeftHanded then
 		x = width - x
 		-- Leave room for Roblox's native movement stick at the bottom left.
-		y -= math.min(54, height * 0.16)
+		y -= leftShift
 	end
 	local offset = options.touchOffsets[key]
 	if offset then

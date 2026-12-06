@@ -72,6 +72,20 @@ local function publishAmmo(actor)
 	actor.character:SetAttribute("Reserve", current.reserve)
 end
 
+local function applyLoadoutPerks(actor, perkIds)
+	local nextPerks = {}
+	for _, perkId in perkIds or {} do
+		nextPerks[perkId] = true
+		actor.character:SetAttribute(perkId, true)
+	end
+	for perkId in pairs(actor.loadoutPerks or {}) do
+		if not nextPerks[perkId] then
+			actor.character:SetAttribute(perkId, nil)
+		end
+	end
+	actor.loadoutPerks = nextPerks
+end
+
 local function setReload(actor, reloading, duration)
 	actor.reloading = reloading
 	local started = if reloading then clock() else 0
@@ -276,10 +290,14 @@ function CombatService.Start(context)
 	effects.Name = "HostileOrdersCombatEffects"
 	effects.Parent = Workspace
 
+	local function rangePlayer(player)
+		return context.IsRangePlayer ~= nil and context.IsRangePlayer(player) == true
+	end
+
 	local function active(actor)
 		return characterAlive(actor)
 			and (context.IsActive(actor.player)
-				or (context.IsRangePlayer and context.IsRangePlayer(actor.player))
+				or rangePlayer(actor.player)
 				or (context.IsPvEPlayer and context.IsPvEPlayer(actor.player)))
 	end
 
@@ -323,7 +341,7 @@ function CombatService.Start(context)
 		if not active(actor) or (changedSlot ~= nil and (changedSlot ~= 1 and changedSlot ~= 2 and changedSlot ~= 3)) then
 			return false
 		end
-		local weapons = loadoutWeapons(player)
+		local weapons, loadout = loadoutWeapons(player)
 		local selectedSlot = actor.slot
 		for index, weapon in ipairs(weapons) do
 			if changedSlot and index ~= changedSlot then
@@ -340,6 +358,9 @@ function CombatService.Start(context)
 				actor.slots[index] = slot(weapon)
 			end
 		end
+		if rangePlayer(player) then
+			applyLoadoutPerks(actor, loadout.perkIds)
+		end
 		actor.character:SetAttribute("SecondaryAvailable", actor.slots[2] ~= false)
 		if not actor.slots[selectedSlot] then
 			equip(actor, 1)
@@ -347,6 +368,10 @@ function CombatService.Start(context)
 			equip(actor, selectedSlot)
 		end
 		return true
+	end
+
+	function CombatService.RefreshRangeLoadout(player)
+		return rangePlayer(player) and CombatService.RefreshLoadout(player)
 	end
 
 	function CombatService.Restock(player, index)
@@ -427,6 +452,7 @@ function CombatService.Start(context)
 	local function fireShot(actor, weapon, look)
 		local current = actor.slots[actor.slot]
 		local melee = weapon.category == "melee"
+		local rangeShot = not melee and rangePlayer(actor.player)
 		if not melee then
 			if current.ammo <= 0 then
 				return false
@@ -463,19 +489,19 @@ function CombatService.Start(context)
 				break
 			end
 			local victim, model = targetFor(hit.Instance)
-			local falloff = math.clamp(((destination - origin).Magnitude / weapon.range - 0.26) / 0.74, 0, 1)
-			local base = weapon.damage + (weapon.minDamage - weapon.damage) * falloff
+			local distance = (destination - origin).Magnitude
 			if victim then
-				local head = not melee and hit.Instance == victim.head
-				hits[victim] = (hits[victim] or 0) + base * (head and 1.25 or 1) / pellets
+				local amount = Arsenal.damagePerHit(weapon, distance, hit.Instance == victim.head)
+				hits[victim] = (hits[victim] or 0) + amount
 			elseif model and context.CanDamageTarget and context.CanDamageTarget(actor.player, model) then
-				local head = not melee and hit.Instance.Name == "Head"
-				npcHits[model] = (npcHits[model] or 0) + base * (head and 1.25 or 1) / pellets
+				local amount = Arsenal.damagePerHit(weapon, distance, hit.Instance.Name == "Head")
+				npcHits[model] = (npcHits[model] or 0) + amount
 			end
 		end
 		for victim, amount in pairs(hits) do
 			damage(actor, victim, amount, weapon.id)
 		end
+		local hitAny = false
 		for model, amount in pairs(npcHits) do
 			local didHit, didEliminate
 			if context.DamageTarget then
@@ -490,11 +516,15 @@ function CombatService.Start(context)
 				end
 			end
 			if didHit then
+				hitAny = true
 				actor.character:SetAttribute("HitPulse", (actor.character:GetAttribute("HitPulse") or 0) + 1)
 				if didEliminate then
 					actor.character:SetAttribute("EliminationPulse", (actor.character:GetAttribute("EliminationPulse") or 0) + 1)
 				end
 			end
+		end
+		if rangeShot and context.OnRangeShot then
+			context.OnRangeShot(actor.player, hitAny)
 		end
 		return true
 	end
@@ -521,7 +551,7 @@ function CombatService.Start(context)
 			local weapons, loadout = loadoutWeapons(player)
 			local mode = context.GetMode(player)
 			local isPvE = mode == "Zombies" or mode == "Campaign"
-			local pvpEquipment = not isPvE and not (context.IsRangePlayer and context.IsRangePlayer(player))
+			local pvpEquipment = not isPvE and not rangePlayer(player)
 			local query = RaycastParams.new()
 			query.FilterType = Enum.RaycastFilterType.Exclude
 			query.FilterDescendantsInstances = { character }
@@ -559,9 +589,7 @@ function CombatService.Start(context)
 				character:SetAttribute("TacticalReady", actor.tacticalReady)
 			end
 			character:SetAttribute("SecondaryAvailable", actor.slots[2] ~= false)
-			for _, perkId in loadout.perkIds or {} do
-				character:SetAttribute(perkId, true)
-			end
+			applyLoadoutPerks(actor, loadout.perkIds)
 			setReload(actor, false)
 			equip(actor, 1)
 
@@ -644,7 +672,8 @@ function CombatService.Start(context)
 				end)
 			end
 		elseif action == "Reload" then
-			if actor.reloading or current.ammo >= weapon.capacity or current.reserve <= 0 then
+			local unlimited = rangePlayer(player)
+			if actor.reloading or current.ammo >= weapon.capacity or (not unlimited and current.reserve <= 0) then
 				return
 			end
 			actor.reloadToken += 1
@@ -658,10 +687,13 @@ function CombatService.Start(context)
 					return
 				end
 				setReload(actor, false)
-				if active(actor) then
-					local loaded = math.min(weapon.capacity - current.ammo, current.reserve)
+				if active(actor) and unlimited == rangePlayer(player) then
+					local missing = weapon.capacity - current.ammo
+					local loaded = if unlimited then missing else math.min(missing, current.reserve)
 					current.ammo += loaded
-					current.reserve -= loaded
+					if not unlimited then
+						current.reserve -= loaded
+					end
 					publishAmmo(actor)
 				end
 			end)

@@ -5,12 +5,15 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local Presentation = require(script.Parent.Presentation)
+local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
 local SideModes = require(script.Parent.SideModes)
 local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
+local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
+local RangePanel = require(script.Parent.RangePanel)
 local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
 local Color = Presentation.Color
@@ -41,6 +44,7 @@ gui.Name = "HostileOrdersHUD"
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 8
 gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+gui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
 gui.ClipToDeviceSafeArea = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui:SetAttribute("BaseFOV", 75)
@@ -58,13 +62,14 @@ local scoreCard = Presentation.frame(matchHud, "MatchClock", UDim2.new(0.5, -145
 Presentation.stroke(scoreCard)
 local score = Presentation.label(scoreCard, "", UDim2.fromOffset(5, 0), UDim2.new(1, -10, 1, 0), 14, Color.Text, true)
 score.TextXAlignment = Enum.TextXAlignment.Center
-Presentation.frame(scoreCard, "RookwellStripe", UDim2.fromOffset(0, 0), UDim2.fromOffset(73, 3), Color.Rookwell)
-Presentation.frame(scoreCard, "HarrowStripe", UDim2.new(1, -73, 0, 0), UDim2.fromOffset(73, 3), Color.Harrow)
+Presentation.frame(scoreCard, "RookwellStripe", UDim2.fromOffset(0, 0), UDim2.new(0.24, 0, 0, 3), Color.Rookwell)
+Presentation.frame(scoreCard, "HarrowStripe", UDim2.fromScale(0.76, 0), UDim2.new(0.24, 0, 0, 3), Color.Harrow)
 
 local aimOverlay = Instance.new("ScreenGui")
 aimOverlay.Name = "HostileOrdersAimOverlay"
 aimOverlay.IgnoreGuiInset = true
 aimOverlay.ScreenInsets = Enum.ScreenInsets.None
+aimOverlay.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None
 aimOverlay.ClipToDeviceSafeArea = false
 aimOverlay.ResetOnSpawn = false
 aimOverlay.DisplayOrder = 7
@@ -88,15 +93,15 @@ local mapMarkers = {}
 
 local health = Presentation.frame(matchHud, "Health", UDim2.new(0, 16, 1, -66), UDim2.fromOffset(118, 49), Color.Background, 0.16)
 Presentation.stroke(health)
-local healthLabel = Presentation.label(health, "", UDim2.fromOffset(10, 3), UDim2.fromOffset(96, 26), 14, Color.Text, true)
-local healthTrack = Presentation.frame(health, "Track", UDim2.fromOffset(10, 34), UDim2.fromOffset(96, 4), Color.Border)
+local healthLabel = Presentation.label(health, "", UDim2.fromOffset(10, 3), UDim2.new(1, -20, 0, 26), 14, Color.Text, true)
+local healthTrack = Presentation.frame(health, "Track", UDim2.fromOffset(10, 34), UDim2.new(1, -20, 0, 4), Color.Border)
 local healthFill = Presentation.frame(healthTrack, "Fill", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), Color.Accent)
 
 local ammo = Presentation.frame(matchHud, "Ammo", UDim2.new(1, -193, 1, -66), UDim2.fromOffset(181, 49), Color.Background, 0.16)
 Presentation.stroke(ammo)
-local weaponLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 2), UDim2.fromOffset(161, 21), 13, Color.Muted, true)
+local weaponLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 2), UDim2.new(1, -20, 0, 21), 13, Color.Muted, true)
 weaponLabel.TextXAlignment = Enum.TextXAlignment.Right
-local ammoLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 20), UDim2.fromOffset(161, 25), 17, Color.Text, true)
+local ammoLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 20), UDim2.new(1, -20, 0, 25), 17, Color.Text, true)
 ammoLabel.TextXAlignment = Enum.TextXAlignment.Right
 local reloadTrack = Presentation.frame(ammo, "ReloadTrack", UDim2.fromOffset(0, 46), UDim2.new(1, 0, 0, 3), Color.Border)
 local reloadFill = Presentation.frame(reloadTrack, "ReloadProgress", UDim2.fromOffset(0, 0), UDim2.fromScale(0, 1), Color.Accent)
@@ -105,6 +110,8 @@ reloadTrack.Visible = false
 local respawn = Presentation.frame(matchHud, "Respawn", UDim2.new(0.5, -154, 0.5, -41), UDim2.fromOffset(308, 82), Color.Background, 0.1)
 Presentation.stroke(respawn)
 local respawnTitle = Presentation.label(respawn, "Redeploying", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 33), 24, Color.Text, true)
+respawn.AnchorPoint = Vector2.new(0.5, 0.5)
+respawn.Position = UDim2.fromScale(0.5, 0.5)
 respawnTitle.TextXAlignment = Enum.TextXAlignment.Center
 local respawnDetail = Presentation.label(respawn, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 25), 14, Color.Muted)
 respawnDetail.TextXAlignment = Enum.TextXAlignment.Center
@@ -143,8 +150,19 @@ local gradient = Instance.new("UIGradient")
 gradient.Color = ColorSequence.new(Color3.fromRGB(188, 201, 190), Color3.fromRGB(90, 103, 97))
 gradient.Rotation = 30
 gradient.Parent = panelShade
-local panel = Presentation.frame(panelShade, "Menu", UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(872, 438), Color.Panel)
-panel.AnchorPoint = Vector2.new(0.5, 0.5)
+local panelWindow = Instance.new("ScrollingFrame")
+panelWindow.Name = "MenuViewport"
+panelWindow.BackgroundTransparency = 1
+panelWindow.BorderSizePixel = 0
+panelWindow.Active = true
+panelWindow.Selectable = false
+panelWindow.ScrollingDirection = Enum.ScrollingDirection.Y
+panelWindow.ElasticBehavior = Enum.ElasticBehavior.Never
+panelWindow.ScrollBarImageColor3 = Color.Muted
+panelWindow.ClipsDescendants = true
+panelWindow.Parent = panelShade
+local panel = Presentation.frame(panelWindow, "Menu", UDim2.fromScale(0.5, 0), UDim2.fromOffset(ResponsiveLayout.PanelWidth, ResponsiveLayout.PanelHeight), Color.Panel)
+panel.AnchorPoint = Vector2.new(0.5, 0)
 local panelScale = Instance.new("UIScale")
 panelScale.Parent = panel
 local panelStroke = Presentation.stroke(panel)
@@ -161,6 +179,8 @@ local renderedPage
 local preferredButton
 local updatePanel
 local panelDensity = 1
+local menuAllowsScroll = false
+local lastFocus = {}
 local lastCharacter
 local lastHitPulse
 local hitUntil = 0
@@ -179,9 +199,15 @@ local function timeText(seconds)
 end
 
 local function fitPanel()
-	local size = full.AbsoluteSize
-	local fit = math.min((size.X - 22) / 872, (size.Y - 16) / 438, 1.1)
-	panelScale.Scale = math.max(0.15, fit * math.min(panelDensity, 1))
+	local layout = ResponsiveLayout.panel(full.AbsoluteSize, panelDensity, menuAllowsScroll, UserInputService.PreferredInput == Enum.PreferredInput.Gamepad)
+	panelWindow.Position = UDim2.fromOffset(layout.x, layout.y)
+	panelWindow.Size = UDim2.fromOffset(layout.width, layout.height)
+	panelWindow.CanvasSize = UDim2.new(1, 0, 0, layout.canvasHeight)
+	panelWindow.ScrollingEnabled = layout.scrolls
+	panelWindow.ScrollBarThickness = layout.scrolls and 5 or 0
+	panelWindow.CanvasPosition = Vector2.new(0, math.clamp(panelWindow.CanvasPosition.Y, 0, layout.canvasHeight - layout.height))
+	panel.Position = UDim2.new(0.5, 0, 0, layout.top)
+	panelScale.Scale = layout.scale
 end
 
 local function settingChanged(settings)
@@ -234,8 +260,13 @@ local function visibleSelection(target)
 	return target == panelBody
 end
 
+local function selectable(target)
+	return target and target.Parent and (target:IsA("GuiButton") or target:IsA("TextBox"))
+		and target.Selectable ~= false and visibleSelection(target)
+end
+
 local function focusMenu()
-	if UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad then
+	if UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad or GuiService.MenuIsOpen then
 		return
 	end
 	local current = GuiService.SelectedObject
@@ -245,20 +276,41 @@ local function focusMenu()
 		end
 		return
 	end
-	if current and current:IsDescendantOf(panelBody) and current.Selectable ~= false and visibleSelection(current) then
+	if selectable(current) then
 		return
 	end
-	if preferredButton and preferredButton.Parent and preferredButton.Selectable ~= false and visibleSelection(preferredButton) then
+	local descendants = panelBody:GetDescendants()
+	local previousName = renderedPage and lastFocus[renderedPage]
+	if previousName then
+		for _, candidate in ipairs(descendants) do
+			if candidate.Name == previousName and selectable(candidate) then
+				GuiService.SelectedObject = candidate
+				return
+			end
+		end
+	end
+	if selectable(preferredButton) then
 		GuiService.SelectedObject = preferredButton
 		return
 	end
-	for _, guiObject in ipairs(panelBody:GetDescendants()) do
-		if guiObject:IsA("GuiButton") and guiObject.Selectable and visibleSelection(guiObject) then
+	for _, guiObject in ipairs(descendants) do
+		if selectable(guiObject) then
 			GuiService.SelectedObject = guiObject
 			return
 		end
 	end
 end
+
+GuiService:GetPropertyChangedSignal("SelectedObject"):Connect(function()
+	local selected = GuiService.SelectedObject
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and not GuiService.MenuIsOpen and selectable(selected) then
+		task.defer(function()
+			if GuiService.SelectedObject == selected and selectable(selected) then
+				Presentation.revealSelection(panelShade, selected)
+			end
+		end)
+	end
+end)
 
 local function menuButton(name, caption, x, y, width, height, callback)
 	return Presentation.button(panelBody, name, caption, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height), callback)
@@ -334,6 +386,12 @@ local function buildLobby()
 		navigate("ZombiesInbox")
 	end)
 	inviteBanner.Visible = false
+	local reconnectBanner = menuButton("ZombiesReconnectOffer", "REJOIN ZOMBIES", 635, 307, 213, 32, function()
+		if ZombiesReconnect.offer(player) then
+			navigate("ZombiesReconnect")
+		end
+	end)
+	reconnectBanner.Visible = false
 	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
 	local cancelZombies = menuButton("CancelZombiesQueue", "CANCEL ZOMBIES QUEUE", 265, 340, 196, 40, function()
 		if SideModes.crossQueueState(player) == "Waiting" then
@@ -412,9 +470,12 @@ local function buildLobby()
 		selectedClass.Size = UDim2.fromOffset(cancelZombies.Visible and 232 or 443, 25)
 		local inviteId = ZombiesInvitations.current(player)
 		inviteBanner.Visible = inviteId ~= nil
+		reconnectBanner.Visible = ZombiesReconnect.offer(player) ~= nil
 		queueStatus.Visible = not inviteBanner.Visible or zombiesQueue ~= nil
-		queueStatus.Position = UDim2.fromOffset(inviteBanner.Visible and 324 or 24, 310)
-		queueStatus.Size = UDim2.fromOffset(inviteBanner.Visible and 524 or 824, 27)
+		local statusX = inviteBanner.Visible and 324 or 24
+		local statusEnd = reconnectBanner.Visible and 626 or 848
+		queueStatus.Position = UDim2.fromOffset(statusX, 310)
+		queueStatus.Size = UDim2.fromOffset(statusEnd - statusX, 27)
 		if inviteId then
 			local inviter = player:GetAttribute("ZombiesInviteName") or ""
 			inviteBanner.Text = inviter ~= "" and ("ZOMBIES INVITE   •   " .. inviter) or "ZOMBIES INVITE"
@@ -426,7 +487,7 @@ local function buildLobby()
 		if zombiesQueue then
 			queueStatus.Text = zombiesQueue
 		else
-			for _, attribute in ipairs({ "QueueNotice", "LobbyNotice", "PartyNotice" }) do
+			for _, attribute in ipairs({ "ZombiesReconnectNotice", "QueueNotice", "LobbyNotice", "PartyNotice" }) do
 				local notice = player:GetAttribute(attribute)
 				if type(notice) == "string" and notice ~= "" then
 					queueStatus.Text = notice
@@ -644,6 +705,9 @@ local function buildPause()
 			navigate("Scoreboard")
 		end
 	end)
+	if practicing then
+		updatePanel = RangePanel.mount(panelBody, player, lobby)
+	end
 end
 
 local function buildSettings()
@@ -698,6 +762,15 @@ local function buildZombiesInbox()
 		navigate(nil)
 	end)
 	preferredButton, updatePanel = ZombiesInvitations.inbox(panelBody, player, lobby, function()
+		navigate(nil)
+	end)
+end
+
+local function buildZombiesReconnect()
+	header("REJOIN ZOMBIES", "Your previous squad has an active session.", function()
+		navigate(nil)
+	end)
+	preferredButton, updatePanel = ZombiesReconnect.open(panelBody, player, lobby, ZombiesCatalog, function()
 		navigate(nil)
 	end)
 end
@@ -858,6 +931,7 @@ local builders = {
 	ZombiesCrossQueue = buildZombiesCrossQueue,
 	ZombiesTransfer = buildZombiesTransfer,
 	ZombiesInbox = buildZombiesInbox,
+	ZombiesReconnect = buildZombiesReconnect,
 	ZombiesInvitePanel = buildZombiesInvitePanel,
 	CampaignMenu = buildCampaign,
 	Evidence = buildEvidence,
@@ -882,6 +956,10 @@ local function buildLoadouts(page)
 		canEdit = function()
 			return not inMatch() or state:GetAttribute("Phase") ~= "Active"
 		end,
+		onTestRange = if page == "Loadouts" and not inMatch() and not SideModes.active(player) then function(draft)
+			lobby:FireServer("Range", draft)
+			navigate(nil)
+		end else nil,
 		onClose = function()
 			navigate(nil)
 		end,
@@ -986,12 +1064,12 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	elseif activity == "Campaign" then
 		score.Text = player:GetAttribute("CampaignTitle") or "CAMPAIGN"
 	elseif practicing then
-		score.Text = "FIRING RANGE   •   NO XP"
+		score.Text = RangePanel.scoreText(player)
 	else
 		score.Text = string.format("RW  %02d      %s      %02d  HS", state:GetAttribute("Rookwell") or 0, timeText(state:GetAttribute("Remaining")), state:GetAttribute("Harrow") or 0)
 	end
 	updateSideHud(activity)
-	local status = not activity and player:GetAttribute("MatchNotice")
+	local status = if practicing then player:GetAttribute("RangeNotice") elseif not activity then player:GetAttribute("MatchNotice") else nil
 	local time = workspace:GetServerTimeNow()
 	if character and (character:GetAttribute("FlashUntil") or 0) > time then
 		matchNotice.Text = "Disoriented"
@@ -1001,6 +1079,8 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		matchNotice.Text = "Equipment nearby"
 	elseif type(status) == "string" and status ~= "" then
 		matchNotice.Text = status
+	elseif practicing then
+		matchNotice.Text = RangePanel.hitText(player)
 	elseif not practicing and not activity then
 		local faction = player.Team and player.Team.Name
 		matchNotice.Text = faction == "Rookwell" and "Rookwell Defense Group" or (faction == "Harrow" and "Harrow Strategic Services" or "")
@@ -1013,12 +1093,21 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		row.Text = entry and entry.label or ""
 	end
 	pauseButton.Visible = touch
-	pauseButton.Position = UDim2.new(1, (practicing or activity) and -79 or -151, 0, 8)
-	updateMinimap(not activity and not practicing and not hardcore and alive == true)
-	local leftHanded = touch and playerSettings.get().touchLeftHanded
-	health.Position = leftHanded and UDim2.new(1, -134, 0, 68)
-		or (touch and UDim2.fromOffset(15, mapPanel.Visible and 121 or 68) or UDim2.new(0, 16, 1, -66))
 	scoreboardButton.Visible = touch and not practicing and not activity
+	updateMinimap(not activity and not practicing and not hardcore and alive == true)
+	local viewport = full.AbsoluteSize
+	local leftHanded = touch and playerSettings.get().touchLeftHanded
+	local layout = ResponsiveLayout.hud(viewport, touch, mapPanel.Visible, scoreboardButton.Visible, leftHanded, activity ~= nil)
+	local size = UDim2.fromOffset(layout.actionWidth, 42)
+	pauseButton.Position, pauseButton.Size = UDim2.fromOffset(layout.pauseX, 8), size
+	scoreboardButton.Position, scoreboardButton.Size = UDim2.fromOffset(layout.scoreX, 8), size
+	scoreCard.Position, scoreCard.Size = UDim2.fromOffset(layout.clockX, 8), UDim2.fromOffset(layout.clockWidth, 48)
+	mapPanel.Position, mapPanel.Size = UDim2.fromOffset(layout.pad, 8), UDim2.fromOffset(layout.mapSize, layout.mapSize)
+	health.Position, health.Size = UDim2.fromOffset(layout.healthX, layout.healthY), UDim2.fromOffset(layout.healthWidth, 49)
+	ammo.Position, ammo.Size = UDim2.fromOffset(layout.ammoX, layout.ammoY), UDim2.fromOffset(layout.ammoWidth, 49)
+	respawn.Size = UDim2.fromOffset(math.max(1, math.min(308, viewport.X - 22)), 82)
+	matchNotice.Position, matchNotice.Size = UDim2.fromOffset(layout.noticeX, activity and 155 or 61), UDim2.fromOffset(layout.noticeWidth, 22)
+	matchNotice.Visible = matchNotice.Text ~= ""
 	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")
 	health.Visible = showCombatHud and alive and not hardcore
 	ammo.Visible = showCombatHud and alive and not hardcore
@@ -1028,11 +1117,11 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		healthLabel.Text = string.format("HEALTH  %d", math.ceil(humanoid.Health))
 		healthFill.Size = UDim2.fromScale(math.clamp(humanoid.Health / math.max(1, humanoid.MaxHealth), 0, 1), 1)
 		weaponLabel.Text = string.upper(character:GetAttribute("WeaponName") or "")
-		ammo.Position = touch and not leftHanded and UDim2.new(1, -385, 1, -61) or UDim2.new(1, -193, 1, -66)
 		local magazine = character:GetAttribute("Ammo") or 0
 		local reserve = character:GetAttribute("Reserve") or 0
 		local loading = character:GetAttribute("Reloading") == true
-		ammoLabel.Text = loading and "RELOADING" or string.format("%02d  /  %d", magazine, reserve)
+		ammoLabel.Text = if loading then "RELOADING" elseif practicing then string.format("%02d  /  ∞", magazine)
+			else string.format("%02d  /  %d", magazine, reserve)
 		local reloadStart = character:GetAttribute("ReloadStartAt") or 0
 		local reloadFinish = character:GetAttribute("ReloadFinishAt") or 0
 		reloadTrack.Visible = loading and reloadStart > 0 and reloadFinish > reloadStart
@@ -1078,6 +1167,10 @@ render = function()
 	previousInterlude = interlude
 	local page = phasePage(phase, joined, activity, interlude)
 	if page ~= renderedPage or (page == "SideInterlude" and activityChanged) then
+		local selection = GuiService.SelectedObject
+		if renderedPage and selectable(selection) then
+			lastFocus[renderedPage] = selection.Name
+		end
 		if loadoutEditor and loadoutEditor.close then
 			loadoutEditor.close()
 		end
@@ -1087,6 +1180,9 @@ render = function()
 		renderedPage = page
 		panelShade.Visible = page ~= nil
 		local cinematic = page == "SideInterlude" and sceneInterlude(activity, interlude)
+		menuAllowsScroll = not cinematic and page ~= "Title"
+		panelWindow.CanvasPosition = Vector2.zero
+		fitPanel()
 		panelShade.BackgroundTransparency = cinematic and 1 or 0.05
 		panel.BackgroundTransparency = cinematic and 1 or 0
 		panelStroke.Enabled = not cinematic
@@ -1123,6 +1219,7 @@ render = function()
 end
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	fitPanel()
 	render()
 	focusMenu()
 end)

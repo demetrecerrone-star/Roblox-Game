@@ -30,7 +30,9 @@ local lobbyAction = child("RemoteEvent", "LobbyAction", remotes)
 local combatRemote = child("RemoteEvent", "CombatAction", remotes)
 local movementRemote = child("RemoteEvent", "MovementAction", remotes)
 
-local context = Match.create(Config, state, lobbyAction, rookwell, harrow)
+local context = Match.create(Config, state, lobbyAction, rookwell, harrow, function(player)
+	CombatService.RefreshRangeLoadout(player)
+end)
 context.CombatRemote = combatRemote
 context.MovementRemote = movementRemote
 CombatService.Start(context)

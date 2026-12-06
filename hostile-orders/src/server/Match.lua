@@ -14,6 +14,7 @@ local Operators = require(script.Parent:WaitForChild("OperatorService"))
 local Campaign = require(script.Parent:WaitForChild("CampaignService"))
 local Zombies = require(script.Parent:WaitForChild("ZombiesService"))
 local ZombiesCross = require(script.Parent:WaitForChild("ZombiesCrossService"))
+local ZombiesReconnect = require(script.Parent:WaitForChild("ZombiesReconnectService"))
 local ZombieCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 
 local Match = {}
@@ -38,7 +39,7 @@ local function sendToLobby(player)
 	setAttributes(player, { InMatch = false, InRange = false, VoteMap = "", LastAttacker = "", RespawnAt = 0 })
 end
 
-function Match.create(config, state, lobbyAction, rookwell, harrow)
+function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRangeLoadout)
 	local modes = { Standard = {}, Hardcore = {} }
 	local teams = { Rookwell = rookwell, Harrow = harrow }
 	local random = Random.new()
@@ -54,6 +55,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	local lastMapId
 	local current
 	local cross
+	local reconnect
 
 	local function queueCounts()
 		for mode, queue in modes do
@@ -92,7 +94,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	end
 
 	local function unassigned(player)
-		return inLobby(player) and not cross.blocksActivity(player)
+		return inLobby(player) and not cross.blocksActivity(player) and not reconnect.blocksActivity(player)
 	end
 
 	local function isQueued(player)
@@ -153,6 +155,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			return
 		end
 		cross.cancel(player)
+		reconnect.cancelOffer(player)
 
 		for _, entry in publicZombiesQueue do
 			if entry.player == player then
@@ -229,6 +232,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		for _, member in members do
 			removeFromPublicZombies(member)
 			cross.cancel(member)
+			reconnect.cancelOffer(member)
 			enqueue(member, mode, queuedAt)
 		end
 	end
@@ -274,15 +278,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			return Zombies.damageTarget(player, model, amount, weaponId)
 		elseif Campaign.isActive(player) then
 			return Campaign.damageTarget(player, model, amount, weaponId)
-		elseif Range.canDamage(player, model) then
-			local humanoid = model:FindFirstChildOfClass("Humanoid")
-			if humanoid and humanoid.Health > 0 then
-				local previous = humanoid.Health
-				humanoid:TakeDamage(amount)
-				return humanoid.Health < previous, humanoid.Health <= 0
-			end
 		end
-		return false, false
+		return Range.damageTarget(player, model, amount)
 	end
 
 	local function getVitalStats(player)
@@ -387,7 +384,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	end
 
 	cross = ZombiesCross.create(config, function(player)
-		return inLobby(player) and not isQueued(player) and Profiles.get(player) ~= nil and not Zombies.hasReservedSeat(player)
+		return inLobby(player) and not isQueued(player) and not reconnect.blocksActivity(player)
+			and Profiles.get(player) ~= nil and not Zombies.hasReservedSeat(player)
 	end, function(roster, mapId)
 		if not Zombies.startParty(roster, mapId, spawnCharacter) then
 			return false
@@ -395,6 +393,17 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		for _, player in roster do
 			spawnCharacter(player)
 		end
+		return true
+	end)
+
+	reconnect = ZombiesReconnect.create(config, function(player, requireProfile)
+		return inLobby(player) and not isQueued(player) and not cross.blocksActivity(player)
+			and not Zombies.hasReservedSeat(player) and (not requireProfile or Profiles.get(player) ~= nil)
+	end, Zombies.getReconnectSeat, function(player)
+		if not Zombies.tryRejoin(player) then
+			return false
+		end
+		spawnCharacter(player)
 		return true
 	end)
 
@@ -452,6 +461,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		removeFromQueue(player)
 		removeFromPublicZombies(player)
 		cross.cancel(player)
+		reconnect.cancelOffer(player)
 		Range.remove(player)
 		player:SetAttribute("InRange", false)
 		player.Team = teams[record.team]
@@ -866,6 +876,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		if Zombies.tryRejoin(player) then
 			removeFromPublicZombies(player)
 			cross.cancel(player)
+			reconnect.cancelOffer(player)
+			reconnect.restore(player.UserId)
 			spawnCharacter(player)
 			return true
 		end
@@ -894,6 +906,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Assists = 0,
 		})
 		cross.arrive(player)
+		reconnect.arrive(player)
 		if resumeActivity(player) then
 			return
 		end
@@ -917,10 +930,12 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		stopWaitingForProfile(player)
 		removeFromPublicZombies(player)
 		cross.remove(player)
+		reconnect.remove(player)
 		Parties.remove(player)
 		Range.remove(player)
 		Campaign.stop(player)
 		Zombies.disconnect(player)
+		reconnect.advertise(player.UserId)
 		removeFromQueue(player)
 		local record = entries[player]
 		if record then
@@ -964,6 +979,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		for _, member in members do
 			removeFromPublicZombies(member)
 			cross.cancel(member)
+			reconnect.cancelOffer(member)
 			member:SetAttribute("ZombiesNotice", "")
 			spawnCharacter(member)
 		end
@@ -993,10 +1009,42 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				if accepted then
 					removeFromPublicZombies(player)
 					cross.cancel(player)
+					reconnect.cancelOffer(player)
 					spawnCharacter(player)
 				end
 			end
 		end
+	end
+
+	local function startRange(player, draft)
+		local loadout
+		if draft ~= nil then
+			local reason
+			loadout, reason = Profiles.validatePracticeLoadout(player, draft)
+			if not loadout then
+				local notice = if Range.isAssigned(player) then "RangeNotice" else "LobbyNotice"
+				player:SetAttribute(notice, reason or "That loadout cannot be tested in the firing range.")
+				return
+			end
+		end
+		if Range.isAssigned(player) then
+			if loadout then
+				Range.setLoadout(player, loadout)
+				player:SetAttribute("RangeNotice", "")
+				if refreshRangeLoadout then refreshRangeLoadout(player) end
+			end
+			return
+		end
+		leaveQueue(player)
+		Range.assign(player)
+		Range.setLoadout(player, loadout)
+		removeFromPublicZombies(player)
+		cross.cancel(player)
+		reconnect.cancelOffer(player)
+		player:SetAttribute("LobbyNotice", "")
+		player:SetAttribute("RangeNotice", "")
+		player:SetAttribute("InRange", true)
+		spawnCharacter(player)
 	end
 
 	local function onLobbyAction(player, action, argument, secondary)
@@ -1024,16 +1072,21 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			updateVotes(current)
 		elseif action == "Class" and type(argument) == "string" and Profiles.getLoadout(player, argument, modeId(player)) then
 			player:SetAttribute("ClassId", argument)
-		elseif action == "Range" and unassigned(player) then
-			leaveQueue(player)
-			Range.assign(player)
-			removeFromPublicZombies(player)
-			cross.cancel(player)
-			player:SetAttribute("InRange", true)
-			spawnCharacter(player)
+			if Range.isAssigned(player) then
+				Range.setLoadout(player, nil)
+				player:SetAttribute("RangeNotice", "")
+				if refreshRangeLoadout then refreshRangeLoadout(player) end
+			end
+		elseif action == "Range" and (unassigned(player) or Range.isAssigned(player)) then
+			startRange(player, argument)
+		elseif action == "RangeConfigure" and Range.isAssigned(player) then
+			if Range.configure(player, argument, secondary) then
+				player:SetAttribute("RangeNotice", "")
+			end
 		elseif action == "ExitRange" and Range.isAssigned(player) then
 			Range.remove(player)
 			player:SetAttribute("InRange", false)
+			player:SetAttribute("RangeNotice", nil)
 			spawnCharacter(player)
 		elseif (action == "ZombiesStart" or action == "ZombiesCoopStart") and unassigned(player)
 			and type(argument) == "string" and ZombieCatalog.MapById[argument] then
@@ -1046,11 +1099,22 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			local queued, notice = cross.enqueue(player, argument)
 			if queued then
 				removeFromPublicZombies(player)
+				reconnect.cancelOffer(player)
 			elseif notice then
 				player:SetAttribute("ZombiesCrossQueueNotice", notice)
 			end
 		elseif action == "ZombiesCrossCancel" then
 			cross.cancel(player)
+		elseif action == "ZombiesCrossReconnect" and type(argument) == "string" and #argument == 36 then
+			local accepted, notice = reconnect.accept(player, argument, function()
+				removeFromPublicZombies(player)
+				cross.cancel(player)
+			end)
+			if not accepted and notice then
+				player:SetAttribute("ZombiesReconnectNotice", notice)
+			end
+		elseif action == "ZombiesCrossDeclineReconnect" and type(argument) == "string" and #argument == 36 then
+			reconnect.decline(player, argument)
 		elseif action == "ZombiesInvite" or action == "ZombiesAcceptInvite" or action == "ZombiesDeclineInvite" then
 			zombiesInvitationAction(player, action, argument)
 		elseif action == "ZombiesLeave" and Zombies.isActive(player) then
@@ -1070,6 +1134,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				leaveQueue(player)
 				removeFromPublicZombies(player)
 				cross.cancel(player)
+				reconnect.cancelOffer(player)
 				spawnCharacter(player)
 			end
 		elseif action == "CampaignLeave" and Campaign.isActive(player) then
@@ -1098,11 +1163,13 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		OnElimination = onElimination,
 		OnAssist = onAssist,
 		OnWeaponUsed = onWeaponUsed,
+		OnRangeShot = Range.recordShot,
 		GetLoadout = function(player)
 			if Campaign.isActive(player) then
 				return Arsenal.getPreset("class.assault")
 			end
-			return Zombies.getLoadout(player) or Profiles.getLoadout(player, player:GetAttribute("ClassId"), modeId(player))
+			return Range.getLoadout(player) or Zombies.getLoadout(player)
+				or Profiles.getLoadout(player, player:GetAttribute("ClassId"), modeId(player))
 				or Arsenal.getPreset("class.assault")
 		end,
 		Start = function()
@@ -1121,6 +1188,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			queueCounts()
 			publishPublicZombiesQueue()
 			cross.start()
+			reconnect.start()
 			Players.PlayerAdded:Connect(onPlayer)
 			Players.PlayerRemoving:Connect(onRemove)
 			lobbyAction.OnServerEvent:Connect(onLobbyAction)

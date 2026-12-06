@@ -1,4 +1,5 @@
 local Presentation = require(script.Parent.Presentation)
+local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
 local Color = Presentation.Color
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -453,6 +454,7 @@ end
 
 function SideModes.mountHud(parent, player, lobby, screen)
 	local notice = Presentation.label(parent, "", UDim2.new(0.5, -254, 0, 62), UDim2.fromOffset(508, 44), 16, Color.Text, true)
+	notice.Name = "ActivityNotice"
 	notice.TextXAlignment = Enum.TextXAlignment.Center
 	notice.TextWrapped = true
 	notice.Visible = false
@@ -554,13 +556,19 @@ function SideModes.mountHud(parent, player, lobby, screen)
 		teamHeading.Text = string.format("TEAM   %d / %d ACTIVE", alive, roster)
 		local reserves = player:GetAttribute("ZombiesReserves") or 0
 		teamFooter.Text = reserves > 0 and string.format("%d reconnecting", reserves) or ""
-		team.Size = UDim2.fromOffset(183, reserves > 0 and 106 or 88)
+		local teamSize = math.floor(math.min(183, parent.AbsoluteSize.X * 0.29))
 		local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
-		team.Position = touch and screen:GetAttribute("TouchLeftHanded") == true and UDim2.new(1, -198, 0, 124)
-			or UDim2.fromOffset(15, touch and 124 or 68)
+		local leftHanded = touch and screen:GetAttribute("TouchLeftHanded") == true
+		local teamY = touch and (parent.AbsoluteSize.Y < 265 and 111 or 124) or 68
+		local teamX = leftHanded and parent.AbsoluteSize.X - teamSize - 12 or 12
+		team.Size = UDim2.fromOffset(teamSize, reserves > 0 and 106 or 88)
+		team.Position = UDim2.fromOffset(teamX, teamY)
+		teamHeading.Size = UDim2.new(1, -18, 0, 21)
+		teamFooter.Size = UDim2.new(1, -18, 0, 16)
 		for index, row in ipairs(rows) do
 			local member = members[index]
 			row.Visible = member ~= nil
+			row.Size = UDim2.new(1, -18, 0, 18)
 			if member then
 				local state = member:GetAttribute("ZombiesState")
 				local suffix
@@ -597,6 +605,13 @@ function SideModes.mountHud(parent, player, lobby, screen)
 			local state = player:GetAttribute("ZombiesState")
 			local roster = player:GetAttribute("ZombiesRoster") or 1
 			updateTeam(phase, roster, teammates(player))
+			local viewport = parent.AbsoluteSize
+			local left = team.Visible and team.Position.X.Offset == 12 and 24 + team.Size.X.Offset or 12
+			local right = team.Visible and team.Position.X.Offset ~= 12 and viewport.X - team.Size.X.Offset - 24 or viewport.X - 12
+			local noticeX, noticeWidth = ResponsiveLayout.centered(viewport.X, 508, left, right)
+			notice.Position, notice.Size = UDim2.fromOffset(noticeX, 60), UDim2.fromOffset(noticeWidth, 44)
+			local buttonSize = math.min(224, noticeWidth)
+			ready.Position, ready.Size = UDim2.fromOffset(noticeX + (noticeWidth - buttonSize) * 0.5, 109), UDim2.fromOffset(buttonSize, 43)
 			if phase ~= "Preparation" then
 				waiting = false
 			end
@@ -623,8 +638,10 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				notice.Text = string.format("%sExtraction vote   •   %d extract   •   %d stay   •   %ds", downed, extract, keepGoing, remaining)
 				ready.Visible = true
 				stay.Visible = true
-				ready.Position = UDim2.new(0.5, -175, 0, 112)
-				ready.Size = UDim2.fromOffset(168, 43)
+				local optionWidth = math.min(168, (noticeWidth - 8) * 0.5)
+				local choiceX = noticeX + (noticeWidth - 2 * optionWidth - 8) * 0.5
+				ready.Position, ready.Size = UDim2.fromOffset(choiceX, 109), UDim2.fromOffset(optionWidth, 43)
+				stay.Position, stay.Size = UDim2.fromOffset(choiceX + optionWidth + 8, 109), UDim2.fromOffset(optionWidth, 43)
 				ready.Text = (choice == "Extract" and "VOTED TO EXTRACT" or "EXTRACT") .. rightSuffix
 				stay.Text = (choice == "Stay" and "VOTED TO STAY" or "KEEP SURVIVING") .. leftSuffix
 			elseif state == "Downed" then
@@ -645,6 +662,8 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				notice.Text ..= string.format("   •   %ds", remaining)
 			end
 		elseif mode == "Campaign" then
+			local x, width = ResponsiveLayout.centered(parent.AbsoluteSize.X, 508, 12, parent.AbsoluteSize.X - 12)
+			notice.Position, notice.Size = UDim2.fromOffset(x, 61), UDim2.fromOffset(width, 44)
 			notice.TextColor3 = Color.Text
 			notice.Text = player:GetAttribute("CampaignObjective") or ""
 		end
