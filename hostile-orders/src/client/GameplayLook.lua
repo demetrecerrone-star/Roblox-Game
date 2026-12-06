@@ -8,22 +8,10 @@ local function angles(direction)
 	return math.atan2(-direction.X, -direction.Z), math.asin(math.clamp(direction.Y, -1, 1))
 end
 
-function GameplayLook.sensitivity(hud, character)
-	if character:GetAttribute("Aiming") ~= true then
-		return hud:GetAttribute("LookSensitivity") or 1
-	end
-	local category = character:GetAttribute("WeaponCategory")
-	local attachments = character:GetAttribute("WeaponAttachments")
-	local scoped = category == "sniper" or category == "marksman"
-	if not scoped and type(attachments) == "string" then
-		for id in string.gmatch(attachments, "[^,]+") do
-			if string.match(id, "^attachment%.optics%.0[345]$") then
-				scoped = true
-				break
-			end
-		end
-	end
-	return hud:GetAttribute(scoped and "ScopeSensitivity" or "AimSensitivity") or 1
+function GameplayLook.sensitivity(hud, sight)
+	local key = if not sight then "LookSensitivity" elseif sight.kind == "Scope" then "ScopeSensitivity" else "AimSensitivity"
+	local horizontal = hud:GetAttribute(key) or 1
+	return horizontal, hud:GetAttribute(key .. "Y") or horizontal
 end
 
 function GameplayLook.nativeDelta(previous, current)
@@ -59,10 +47,10 @@ function GameplayLook.touchDragDelta(delta, viewport)
 	return -delta.X * radiansPerPixel, -delta.Y * radiansPerPixel
 end
 
-function GameplayLook.adjustFrame(previous, current, yawDelta, pitchDelta, sensitivity, invertX, invertY)
+function GameplayLook.adjustFrame(previous, current, yawDelta, pitchDelta, horizontal, vertical, invertX, invertY)
 	local baseYaw, basePitch = angles(previous.LookVector)
-	local yaw = baseYaw + yawDelta * sensitivity * (invertX and -1 or 1)
-	local pitch = math.clamp(basePitch + pitchDelta * sensitivity * (invertY and -1 or 1), -pitchLimit, pitchLimit)
+	local yaw = baseYaw + yawDelta * horizontal * (invertX and -1 or 1)
+	local pitch = math.clamp(basePitch + pitchDelta * vertical * (invertY and -1 or 1), -pitchLimit, pitchLimit)
 	return CFrame.new(current.Position) * CFrame.fromOrientation(pitch, yaw, 0)
 end
 

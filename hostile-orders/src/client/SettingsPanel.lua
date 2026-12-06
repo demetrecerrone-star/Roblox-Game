@@ -37,14 +37,16 @@ local audioSettings = {
 }
 
 local sensitivityLevels = { 0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2 }
-local lookSettings = {
-	{ "LookSensitivity", "Look sensitivity", "lookSensitivity", sensitivityLevels, percent },
-	{ "AimSensitivity", "Aim sensitivity", "aimSensitivity", sensitivityLevels, percent },
-	{ "ScopeSensitivity", "Scoped aim sensitivity", "scopeSensitivity", sensitivityLevels, percent },
-	{ "InvertX", "Invert horizontal look", "invertX" },
-	{ "InvertY", "Invert vertical look", "invertY" },
-	{ "RightStickDeadzone", "Right-stick dead zone", "controllerDeadzone", { 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35 }, function(value)
-		return value == 0.15 and "ROBLOX DEFAULT" or percent(value)
+local lookModes = {
+	{ "Camera Look", "LookSensitivity", "lookSensitivity" },
+	{ "Aim Down Sights", "AimSensitivity", "aimSensitivity" },
+	{ "Magnified Scope", "ScopeSensitivity", "scopeSensitivity" },
+}
+local lookOptions = {
+	{ "InvertX", "Invert horizontal", "invertX" },
+	{ "InvertY", "Invert vertical", "invertY" },
+	{ "RightStickDeadzone", "Stick dead zone", "controllerDeadzone", { 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35 }, function(value)
+		return value == 0.15 and "DEFAULT" or percent(value)
 	end },
 }
 
@@ -91,10 +93,12 @@ function SettingsPanel.open(panel, controller, onFocus, openTouchEditor)
 		controller.edit({ [setting] = not controller.get()[setting] })
 	end
 
-	local function settingRow(parent, positionX, positionY, row)
+	local function settingRow(parent, positionX, positionY, row, width)
 		local name, label, key, values, format = table.unpack(row, 1, 6)
-		title(parent, label, positionX, positionY + 5, 218)
-		local control = button(parent, name, "", positionX + 225, positionY, 162, 43, function()
+		local controlWidth = if width then 84 else 162
+		local labelWidth = (width or 387) - controlWidth - 7
+		title(parent, label, positionX, positionY + 5, labelWidth)
+		local control = button(parent, name, "", positionX + labelWidth + 7, positionY, controlWidth, 43, function()
 			if values then
 				controller.edit({ [key] = cycle(controller.get()[key], values) })
 			else
@@ -128,14 +132,16 @@ function SettingsPanel.open(panel, controller, onFocus, openTouchEditor)
 
 	local function drawLook()
 		local first
-		for index, row in ipairs(lookSettings) do
-			local x = index > 3 and 423 or 0
-			local y = (index - 1) % 3 * 52
-			local control = settingRow(body, x, y, row)
+		Presentation.frame(body, "LookOptionsRule", UDim2.fromOffset(0, 141), UDim2.fromOffset(812, 1), Color.Border)
+		for index, mode in ipairs(lookModes) do
+			local caption, name, key = table.unpack(mode)
+			local x = (index - 1) * 278
+			title(body, caption, x, 0, 256)
+			local control = settingRow(body, x, 38, { name, "Horizontal", key, sensitivityLevels, percent }, 256)
+			settingRow(body, x, 88, { name .. "Y", "Vertical", key .. "Y", sensitivityLevels, percent }, 256)
+			settingRow(body, x, 153, lookOptions[index], 256)
 			first = first or control
 		end
-		local note = Presentation.label(body, "Scoped aim applies to sniper and marksman rifles and zoom optics. A custom dead zone controls the right stick.", UDim2.fromOffset(0, 161), UDim2.fromOffset(805, 39), 14, Color.Muted)
-		note.TextWrapped = true
 		return first
 	end
 

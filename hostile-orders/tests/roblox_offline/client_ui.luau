@@ -490,9 +490,16 @@ click("ReduceMotion")
 click("ToggleAim")
 click("Vibration")
 click("LookSettings")
+auditMenu("Per-axis look settings")
 click("LookSensitivity")
+click("LookSensitivityY")
+click("LookSensitivityY")
 click("AimSensitivity")
+click("AimSensitivityY")
+click("AimSensitivityY")
+click("AimSensitivityY")
 click("ScopeSensitivity")
+click("ScopeSensitivityY")
 click("InvertY")
 click("RightStickDeadzone")
 click("TouchSettings")
@@ -520,6 +527,9 @@ assert(screen:GetAttribute("ReducedMotion"))
 assert(profile.State.settings.vibration == false and player:GetAttribute("HOControllerVibration") == false)
 assert(profile.State.settings.lookSensitivity == 1.25 and profile.State.settings.aimSensitivity == 1.25)
 assert(profile.State.settings.scopeSensitivity == 1.25 and profile.State.settings.invertY)
+assert(profile.State.settings.lookSensitivityY == 1.5 and screen:GetAttribute("LookSensitivityY") == 1.5)
+assert(profile.State.settings.aimSensitivityY == 1.75 and screen:GetAttribute("AimSensitivityY") == 1.75)
+assert(profile.State.settings.scopeSensitivityY == 1.25 and screen:GetAttribute("ScopeSensitivityY") == 1.25)
 assert(profile.State.settings.controllerDeadzone == 0.20 and screen:GetAttribute("ControllerDeadzone") == 0.20)
 do
 	local inputService = service.UserInputService
@@ -901,23 +911,53 @@ camera.CFrame = start
 frame()
 local yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
 closeAngle(yaw, nativeYaw * 1.25)
-closeAngle(pitch, nativePitch * -1.25)
+closeAngle(pitch, nativePitch * -1.5)
 assert(camera.CFrame.Position == eye and camera.CameraSubject == humanoid and camera.CameraType == roblox.Enum.CameraType.Custom)
 
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.KeyboardAndMouse
+camera.CFrame = start
+frame()
+yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(yaw, nativeYaw * 1.25)
+closeAngle(pitch, nativePitch * -1.5)
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
 player.Character:SetAttribute("Aiming", true)
 screen:SetAttribute("AimSensitivity", 0.5)
 screen:SetAttribute("ScopeSensitivity", 0.25)
 player.Character:SetAttribute("WeaponCategory", "ar")
 camera.CFrame = start
 frame()
-local normalAim = gameplayLook.nativeDelta(start, camera.CFrame)
+local normalAim, normalPitch = gameplayLook.nativeDelta(start, camera.CFrame)
 closeAngle(normalAim, nativeYaw * 0.5)
+closeAngle(normalPitch, nativePitch * -1.75)
+local ironFov = camera.FieldOfView
 player.Character:SetAttribute("WeaponAttachments", "attachment.optics.05")
 camera.CFrame = start
 frame()
-local scopeAim = gameplayLook.nativeDelta(start, camera.CFrame)
+local scopeAim, scopePitch = gameplayLook.nativeDelta(start, camera.CFrame)
 closeAngle(scopeAim, nativeYaw * 0.25)
+closeAngle(scopePitch, nativePitch * -1.25)
+assert(camera.FieldOfView < ironFov, "A magnified scope should narrow the camera beyond regular ADS, even with reduced motion.")
+local scopedFov = camera.FieldOfView
+player.Character:SetAttribute("Reloading", true)
+camera.CFrame = start
+frame()
+local reloadYaw, reloadPitch = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(reloadYaw, nativeYaw * 1.25)
+closeAngle(reloadPitch, nativePitch * -1.5)
+assert(camera.FieldOfView == screen:GetAttribute("BaseFOV"), "Lowering the optic to reload should release ADS zoom.")
+player.Character:SetAttribute("Reloading", false)
+player.Character:SetAttribute("WeaponCategory", "sniper")
+player.Character:SetAttribute("WeaponAttachments", "attachment.optics.01")
+camera.CFrame = start
+frame()
+local reflexAim, reflexPitch = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(reflexAim, nativeYaw * 0.5)
+closeAngle(reflexPitch, nativePitch * -1.75)
+assert(camera.FieldOfView == ironFov and camera.FieldOfView > scopedFov, "A mounted reflex must override the stock sniper scope.")
 player.Character:SetAttribute("Aiming", false)
+player.Character:SetAttribute("WeaponCategory", "ar")
+player.Character:SetAttribute("WeaponAttachments", nil)
 
 do
 	local inputService = service.UserInputService
@@ -954,7 +994,7 @@ do
 	fireFrame()
 	yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
 	closeAngle(yaw, -math.rad(12) * 1.25)
-	closeAngle(pitch, -math.rad(4) * 1.25)
+	closeAngle(pitch, -math.rad(4) * 1.5)
 	assert(combat.LastAction == initialShot, "Holding Fire must respect the trigger cadence.")
 	nativeYaw = 0.12
 	drag(trigger, 15, 0)
@@ -974,6 +1014,7 @@ do
 	local burstShot = combat.LastAction
 	assert(burstShot ~= heldShot)
 	screen:SetAttribute("LookSensitivity", 1)
+	screen:SetAttribute("LookSensitivityY", 1)
 	screen:SetAttribute("InvertLookY", false)
 	drag(burstTrigger, 30, 15)
 	fireFrame()
@@ -981,6 +1022,7 @@ do
 	closeAngle(yaw, nativeYaw - math.rad(8))
 	closeAngle(pitch, -math.rad(4))
 	screen:SetAttribute("LookSensitivity", 1.25)
+	screen:SetAttribute("LookSensitivityY", 1.5)
 	screen:SetAttribute("InvertLookY", true)
 	for _ = 1, 4 do fireFrame() end
 	assert(combat.LastAction == burstShot, "A held burst weapon must wait for its full burst cadence.")
@@ -1018,17 +1060,23 @@ closeAngle(yaw, 0)
 closeAngle(pitch, 0)
 camera.CFrame = start
 service.UserInputService.AxisX = 0.5
+service.UserInputService.AxisY = 0.4
 frame()
-yaw = gameplayLook.nativeDelta(start, camera.CFrame)
-assert(yaw < 0, "The right-stick input outside the chosen dead zone rotates the view.")
+yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+local stickYaw, stickPitch = gameplayLook.thumbstickDelta(roblox.Vector2.new(0.5, 0.4), 0.20, 0.1, 1, 1)
+closeAngle(yaw, stickYaw * 1.25)
+closeAngle(pitch, stickPitch * -1.5)
 service.UserInputService.AxisX = 0
+service.UserInputService.AxisY = 0
 screen:SetAttribute("LookSensitivity", 1)
+screen:SetAttribute("LookSensitivityY", 1)
 screen:SetAttribute("InvertLookY", false)
 screen:SetAttribute("ControllerDeadzone", 0.15)
 camera.CFrame = start
 frame()
 assert(camera.CFrame == roblox.CFrame.new(eye) * roblox.CFrame.fromOrientation(nativePitch, nativeYaw, 0), "Defaults keep the native view unchanged.")
 screen:SetAttribute("LookSensitivity", 1.25)
+screen:SetAttribute("LookSensitivityY", 1.5)
 screen:SetAttribute("InvertLookY", true)
 screen:SetAttribute("ControllerDeadzone", 0.20)
 input("Pause")

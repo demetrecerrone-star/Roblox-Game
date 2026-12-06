@@ -5,6 +5,15 @@ assert(defaults.fieldOfView == 75 and defaults.reduceFlashes and defaults.subtit
 assert(defaults.uiScale == 1 and defaults.touchOpacity == 1 and not defaults.touchLeftHanded)
 assert(not defaults.toggleAim and not defaults.reducedMotion and next(defaults.touchOffsets) == nil)
 assert(rules.reconcile(false).controllerDeadzone == 0.15)
+local legacy = rules.reconcile({ lookSensitivity = 1.5, aimSensitivity = 0.75, scopeSensitivity = 0.5 })
+assert(legacy.lookSensitivityY == 1.5 and legacy.aimSensitivityY == 0.75 and legacy.scopeSensitivityY == 0.5)
+local split = assert(rules.apply(legacy, { lookSensitivity = 2, aimSensitivityY = 0.25, scopeSensitivityY = 1.25 }))
+assert(split.lookSensitivity == 2 and split.lookSensitivityY == 1.5)
+assert(split.aimSensitivity == 0.75 and split.aimSensitivityY == 0.25)
+assert(split.scopeSensitivity == 0.5 and split.scopeSensitivityY == 1.25)
+assert(rules.reconcile(split).scopeSensitivityY == 1.25 and rules.reconcile(split).lookSensitivityY == 1.5)
+assert(rules.reconcile({ aimSensitivity = 0.75, aimSensitivityY = math.huge }).aimSensitivityY == 0.75)
+assert(not rules.apply(split, { lookSensitivityY = 0.24 }))
 
 local stored = {
 	lookSensitivity = 0 / 0,

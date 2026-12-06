@@ -8,7 +8,9 @@ local CampaignCamera = require(script.Parent.CampaignCamera)
 local GameplayLook = require(script.Parent.GameplayLook)
 
 local player = Players.LocalPlayer
-local matchState = ReplicatedStorage:WaitForChild("HostileOrders"):WaitForChild("MatchState")
+local shared = ReplicatedStorage:WaitForChild("HostileOrders")
+local matchState = shared:WaitForChild("MatchState")
+local WeaponPresentation = require(shared:WaitForChild("WeaponPresentation"))
 local playerGui = player:WaitForChild("PlayerGui")
 local hud = playerGui:WaitForChild("HostileOrdersHUD")
 
@@ -19,6 +21,22 @@ local campaignCamera = CampaignCamera.new(player)
 local nativeSettings = UserSettings().GameSettings
 local beforeCamera
 local windowFocused = true
+local lastSight, lastCategory, lastAttachments
+local aimStances = { Stand = true, Crouch = true, Prone = true, WallRun = true }
+
+local function aimingSight(character)
+	if not character or character:GetAttribute("Aiming") ~= true or character:GetAttribute("Reloading")
+		or not aimStances[character:GetAttribute("MovementState") or "Stand"] then
+		return nil
+	end
+	local category = character:GetAttribute("WeaponCategory")
+	local attachments = character:GetAttribute("WeaponAttachments")
+	if not lastSight or category ~= lastCategory or attachments ~= lastAttachments then
+		lastSight = WeaponPresentation.sightInfo(category, attachments)
+		lastCategory, lastAttachments = category, attachments
+	end
+	return lastSight
+end
 
 UserInputService.WindowFocusReleased:Connect(function()
 	windowFocused = false
@@ -84,13 +102,13 @@ RunService:BindToRenderStep("HostileOrdersLookSample", Enum.RenderPriority.Camer
 		and preferred ~= Enum.PreferredInput.KeyboardAndMouse then
 		return
 	end
-	local sensitivity = GameplayLook.sensitivity(hud, character)
+	local horizontal, vertical = GameplayLook.sensitivity(hud, aimingSight(character))
 	local invertX = hud:GetAttribute("InvertLookX") == true
 	local invertY = hud:GetAttribute("InvertLookY") == true
 	local customDeadzone = GameplayLook.customDeadzone(hud, preferred)
-	if preferred == Enum.PreferredInput.Touch or sensitivity ~= 1 or invertX or invertY or customDeadzone then
+	if preferred == Enum.PreferredInput.Touch or horizontal ~= 1 or vertical ~= 1 or invertX or invertY or customDeadzone then
 		beforeCamera = {
-			camera = camera, humanoid = humanoid, preferred = preferred, frame = camera.CFrame, sensitivity = sensitivity,
+			camera = camera, humanoid = humanoid, preferred = preferred, frame = camera.CFrame, horizontal = horizontal, vertical = vertical,
 			invertX = invertX, invertY = invertY, customDeadzone = customDeadzone,
 		}
 	end
@@ -105,7 +123,7 @@ local function tuneLook(camera, character, deltaTime, fireDrag)
 		return
 	end
 	local hasFireDrag = sample.preferred == Enum.PreferredInput.Touch and fireDrag ~= Vector2.zero
-	if not hasFireDrag and sample.sensitivity == 1 and not sample.invertX and not sample.invertY and not sample.customDeadzone then
+	if not hasFireDrag and sample.horizontal == 1 and sample.vertical == 1 and not sample.invertX and not sample.invertY and not sample.customDeadzone then
 		return
 	end
 	local frame = camera.CFrame
@@ -130,7 +148,7 @@ local function tuneLook(camera, character, deltaTime, fireDrag)
 		pitch += dragPitch
 	end
 	camera.CFrame = GameplayLook.adjustFrame(
-		sample.frame, frame, yaw, pitch, sample.sensitivity, sample.invertX, sample.invertY
+		sample.frame, frame, yaw, pitch, sample.horizontal, sample.vertical, sample.invertX, sample.invertY
 	)
 end
 
@@ -164,8 +182,15 @@ RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Came
 	local targetFov = hud:GetAttribute("BaseFOV") or 75
 	local character = player.Character
 	tuneLook(camera, character, deltaTime, fireDrag)
-	if character and character:GetAttribute("Aiming") and hud:GetAttribute("GameplayVisible") and not hud:GetAttribute("ReducedMotion") then
-		targetFov = targetFov * 0.8
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local sight = eligibleLook(camera, humanoid) and aimingSight(character)
+	if sight then
+		targetFov = if sight.kind == "Scope" then math.deg(2 * math.atan(math.tan(math.rad(targetFov * 0.5)) / sight.zoom))
+			else targetFov * 0.8
 	end
-	camera.FieldOfView += (targetFov - camera.FieldOfView) * (1 - math.exp(-deltaTime * 15))
+	if hud:GetAttribute("ReducedMotion") then
+		camera.FieldOfView = targetFov
+	else
+		camera.FieldOfView += (targetFov - camera.FieldOfView) * (1 - math.exp(-deltaTime * 15))
+	end
 end)

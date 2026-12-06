@@ -1,3 +1,4 @@
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -7,7 +8,10 @@ local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local WeaponPresentation = require(shared:WaitForChild("WeaponPresentation"))
 local CharacterPoses = require(script.Parent:WaitForChild("CharacterPoses"))
 local WeaponActions = require(script.Parent:WaitForChild("WeaponActions"))
-local gui = player:WaitForChild("PlayerGui"):WaitForChild("HostileOrdersHUD")
+local WeaponSights = require(script.Parent:WaitForChild("WeaponSights"))
+local playerGui = player:WaitForChild("PlayerGui")
+local gui = playerGui:WaitForChild("HostileOrdersHUD")
+local renderSight = WeaponSights.mount(playerGui)
 
 local hipPose = CFrame.new(0.59, -0.59, -1.59)
 local stancePoses = {
@@ -71,21 +75,23 @@ local function readyModel(model, camera, character, withSupportArm)
 	if withSupportArm and left then
 		addArm(model, "Left", left.Position, sleeve, glove)
 	end
+	local parts = {}
 	for _, child in ipairs(model:GetDescendants()) do
 		if child:IsA("BasePart") then
 			child.Anchored = true
+			table.insert(parts, child)
 		elseif child:IsA("WeldConstraint") then
 			child:Destroy()
 		end
 	end
 	model.Name = "HostileOrdersFirstPerson"
 	model.Parent = camera
+	return parts
 end
 
 local function buildView(camera, character, id, encoded, camouflage)
 	local category = character:GetAttribute("WeaponCategory") or string.match(id, "^weapon%.([%w%-]+)%.") or "ar"
 	local model = WeaponPresentation.Build(category, id, WeaponPresentation.DecodeAttachments(encoded), camouflage)
-	local sight = model.PrimaryPart:FindFirstChild("AimReference")
 	local muzzle = model.PrimaryPart:FindFirstChild("Muzzle")
 	local reloadPart = model:FindFirstChild("ReloadPart")
 	local rel = reloadPart and model:GetPivot():ToObjectSpace(reloadPart.CFrame)
@@ -96,7 +102,7 @@ local function buildView(camera, character, id, encoded, camouflage)
 			CFrame.new(muzzlePosition), Enum.Material.Neon)
 		glint.Transparency = 1
 	end
-	readyModel(model, camera, character, category ~= "melee")
+	local parts = readyModel(model, camera, character, category ~= "melee")
 	local support = {}
 	for _, name in { "LeftGlove", "LeftCuff", "LeftSleeve" } do
 		local part = model:FindFirstChild(name)
@@ -112,7 +118,8 @@ local function buildView(camera, character, id, encoded, camouflage)
 		camouflage = camouflage,
 		slot = character:GetAttribute("WeaponSlot"),
 		position = hipPose,
-		aimHeight = sight and sight.Position.Y or 0.21,
+		sight = WeaponSights.read(model),
+		parts = parts,
 		reloadPart = reloadPart,
 		reloadOffset = rel,
 		support = support,
@@ -128,6 +135,16 @@ local function buildView(camera, character, id, encoded, camouflage)
 		step = 0,
 		raisedAt = os.clock(),
 	}
+end
+
+local function occludeView(view, occluded)
+	if view.occluded == occluded then
+		return
+	end
+	view.occluded = occluded
+	for _, part in ipairs(view.parts) do
+		part.LocalTransparencyModifier = if occluded then 1 else 0
+	end
 end
 
 local function showAvatar()
@@ -179,6 +196,7 @@ local function clearOutgoing()
 end
 
 local function destroyView()
+	renderSight(nil)
 	clearSpecial()
 	clearOutgoing()
 	if current then
@@ -197,6 +215,7 @@ local function replaceView(camera, character, id, encoded, camouflage, serverNow
 		and phase ~= nil
 	if current then
 		if swapping and phase < 0.45 then
+			occludeView(current, false)
 			if current.glint then
 				current.glint.Transparency = 1
 			end
@@ -277,6 +296,9 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	local camera = workspace.CurrentCamera
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local visible = gui:GetAttribute("GameplayVisible") == true and camera and humanoid and humanoid.Health > 0
+		and gui:GetAttribute("MenuVisible") ~= true and (gui:GetAttribute("ZombiesSpectateId") or 0) == 0
+		and camera.CameraType == Enum.CameraType.Custom and camera.CameraSubject == humanoid
+		and player.CameraMode == Enum.CameraMode.LockFirstPerson and not GuiService.MenuIsOpen
 	if not visible or lastCharacter ~= character then
 		destroyView()
 		showAvatar()
@@ -303,6 +325,8 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	local reducedEffects = gui:GetAttribute("ReducedEffects") ~= false
 	local aiming = character:GetAttribute("Aiming") == true
 	local stance = character:GetAttribute("MovementState") or "Stand"
+	local aimPose = aiming and current.sight and (stance == "Stand" or stance == "Crouch" or stance == "Prone" or stance == "WallRun")
+		and WeaponSights.pose(current.sight, camera.NearPlaneZ)
 	local shot = character:GetAttribute("ShotPulse") or 0
 	local melee = character:GetAttribute("MeleePulse") or 0
 	local equipment = character:GetAttribute("EquipmentPulse") or 0
@@ -313,7 +337,7 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 		local wasHoldingProp = special ~= nil or outgoing ~= nil
 		clearSpecial()
 		if wasHoldingProp then
-			current.position = if aiming then CFrame.new(0, -current.aimHeight - 0.036, -1.53) else hipPose
+			current.position = aimPose or hipPose
 		end
 		current.shot = shot
 		local control = character:GetAttribute("WeaponControl") or 65
@@ -365,6 +389,7 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 		inspection = nil
 	end
 	local handPose, propPose
+	local sightInUse = aimPose and not hasSpecial and not reloading and not inspection
 	if hasSpecial then
 		target = hipPose * CFrame.new(0, -0.79, 0) * CFrame.Angles(-0.32, 0, -0.21)
 	elseif reloading then
@@ -375,8 +400,8 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 		target = hipPose * bodyPose
 	elseif inspection then
 		target *= WeaponActions.Inspect(current.category, inspection, reducedMotion)
-	elseif aiming and (stance == "Stand" or stance == "Crouch" or stance == "Prone" or stance == "WallRun") then
-		target = CFrame.new(0, -current.aimHeight - 0.036, -1.53)
+	elseif sightInUse then
+		target = aimPose
 	elseif stance == "Vault" or stance == "Mantle" then
 		local weight = CharacterPoses.TraversalWeight(
 			character:GetAttribute("MovementStartAt") or 0,
@@ -393,7 +418,11 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	if timestamp - current.raisedAt < 0.24 and quickHands then
 		interpolation *= 1.15
 	end
-	current.position = current.position:Lerp(target, 1 - math.exp(-delta * interpolation))
+	if sightInUse and reducedMotion and drawProgress >= 1 then
+		current.position = target
+	else
+		current.position = current.position:Lerp(target, 1 - math.exp(-delta * interpolation))
+	end
 	local move = if aiming or reducedMotion then 0 else math.min(1, humanoid.MoveDirection.Magnitude)
 	current.step += delta * (cadenceByState[stance] or 11)
 	local bob = math.sin(current.step) * 0.032 * move
@@ -402,11 +431,17 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	local flinch = current.flinch * (reducedMotion and 0 or 1)
 	current.recoil *= math.exp(-delta * 19)
 	current.flinch *= math.exp(-delta * 11)
-	local pivot = camera.CFrame * current.position * CFrame.new(sway, bob, recoil)
-		* CFrame.Angles(recoil * 0.46 - flinch, 0, flinch * 0.66)
-	if drawProgress < 1 then
-		pivot *= WeaponActions.Draw(drawProgress, reducedMotion, networkDraw ~= nil)
+	local localPose = current.position * CFrame.new(sway, bob, recoil)
+	if not sightInUse then
+		localPose *= CFrame.Angles(recoil * 0.46 - flinch, 0, flinch * 0.66)
 	end
+	if drawProgress < 1 then
+		localPose *= WeaponActions.Draw(drawProgress, reducedMotion, networkDraw ~= nil)
+	end
+	local kind = sightInUse and drawProgress >= 1 and WeaponSights.aligned(current.sight, localPose) and current.sight.kind
+	local scopeVisible = renderSight(kind or nil)
+	occludeView(current, scopeVisible)
+	local pivot = camera.CFrame * localPose
 	current.model:PivotTo(pivot)
 	if handPose or current.reloadingProp then
 		local offset = handPose or CFrame.identity

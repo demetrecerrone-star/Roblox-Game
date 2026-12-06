@@ -162,6 +162,119 @@ local function marker(root, name, position)
 	return attachment
 end
 
+local function optic(kind, zoom, radius, span, wall, shape)
+	return table.freeze({ kind = kind, zoom = zoom, radius = radius, span = span, wall = wall, shape = shape })
+end
+
+local irons = table.freeze({ kind = "Iron", zoom = 1, radius = 0.022 })
+local defaultSights = {
+	marksman = optic("Scope", 1.9, 0.104, 0.34, 0.022, "tube"),
+	sniper = optic("Scope", 2.7, 0.113, 0.46, 0.024, "tube"),
+}
+local attachmentSights = {
+	optic("Reflex", 1, 0.103, 0.061, 0.014, "window"),
+	optic("Reflex", 1, 0.116, 0.102, 0.017, "bezel"),
+	optic("Scope", 1.6, 0.101, 0.29, 0.020, "tube"),
+	optic("Scope", 2.2, 0.112, 0.39, 0.021, "tube"),
+	optic("Scope", 3, 0.126, 0.49, 0.025, "tube"),
+}
+local addonFamilies = {
+	optics = true, muzzles = true, barrels = true, underbarrels = true,
+	magazines = true, stocks = true, ["rear-grips"] = true, lasers = true,
+}
+
+local function selectedAddons(attachmentIds)
+	local addons, seen = {}, {}
+	if type(attachmentIds) ~= "table" then
+		return addons, nil
+	end
+	for _, id in ipairs(attachmentIds) do
+		local family, appearance
+		if type(id) == "string" then
+			family, appearance = string.match(id, "^attachment%.([%w%-]+)%.(%d+)$")
+		end
+		local index = tonumber(appearance)
+		if family and addonFamilies[family] and index and index >= 1 and index <= 5 and not seen[family] then
+			seen[family] = index
+			table.insert(addons, { family = family, index = index })
+			if #addons == 5 then
+				break
+			end
+		end
+	end
+	return addons, seen.optics
+end
+
+local function selectedSight(category, opticIndex)
+	return attachmentSights[opticIndex] or defaultSights[category] or irons
+end
+
+local function buildIrons(model, design, railTop)
+	local rearZ = design.length * 0.25
+	local frontZ = -design.length * 0.31
+	local notch = math.clamp(design.width * 0.18, 0.041, 0.055)
+	local aimY = railTop + 0.061
+	box(model, "Sight", Vector3.new(0.023, 0.033, 0.038), Vector3.new(0, railTop + 0.0165, frontZ), design.trim)
+	for _, side in { -1, 1 } do
+		local name = if side == -1 then "SightRearLeft" else "SightRearRight"
+		box(model, name, Vector3.new(0.014, 0.027, 0.037), Vector3.new(side * notch, railTop + 0.0135, rearZ), rubber)
+	end
+	marker(model.PrimaryPart, "AimReference", Vector3.new(0, aimY, rearZ + 0.019))
+end
+
+local function buildOpenWindow(model, center, radius, wall, span, finish)
+	local width = radius * 1.13
+	local edge = radius + wall * 0.5
+	for _, side in { -1, 1 } do
+		local verticalName = if side == -1 then "OpticFrameBottom" else "OpticFrameTop"
+		local sideName = if side == -1 then "OpticFrameLeft" else "OpticFrameRight"
+		box(model, verticalName, Vector3.new(2 * (width + wall), wall, span),
+			center + Vector3.new(0, side * edge, 0), finish)
+		box(model, sideName, Vector3.new(wall, radius * 2, span),
+			center + Vector3.new(side * (width + wall * 0.5), 0, 0), finish)
+	end
+end
+
+local function buildHollowTube(model, center, radius, wall, span, finish, trim)
+	local faces = 8
+	local faceWidth = 2 * (radius + wall) * math.tan(math.pi / faces)
+	for face = 0, faces - 1 do
+		local angle = face * 2 * math.pi / faces
+		local frame = CFrame.new(center) * CFrame.Angles(0, 0, angle) * CFrame.new(0, radius + wall * 0.5, 0)
+		local color = if face % 2 == 0 then finish else finish:Lerp(trim, 0.18)
+		addPart(model, "OpticWall" .. face, Vector3.new(faceWidth, wall, span), frame, color)
+	end
+end
+
+local function buildSight(model, category, design, opticIndex)
+	local sight = selectedSight(category, opticIndex)
+	local railTop = design.depth * 0.5 + 0.0445
+	model:SetAttribute("SightType", sight.kind)
+	model:SetAttribute("SightZoom", sight.zoom)
+	if sight.kind == "Iron" then
+		model:SetAttribute("SightApertureRadius", sight.radius)
+		model:SetAttribute("SightDepth", 0)
+		buildIrons(model, design, railTop)
+		return
+	end
+
+	local radius = math.clamp(sight.radius + (design.width - 0.26) * 0.06, 0.096, 0.143)
+	local saddleHeight = 0.025
+	local center = Vector3.new(0, railTop + saddleHeight + radius + sight.wall, design.length * 0.09)
+	local finish = if opticIndex == 4 then design.trim else graphite
+	local name = if opticIndex then "AttachmentOptics" else "Sight"
+	box(model, name, Vector3.new(radius * 1.55, saddleHeight, math.min(sight.span, design.length * 0.31)),
+		Vector3.new(0, railTop + saddleHeight * 0.5, center.Z), rubber)
+	if sight.shape == "window" then
+		buildOpenWindow(model, center, radius, sight.wall, sight.span, finish)
+	else
+		buildHollowTube(model, center, radius, sight.wall, sight.span, finish, design.trim)
+	end
+	marker(model.PrimaryPart, "AimReference", center + Vector3.new(0, 0, sight.span * 0.5))
+	model:SetAttribute("SightApertureRadius", radius)
+	model:SetAttribute("SightDepth", sight.span)
+end
+
 local function buildBlade(model, design)
 	local width, length, depth = design.width, design.length, design.depth
 	local grip = Vector3.new(0, -0.03, 0.12)
@@ -185,21 +298,7 @@ end
 local function fitAddon(model, category, index, design)
 	local width, depth, length = design.width, design.depth, design.length
 	local finish = index == 4 and design.trim or graphite
-	if category == "optics" then
-		local rise = depth * 0.5 + 0.11 + index * 0.019
-		local shape = if index <= 2 then "Block" else "Tube"
-		local pos = Vector3.new(0, rise, length * 0.08)
-		if shape == "Tube" then
-			cylinder(model, "AttachmentOptics", width * 0.81, 0.29 + 0.055 * index, pos, finish)
-		else
-			box(model, "AttachmentOptics", Vector3.new(width * 0.73, 0.12 + 0.025 * index, 0.22), pos, finish)
-		end
-		local glass = box(model, "OpticLens", Vector3.new(width * 0.53, 0.075, 0.024),
-			pos + Vector3.new(0, 0, 0.12 + math.max(0, index - 2) * 0.04), lens)
-		glass.Transparency = 0.45
-		model.PrimaryPart:FindFirstChild("AimReference").Position = Vector3.new(0, rise, pos.Z)
-		model:FindFirstChild("Sight"):Destroy()
-	elseif category == "muzzles" then
+	if category == "muzzles" then
 		local muzzle = model.PrimaryPart:FindFirstChild("Muzzle")
 		local extension = 0.08 + 0.052 * index
 		cylinder(model, "AttachmentMuzzle", width * (0.54 + 0.045 * index), extension,
@@ -244,6 +343,12 @@ function WeaponPresentation.DecodeAttachments(encoded)
 	return items
 end
 
+function WeaponPresentation.sightInfo(category, attachments)
+	local ids = if type(attachments) == "string" then WeaponPresentation.DecodeAttachments(attachments) else attachments
+	local _, opticIndex = selectedAddons(ids)
+	return selectedSight(category, opticIndex)
+end
+
 function WeaponPresentation.Build(category, weaponId, attachmentIds, camouflageId)
 	if type(attachmentIds) == "string" and camouflageId == nil then
 		camouflageId, attachmentIds = attachmentIds, nil
@@ -273,7 +378,6 @@ function WeaponPresentation.Build(category, weaponId, attachmentIds, camouflageI
 	local left = Vector3.new(-width * 0.40, -depth * 0.30, -length * 0.34)
 	marker(model.PrimaryPart, "GripRight", right)
 	marker(model.PrimaryPart, "GripLeft", left)
-	marker(model.PrimaryPart, "AimReference", Vector3.new(0, depth * 0.5 + 0.055, -length * 0.42))
 	local frontLength = (category == "sniper" or category == "shotgun") and 0.43 or (compact and 0.11 or 0.26)
 	local frontDepth = tube and depth * 1.10 or math.min(depth, width) * 0.62
 	local front = Vector3.new(0, 0.043, -length * 0.5 - frontLength * 0.5 + 0.01)
@@ -307,27 +411,11 @@ function WeaponPresentation.Build(category, weaponId, attachmentIds, camouflageI
 		box(model, "ReloadPart", Vector3.new(width * 0.73, depth * (category == "lmg" and 0.71 or 0.52), length * 0.23),
 			Vector3.new(0, -depth * 0.58, feedOffset), rubber)
 	end
-	if category == "sniper" or category == "marksman" then
-		local opticY = depth * 0.5 + 0.12
-		cylinder(model, "Sight", width * 0.73, category == "sniper" and 0.44 or 0.32, Vector3.new(0, opticY, length * 0.16), rubber)
-		model.PrimaryPart:FindFirstChild("AimReference").Position = Vector3.new(0, opticY, 0)
-	else
-		box(model, "Sight", Vector3.new(width * 0.42, 0.076, 0.10),
-			model.PrimaryPart:FindFirstChild("AimReference").Position, trim)
-	end
-
-	local fitted = {}
-	local fittedCount = 0
-	for _, attachmentId in ipairs(attachmentIds or {}) do
-		local family, appearance = string.match(attachmentId, "^attachment%.([%w%-]+)%.(%d+)$")
-		local index = tonumber(appearance)
-		if family and index and index >= 1 and index <= 5 and not fitted[family] then
-			fitted[family] = true
-			fitAddon(model, family, index, design)
-			fittedCount += 1
-			if fittedCount == 5 then
-				break
-			end
+	local addons, opticIndex = selectedAddons(attachmentIds)
+	buildSight(model, category, design, opticIndex)
+	for _, addon in addons do
+		if addon.family ~= "optics" then
+			fitAddon(model, addon.family, addon.index, design)
 		end
 	end
 	paintMastery(model, camouflageId)

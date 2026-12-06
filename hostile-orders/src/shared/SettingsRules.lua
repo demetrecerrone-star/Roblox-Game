@@ -8,8 +8,11 @@ local defaults = table.freeze({
 	subtitles = true,
 	campaignNarration = false,
 	lookSensitivity = 1,
+	lookSensitivityY = 1,
 	aimSensitivity = 1,
+	aimSensitivityY = 1,
 	scopeSensitivity = 1,
+	scopeSensitivityY = 1,
 	invertX = false,
 	invertY = false,
 	controllerDeadzone = 0.15,
@@ -31,8 +34,11 @@ local limits = table.freeze({
 	fieldOfView = { 60, 95 },
 	uiScale = { 0.85, 1.30 },
 	lookSensitivity = { 0.25, 2 },
+	lookSensitivityY = { 0.25, 2 },
 	aimSensitivity = { 0.25, 2 },
+	aimSensitivityY = { 0.25, 2 },
 	scopeSensitivity = { 0.25, 2 },
+	scopeSensitivityY = { 0.25, 2 },
 	controllerDeadzone = { 0.05, 0.35 },
 	touchScale = { 0.75, 1.35 },
 	touchOpacity = { 0.35, 1 },
@@ -48,6 +54,12 @@ local touchControls = table.freeze({
 	lethal = true, tactical = true, jump = true, scoreboard = true, pause = true, interact = true,
 })
 SettingsRules.TouchControls = touchControls
+
+local verticalSensitivity = {
+	lookSensitivityY = "lookSensitivity",
+	aimSensitivityY = "aimSensitivity",
+	scopeSensitivityY = "scopeSensitivity",
+}
 
 local function inRange(value, minimum, maximum)
 	return type(value) == "number" and value >= minimum and value <= maximum
@@ -84,6 +96,12 @@ function SettingsRules.reconcile(stored)
 	for key in pairs(defaults) do
 		if validValue(key, stored[key]) then
 			result[key] = stored[key]
+		end
+	end
+	-- A profile from before per-axis settings used the same multiplier on both axes.
+	for vertical, horizontal in pairs(verticalSensitivity) do
+		if not validValue(vertical, stored[vertical]) then
+			result[vertical] = result[horizontal]
 		end
 	end
 	if type(stored.touchOffsets) == "table" then
