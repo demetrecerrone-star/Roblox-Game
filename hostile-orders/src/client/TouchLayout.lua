@@ -8,6 +8,7 @@ TouchLayout.actions = {
 	{ key = "stance", label = "LOW", right = 170, bottom = 55, size = 48 },
 	{ key = "sprint", label = "RUN", right = 170, bottom = 113, size = 48 },
 	{ key = "melee", label = "MELEE", right = 228, bottom = 55, size = 48 },
+	{ key = "inspect", label = "INSPECT", right = 228, bottom = 113, size = 48 },
 	{ key = "lethal", label = "LETHAL", right = 103, bottom = 175, size = 48 },
 	{ key = "tactical", label = "TACT", right = 161, bottom = 175, size = 48 },
 }

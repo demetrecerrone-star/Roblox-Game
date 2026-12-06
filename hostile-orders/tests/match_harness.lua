@@ -257,6 +257,32 @@ local function newRuntime()
 			return true, { playerXP = 100 }
 		end,
 	}
+	local crossUsers = {}
+	local cross = {
+		create = function(_, canRemain)
+			return {
+				Available = true,
+				blocksActivity = function(player) return crossUsers[player] == "Joining" end,
+				enqueue = function(player, mapId)
+					if not canRemain(player) or not catalog.MapById[mapId] then
+						return false, "Cross queue unavailable."
+					end
+					crossUsers[player] = "Waiting"
+					player:SetAttribute("ZombiesCrossQueueStatus", "Waiting")
+					return true
+				end,
+				cancel = function(player)
+					if crossUsers[player] == "Waiting" then
+						crossUsers[player] = nil
+						player:SetAttribute("ZombiesCrossQueueStatus", "")
+					end
+				end,
+				remove = function(player) crossUsers[player] = nil end,
+				arrive = function() end,
+				start = function() end,
+			}
+		end,
+	}
 	local shared = { WaitForChild = function(_, key) return key end }
 	local services = {
 		HttpService = { GenerateGUID = function() return "mock-match" end },
@@ -274,6 +300,7 @@ local function newRuntime()
 		OperatorService = { Apply = function() end },
 		CampaignService = campaign,
 		ZombiesService = zombies,
+		ZombiesCrossService = cross,
 		ZombiesCatalog = catalog,
 	}
 	local impl = assert(loadstring(serviceSource))
@@ -794,5 +821,24 @@ parallel.wait(12.3)
 parallel.phase("Active")
 assert(#parallel.zombieStarts == 1 and visitingA.Character.root.Position.zombies and visitingB.Character.root.Position.zombies,
 	"active Team Deathmatch must not block the simultaneous public Zombies queue")
+
+local crossFixture = newRuntime()
+local crossover = crossFixture.add(91)
+assert(crossFixture.state:GetAttribute("ZombiesCrossQueueAvailable"))
+crossFixture.action(crossover, "ZombiesQueue", "dead_freight")
+crossFixture.wait(0.2)
+crossFixture.action(crossover, "ZombiesCrossQueue", "missing")
+assert(crossover:GetAttribute("ZombiesQueueMap") == "dead_freight")
+crossFixture.wait(0.2)
+crossFixture.action(crossover, "ZombiesCrossQueue", "silent_ridge")
+assert(crossover:GetAttribute("ZombiesQueueMap") == "" and crossover:GetAttribute("ZombiesCrossQueueStatus") == "Waiting")
+crossFixture.wait(0.2)
+crossFixture.action(crossover, "ZombiesQueue", "dead_freight")
+assert(crossover:GetAttribute("ZombiesQueueMap") == "dead_freight" and crossover:GetAttribute("ZombiesCrossQueueStatus") == "")
+crossFixture.wait(0.2)
+crossFixture.action(crossover, "ZombiesCrossQueue", "silent_ridge")
+crossFixture.wait(0.2)
+crossFixture.action(crossover, "Range")
+assert(crossover:GetAttribute("ZombiesCrossQueueStatus") == "" and crossover.Character.root.Position.range)
 
 print("Passed Match lifecycle, independent public Zombies matchmaking, map preference, group timers, cancellation, retry, and activity isolation")

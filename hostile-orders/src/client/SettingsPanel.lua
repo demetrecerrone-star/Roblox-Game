@@ -33,6 +33,18 @@ local audioSettings = {
 	{ "EffectsVolume", "Effects volume", "effectsVolume", volumeLevels, percent },
 }
 
+local sensitivityLevels = { 0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2 }
+local lookSettings = {
+	{ "LookSensitivity", "Look sensitivity", "lookSensitivity", sensitivityLevels, percent },
+	{ "AimSensitivity", "Aim sensitivity", "aimSensitivity", sensitivityLevels, percent },
+	{ "ScopeSensitivity", "Scoped aim sensitivity", "scopeSensitivity", sensitivityLevels, percent },
+	{ "InvertX", "Invert horizontal look", "invertX" },
+	{ "InvertY", "Invert vertical look", "invertY" },
+	{ "RightStickDeadzone", "Right-stick dead zone", "controllerDeadzone", { 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35 }, function(value)
+		return value == 0.15 and "ROBLOX DEFAULT" or percent(value)
+	end },
+}
+
 local viewSettings = {
 	{ "FieldOfView", "Field of view", "fieldOfView", { 60, 65, 70, 75, 80, 85, 90, 95 }, tostring },
 	{ "TextSize", "Menu text size", "uiScale", { 0.88, 1, 1.12, 1.24 }, percent },
@@ -54,15 +66,19 @@ function SettingsPanel.open(panel, controller, onFocus)
 	local previewButtons = {}
 	local renderBody
 
-	local displayTab = button(panel, "DisplaySettings", "DISPLAY & INPUT", 24, 112, 202, 43, function()
+	local displayTab = button(panel, "DisplaySettings", "DISPLAY & INPUT", 24, 112, 196, 43, function()
 		selectedTab = "Display"
 		renderBody()
 	end)
-	local touchTab = button(panel, "TouchSettings", "TOUCH CONTROLS", 237, 112, 202, 43, function()
+	local lookTab = button(panel, "LookSettings", "LOOK", 233, 112, 196, 43, function()
+		selectedTab = "Look"
+		renderBody()
+	end)
+	local touchTab = button(panel, "TouchSettings", "TOUCH CONTROLS", 442, 112, 196, 43, function()
 		selectedTab = "Touch"
 		renderBody()
 	end)
-	local audioTab = button(panel, "AudioSettings", "AUDIO", 450, 112, 202, 43, function()
+	local audioTab = button(panel, "AudioSettings", "AUDIO", 651, 112, 196, 43, function()
 		selectedTab = "Audio"
 		renderBody()
 	end)
@@ -103,6 +119,19 @@ function SettingsPanel.open(panel, controller, onFocus)
 			local control = settingRow(body, 0, (index - 1) * 58, row)
 			first = first or control
 		end
+		return first
+	end
+
+	local function drawLook()
+		local first
+		for index, row in ipairs(lookSettings) do
+			local x = index > 3 and 423 or 0
+			local y = (index - 1) % 3 * 52
+			local control = settingRow(body, x, y, row)
+			first = first or control
+		end
+		local note = Presentation.label(body, "Scoped aim applies to sniper and marksman rifles and zoom optics. A custom dead zone controls the right stick.", UDim2.fromOffset(0, 161), UDim2.fromOffset(805, 39), 14, Color.Muted)
+		note.TextWrapped = true
 		return first
 	end
 
@@ -152,7 +181,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 		table.clear(fixed)
 		table.clear(previewButtons)
 		selected = nil
-		local focus = if selectedTab == "Audio" then drawAudio() elseif selectedTab == "Touch" then drawTouch() else drawDisplay()
+		local focus = if selectedTab == "Audio" then drawAudio() elseif selectedTab == "Touch" then drawTouch()
+			elseif selectedTab == "Look" then drawLook() else drawDisplay()
 		onFocus(focus)
 	end
 
@@ -161,6 +191,7 @@ function SettingsPanel.open(panel, controller, onFocus)
 	return displayTab, function()
 		local current = controller.get()
 		displayTab.Text = selectedTab == "Display" and "•  DISPLAY & INPUT" or "DISPLAY & INPUT"
+		lookTab.Text = selectedTab == "Look" and "•  LOOK" or "LOOK"
 		touchTab.Text = selectedTab == "Touch" and "•  TOUCH CONTROLS" or "TOUCH CONTROLS"
 		audioTab.Text = selectedTab == "Audio" and "•  AUDIO" or "AUDIO"
 		for key, record in pairs(fixed) do

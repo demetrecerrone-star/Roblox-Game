@@ -43,7 +43,7 @@ local limits = table.freeze({
 })
 
 local touchControls = table.freeze({
-	fire = true, aim = true, swap = true, reload = true, stance = true, sprint = true, melee = true,
+	fire = true, aim = true, swap = true, reload = true, stance = true, sprint = true, melee = true, inspect = true,
 	lethal = true, tactical = true, jump = true, scoreboard = true, pause = true, interact = true,
 })
 SettingsRules.TouchControls = touchControls

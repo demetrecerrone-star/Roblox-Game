@@ -9,7 +9,7 @@ for test_file in tests/*.luau; do
   luau "$test_file"
 done
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
-for suite in audio_client campaign_cast campaign_geometry character_motion client_ui combat controller_feedback infected_motion map_geometry operators weapon_presentations zombies_geometry zombies_runtime; do
+for suite in audio_client campaign_cast campaign_geometry character_motion client_ui combat controller_feedback infected_motion map_geometry operators weapon_actions weapon_presentations zombies_cross zombies_geometry zombies_runtime; do
   lune run "tests/roblox_offline/$suite.luau"
 done
 rojo build default.project.json -o "$output"
@@ -30,9 +30,10 @@ assert {
     ("ModuleScript", name)
     for name in ("Config", "Match", "MatchRules", "Arsenal", "ProfileService", "Progression", "MapService",
                  "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
-                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "CampaignLayouts",
-                 "CampaignWorld", "CampaignCast", "CampaignCinematics", "SettingsRules", "CamouflageCatalog", "SettingsController",
-                 "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog")
+                 "PartyService", "QueueRules", "ZombiesCrossService", "ZombiesCrossRules", "OperatorService", "SideModes", "MapPreview", "CampaignLayouts",
+                 "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "SettingsRules", "CamouflageCatalog",
+                 "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
+                 "WeaponActions", "ZombiesCrossRules", "ZombiesCrossService")
 } <= items
 print("Place XML contains the expected scripts and modules.")
 PY

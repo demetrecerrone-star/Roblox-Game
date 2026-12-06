@@ -19,4 +19,5 @@ return table.freeze({
 	HardcoreHealth = 30,
 	RegenDelay = 5,
 	RegenPerSecond = 20,
+	CrossServerZombiesEnabled = true,
 })

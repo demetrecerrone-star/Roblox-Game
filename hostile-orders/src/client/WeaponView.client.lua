@@ -6,6 +6,7 @@ local player = Players.LocalPlayer
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local WeaponPresentation = require(shared:WaitForChild("WeaponPresentation"))
 local CharacterPoses = require(script.Parent:WaitForChild("CharacterPoses"))
+local WeaponActions = require(script.Parent:WaitForChild("WeaponActions"))
 local gui = player:WaitForChild("PlayerGui"):WaitForChild("HostileOrdersHUD")
 
 local hipPose = CFrame.new(0.59, -0.59, -1.59)
@@ -25,6 +26,7 @@ local cadenceByState = { Sprint = 15, TacticalSprint = 18, Crouch = 9, Prone = 7
 
 local current
 local special
+local outgoing
 local lastCharacter
 local lastUniform
 local lastWorldWeapon
@@ -95,22 +97,32 @@ local function buildView(camera, character, id, encoded, camouflage)
 		glint.Transparency = 1
 	end
 	readyModel(model, camera, character, category ~= "melee")
+	local support = {}
+	for _, name in { "LeftGlove", "LeftCuff", "LeftSleeve" } do
+		local part = model:FindFirstChild(name)
+		if part then
+			table.insert(support, { part = part, rest = model:GetPivot():ToObjectSpace(part.CFrame) })
+		end
+	end
 	return {
 		model = model,
 		id = id,
 		category = category,
 		attachments = encoded,
 		camouflage = camouflage,
-		position = hipPose * CFrame.new(0, -0.34, 0),
+		slot = character:GetAttribute("WeaponSlot"),
+		position = hipPose,
 		aimHeight = sight and sight.Position.Y or 0.21,
 		reloadPart = reloadPart,
 		reloadOffset = rel,
+		support = support,
 		glint = glint,
 		glintUntil = 0,
 		shot = character:GetAttribute("ShotPulse") or 0,
 		melee = character:GetAttribute("MeleePulse") or 0,
 		equipment = character:GetAttribute("EquipmentPulse") or 0,
 		damage = character:GetAttribute("DamagePulse") or 0,
+		inspect = character:GetAttribute("LocalInspectPulse") or 0,
 		recoil = 0,
 		flinch = 0,
 		step = 0,
@@ -159,12 +171,57 @@ local function clearSpecial()
 	end
 end
 
+local function clearOutgoing()
+	if outgoing then
+		outgoing.view.model:Destroy()
+		outgoing = nil
+	end
+end
+
 local function destroyView()
 	clearSpecial()
+	clearOutgoing()
 	if current then
 		current.model:Destroy()
 		current = nil
 	end
+end
+
+local function replaceView(camera, character, id, encoded, camouflage, serverNow)
+	clearSpecial()
+	clearOutgoing()
+	local startAt = character:GetAttribute("WeaponSwapStartAt") or 0
+	local finishAt = character:GetAttribute("WeaponSwapFinishAt") or 0
+	local phase = WeaponActions.Progress(startAt, finishAt, serverNow)
+	local swapping = current and current.model.Parent == camera and current.slot ~= character:GetAttribute("WeaponSlot")
+		and phase ~= nil
+	if current then
+		if swapping and phase < 0.45 then
+			if current.glint then
+				current.glint.Transparency = 1
+			end
+			outgoing = { view = current, startAt = startAt, finishAt = finishAt }
+		else
+			current.model:Destroy()
+		end
+	end
+	current = buildView(camera, character, id, encoded, camouflage)
+	if swapping then
+		current.swapStartAt = startAt
+		current.swapFinishAt = finishAt
+	end
+end
+
+local function animateOutgoing(camera, serverNow, reducedMotion, interrupted)
+	if not outgoing then
+		return
+	end
+	local phase = WeaponActions.Progress(outgoing.startAt, outgoing.finishAt, serverNow) or 1
+	if interrupted or phase >= 0.45 then
+		clearOutgoing()
+		return
+	end
+	outgoing.view.model:PivotTo(camera.CFrame * outgoing.view.position * WeaponActions.Holster(phase, reducedMotion))
 end
 
 local function startSpecial(camera, character, kind, id, timestamp)
@@ -183,6 +240,7 @@ local function startSpecial(camera, character, kind, id, timestamp)
 		start = timestamp,
 		time = kind == "Melee" and 0.34 or 0.42,
 		kind = kind,
+		id = id,
 	}
 end
 
@@ -201,20 +259,17 @@ local function animateSpecial(camera, timestamp, reducedMotion)
 		local sweep = reducedMotion and 0.13 or 0.68
 		special.model:PivotTo(camera.CFrame * CFrame.new(0.63 - arc * sweep, -0.79 + arc * 0.31, -1.28 - arc * reach)
 			* CFrame.Angles(0.14, -0.19 - sweep * arc, -0.32 * arc))
+	elseif special.id == "equipment.stim" then
+		special.model:PivotTo(camera.CFrame * CFrame.new(0.40 - arc * 0.14, -0.91 + arc * 0.28, -1.25 - arc * 0.12)
+			* CFrame.Angles(-0.12 * arc, 0.34 * arc, 0.16 * arc))
+	elseif special.id == "equipment.proximity-mine" then
+		special.model:PivotTo(camera.CFrame * CFrame.new(0.48 - arc * 0.16, -0.97 + arc * 0.13, -1.22 - arc * reach)
+			* CFrame.Angles(-0.22 * arc, 0.08, 0.06))
 	else
 		special.model:PivotTo(camera.CFrame * CFrame.new(0.40 - arc * 0.24, -0.91 + arc * 0.41, -1.23 - arc * reach)
 			* CFrame.Angles(-0.3 * arc, 0, 0.14))
 	end
 	return true
-end
-
-local function reloadFraction(character, serverTime)
-	local startAt = character:GetAttribute("ReloadStartAt") or 0
-	local finishAt = character:GetAttribute("ReloadFinishAt") or 0
-	if startAt > 0 and finishAt > startAt then
-		return math.clamp((serverTime - startAt) / (finishAt - startAt), 0, 1)
-	end
-	return 0
 end
 
 RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camera.Value + 4, function(delta)
@@ -238,9 +293,9 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	end
 	local encoded = character:GetAttribute("WeaponAttachments") or ""
 	local camouflage = character:GetAttribute("WeaponCamouflage") or ""
+	local serverNow = workspace:GetServerTimeNow()
 	if not current or current.id ~= id or current.attachments ~= encoded or current.camouflage ~= camouflage or current.model.Parent ~= camera then
-		destroyView()
-		current = buildView(camera, character, id, encoded, camouflage)
+		replaceView(camera, character, id, encoded, camouflage, serverNow)
 	end
 
 	local timestamp = os.clock()
@@ -252,7 +307,14 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	local melee = character:GetAttribute("MeleePulse") or 0
 	local equipment = character:GetAttribute("EquipmentPulse") or 0
 	local damage = character:GetAttribute("DamagePulse") or 0
+	local inspect = character:GetAttribute("LocalInspectPulse") or 0
+	local actionStarted = shot ~= current.shot or melee ~= current.melee or equipment ~= current.equipment
 	if shot ~= current.shot then
+		local wasHoldingProp = special ~= nil or outgoing ~= nil
+		clearSpecial()
+		if wasHoldingProp then
+			current.position = if aiming then CFrame.new(0, -current.aimHeight - 0.036, -1.53) else hipPose
+		end
 		current.shot = shot
 		local control = character:GetAttribute("WeaponControl") or 65
 		local impulse = (recoilByCategory[current.category] or 0.10) * (1.20 - control * 0.005)
@@ -262,6 +324,7 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	if damage ~= current.damage then
 		current.damage = damage
 		current.flinch = character:GetAttribute("perk.composure") and 0.052 or 0.065
+		current.inspectStart = nil
 	end
 	if melee ~= current.melee then
 		current.melee = melee
@@ -272,23 +335,53 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 		startSpecial(camera, character, character:GetAttribute("EquipmentAction"), character:GetAttribute("EquipmentItem"), timestamp)
 	end
 
+	if actionStarted then
+		current.drawInterrupted = true
+		current.inspectStart = nil
+	end
+	animateOutgoing(camera, serverNow, reducedMotion, actionStarted)
+
 	local target = stancePoses[stance] or hipPose
 	local reloading = character:GetAttribute("Reloading")
-	local fraction = if reloading then reloadFraction(character, workspace:GetServerTimeNow()) else 0
-	local lowered = math.sin(math.pi * fraction)
-	if animateSpecial(camera, timestamp, reducedMotion) then
+	local hasSpecial = animateSpecial(camera, timestamp, reducedMotion)
+	local quickHands = character:GetAttribute("perk.quick-hands") == true
+	local networkDraw = current.swapStartAt and WeaponActions.Progress(current.swapStartAt, current.swapFinishAt, serverNow)
+	local localDraw = math.clamp((timestamp - current.raisedAt) / (quickHands and 0.16 or 0.19), 0, 1)
+	local drawProgress = current.drawInterrupted and 1 or networkDraw or localDraw
+	local inspectAllowed = WeaponActions.CanInspect(stance, aiming, reloading, hasSpecial or drawProgress < 1 or actionStarted)
+	if not inspectAllowed or inspect == 0 then
+		current.inspectStart = nil
+	end
+	if inspect ~= current.inspect then
+		current.inspect = inspect
+		if inspectAllowed and inspect > 0 and not current.inspectStart then
+			current.inspectStart = timestamp
+		end
+	end
+	local inspectDuration = reducedMotion and 0.77 or 1.14
+	local inspection = current.inspectStart and math.clamp((timestamp - current.inspectStart) / inspectDuration, 0, 1)
+	if inspection == 1 then
+		current.inspectStart = nil
+		inspection = nil
+	end
+	local handPose, propPose
+	if hasSpecial then
 		target = hipPose * CFrame.new(0, -0.79, 0) * CFrame.Angles(-0.32, 0, -0.21)
 	elseif reloading then
-		local travel = reducedMotion and 0.15 or 0.35
-		target = hipPose * CFrame.new(-0.07 * lowered, -travel * lowered, 0.08 * lowered)
-			* CFrame.Angles(-0.17 * lowered, 0.12 * lowered, 0.25 * lowered)
+		local fraction = WeaponActions.Progress(character:GetAttribute("ReloadStartAt") or 0,
+			character:GetAttribute("ReloadFinishAt") or 0, serverNow) or 0
+		local bodyPose
+		bodyPose, handPose, propPose = WeaponActions.Reload(current.category, fraction, character:GetAttribute("ReloadEmpty"), reducedMotion)
+		target = hipPose * bodyPose
+	elseif inspection then
+		target *= WeaponActions.Inspect(current.category, inspection, reducedMotion)
 	elseif aiming and (stance == "Stand" or stance == "Crouch" or stance == "Prone" or stance == "WallRun") then
 		target = CFrame.new(0, -current.aimHeight - 0.036, -1.53)
 	elseif stance == "Vault" or stance == "Mantle" then
 		local weight = CharacterPoses.TraversalWeight(
 			character:GetAttribute("MovementStartAt") or 0,
 			character:GetAttribute("MovementFinishAt") or 0,
-			workspace:GetServerTimeNow()
+			serverNow
 		)
 		target = hipPose:Lerp(target, weight * (reducedMotion and 0.56 or 1))
 	elseif stance == "WallRun" and not reducedMotion then
@@ -297,7 +390,7 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	end
 	local ready = character:GetAttribute("perk.ready-up") and 16.5 or 15
 	local interpolation = ready * (character:GetAttribute("AimScale") or 1)
-	if timestamp - current.raisedAt < 0.24 and character:GetAttribute("perk.quick-hands") then
+	if timestamp - current.raisedAt < 0.24 and quickHands then
 		interpolation *= 1.15
 	end
 	current.position = current.position:Lerp(target, 1 - math.exp(-delta * interpolation))
@@ -311,11 +404,20 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	current.flinch *= math.exp(-delta * 11)
 	local pivot = camera.CFrame * current.position * CFrame.new(sway, bob, recoil)
 		* CFrame.Angles(recoil * 0.46 - flinch, 0, flinch * 0.66)
-	current.model:PivotTo(pivot)
-	if current.reloadPart then
-		local shift = math.clamp(lowered * 1.50 - 0.35, 0, 1)
-		current.reloadPart.CFrame = pivot * current.reloadOffset * CFrame.new(-0.05 * shift, -0.18 * shift, 0.12 * shift)
+	if drawProgress < 1 then
+		pivot *= WeaponActions.Draw(drawProgress, reducedMotion, networkDraw ~= nil)
 	end
+	current.model:PivotTo(pivot)
+	if handPose or current.reloadingProp then
+		local offset = handPose or CFrame.identity
+		for _, support in current.support do
+			support.part.CFrame = pivot * offset * support.rest
+		end
+		if current.reloadPart then
+			current.reloadPart.CFrame = pivot * current.reloadOffset * (propPose or CFrame.identity)
+		end
+	end
+	current.reloadingProp = handPose ~= nil
 	if current.glint then
 		current.glint.Transparency = if not reducedEffects and timestamp < current.glintUntil then 0.42 else 1
 	end

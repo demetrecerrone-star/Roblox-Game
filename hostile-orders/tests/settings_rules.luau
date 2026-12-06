@@ -38,6 +38,8 @@ assert(merged.touchOffsets.aim.y == 0.34)
 
 local reset = rules.apply(merged, { touchOffsets = { fire = { x = 0, y = 0 } } })
 assert(reset.touchOffsets.fire == nil and reset.touchOffsets.aim.y == 0.34)
+local inspectLayout = rules.apply(reset, { touchOffsets = { inspect = { x = 0.12, y = -0.08 } } })
+assert(inspectLayout.touchOffsets.inspect.x == 0.12 and reset.touchOffsets.inspect == nil)
 local identical, _, noChange = rules.apply(reset, { uiScale = 0.88, touchOffsets = { fire = { x = 0, y = 0 } } })
 assert(identical and not noChange)
 assert(not rules.apply(reset, { fieldOfView = 100, toggleAim = false }))

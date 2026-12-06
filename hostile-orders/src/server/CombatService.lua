@@ -77,6 +77,7 @@ local function setReload(actor, reloading, duration)
 	local started = if reloading then clock() else 0
 	actor.character:SetAttribute("ReloadStartAt", started)
 	actor.character:SetAttribute("ReloadFinishAt", if reloading then started + duration else 0)
+	actor.character:SetAttribute("ReloadEmpty", reloading and actor.slots[actor.slot].ammo == 0)
 	actor.character:SetAttribute("Reloading", reloading)
 end
 
@@ -672,6 +673,8 @@ function CombatService.Start(context)
 			end
 			local swapDuration = if actor.character:GetAttribute("perk.quick-hands") then 0.22 / 1.15 else 0.22
 			actor.nextActionAt = now + swapDuration / (actor.character:GetAttribute("AimScale") or 1)
+			actor.character:SetAttribute("WeaponSwapStartAt", now)
+			actor.character:SetAttribute("WeaponSwapFinishAt", actor.nextActionAt)
 			equip(actor, value)
 		elseif action == "Melee" then
 			local look = unitAim(value)

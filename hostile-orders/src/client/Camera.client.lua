@@ -1,7 +1,11 @@
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
 local CampaignCamera = require(script.Parent.CampaignCamera)
+local GameplayLook = require(script.Parent.GameplayLook)
 
 local player = Players.LocalPlayer
 local matchState = ReplicatedStorage:WaitForChild("HostileOrders"):WaitForChild("MatchState")
@@ -12,6 +16,39 @@ playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
 
 local spectating = false
 local campaignCamera = CampaignCamera.new(player)
+local nativeSettings = UserSettings().GameSettings
+local beforeCamera
+local windowFocused = true
+
+UserInputService.WindowFocusReleased:Connect(function()
+	windowFocused = false
+	beforeCamera = nil
+end)
+UserInputService.WindowFocused:Connect(function()
+	windowFocused = true
+end)
+
+local function eligibleLook(camera, humanoid)
+	return camera and humanoid and humanoid.Health > 0 and camera.CameraSubject == humanoid
+		and camera.CameraType == Enum.CameraType.Custom and player.CameraMode == Enum.CameraMode.LockFirstPerson
+		and windowFocused and not VRService.VREnabled and not GuiService.MenuIsOpen
+		and hud:GetAttribute("GameplayVisible") == true and hud:GetAttribute("MenuVisible") ~= true
+		and (hud:GetAttribute("ZombiesSpectateId") or 0) == 0
+end
+
+local function rightStick()
+	local gamepads = UserInputService:GetConnectedGamepads()
+	local last = UserInputService:GetLastInputType()
+	local gamepad = table.find(gamepads, last) and last or gamepads[1]
+	if gamepad then
+		for _, input in ipairs(UserInputService:GetGamepadState(gamepad)) do
+			if input.KeyCode == Enum.KeyCode.Thumbstick2 then
+				return Vector2.new(input.Position.X, input.Position.Y)
+			end
+		end
+	end
+	return nil
+end
 
 local function updateCameraMode()
 	local phase = matchState:GetAttribute("Phase")
@@ -33,9 +70,64 @@ hud:GetAttributeChangedSignal("ZombiesSpectateId"):Connect(updateCameraMode)
 matchState:GetAttributeChangedSignal("Phase"):Connect(updateCameraMode)
 updateCameraMode()
 
+-- Sample the starting view before Roblox processes its own camera input.
+RunService:BindToRenderStep("HostileOrdersLookSample", Enum.RenderPriority.Camera.Value - 1, function()
+	beforeCamera = nil
+	local camera = workspace.CurrentCamera
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not eligibleLook(camera, humanoid) then
+		return
+	end
+	local preferred = UserInputService.PreferredInput
+	if preferred ~= Enum.PreferredInput.Gamepad and preferred ~= Enum.PreferredInput.Touch
+		and preferred ~= Enum.PreferredInput.KeyboardAndMouse then
+		return
+	end
+	local sensitivity = GameplayLook.sensitivity(hud, character)
+	local invertX = hud:GetAttribute("InvertLookX") == true
+	local invertY = hud:GetAttribute("InvertLookY") == true
+	local customDeadzone = GameplayLook.customDeadzone(hud, preferred)
+	if sensitivity ~= 1 or invertX or invertY or customDeadzone then
+		beforeCamera = {
+			camera = camera, humanoid = humanoid, preferred = preferred, frame = camera.CFrame, sensitivity = sensitivity,
+			invertX = invertX, invertY = invertY, customDeadzone = customDeadzone,
+		}
+	end
+end)
+
+local function tuneLook(camera, character, deltaTime)
+	local sample = beforeCamera
+	beforeCamera = nil
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not sample or sample.camera ~= camera or sample.humanoid ~= humanoid
+		or sample.preferred ~= UserInputService.PreferredInput or not eligibleLook(camera, humanoid) then
+		return
+	end
+	local frame = camera.CFrame
+	-- A respawn, teleport, or native recenter should keep its original view.
+	if (frame.Position - sample.frame.Position).Magnitude > 8 then
+		return
+	end
+	local yaw, pitch = GameplayLook.nativeDelta(sample.frame, frame)
+	if math.abs(yaw) > math.rad(62) or math.abs(pitch) > math.rad(62) then
+		return
+	end
+	local stick = sample.customDeadzone and rightStick()
+	if stick then
+		local sensitivity = math.clamp(nativeSettings.GamepadCameraSensitivity or 1, 0.1, 5)
+		local nativeInvert = nativeSettings:GetCameraYInvertValue()
+		yaw, pitch = GameplayLook.thumbstickDelta(stick, hud:GetAttribute("ControllerDeadzone") or 0.15, deltaTime, sensitivity, nativeInvert)
+	end
+	camera.CFrame = GameplayLook.adjustFrame(
+		sample.frame, frame, yaw, pitch, sample.sensitivity, sample.invertX, sample.invertY
+	)
+end
+
 RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Camera.Value + 1, function(deltaTime)
 	local camera = workspace.CurrentCamera
 	if campaignCamera(camera, hud:GetAttribute("ReducedMotion"), workspace:GetServerTimeNow()) or not camera then
+		beforeCamera = nil
 		return
 	end
 	local targetId = hud:GetAttribute("ZombiesSpectateId") or 0
@@ -60,6 +152,7 @@ RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Came
 
 	local targetFov = hud:GetAttribute("BaseFOV") or 75
 	local character = player.Character
+	tuneLook(camera, character, deltaTime)
 	if character and character:GetAttribute("Aiming") and hud:GetAttribute("GameplayVisible") and not hud:GetAttribute("ReducedMotion") then
 		targetFov = targetFov * 0.8
 	end

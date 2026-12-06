@@ -190,6 +190,12 @@ local function settingChanged(settings)
 	gui:SetAttribute("ReducedEffects", settings.reduceFlashes)
 	gui:SetAttribute("ReducedMotion", settings.reducedMotion)
 	gui:SetAttribute("TouchLeftHanded", settings.touchLeftHanded)
+	gui:SetAttribute("LookSensitivity", settings.lookSensitivity)
+	gui:SetAttribute("AimSensitivity", settings.aimSensitivity)
+	gui:SetAttribute("ScopeSensitivity", settings.scopeSensitivity)
+	gui:SetAttribute("InvertLookX", settings.invertX)
+	gui:SetAttribute("InvertLookY", settings.invertY)
+	gui:SetAttribute("ControllerDeadzone", settings.controllerDeadzone)
 	player:SetAttribute("HOMasterVolume", settings.masterVolume)
 	player:SetAttribute("HOMusicVolume", settings.musicVolume)
 	player:SetAttribute("HOEffectsVolume", settings.effectsVolume)
@@ -280,18 +286,41 @@ local function header(title, detail, backAction)
 end
 
 local function buildTitle()
-	Presentation.frame(panelBody, "TitleAccent", UDim2.fromOffset(42, 102), UDim2.fromOffset(5, 118), Color.Accent)
-	label("HOSTILE ORDERS", 64, 104, 745, 89, 66, Color.Text, true)
-	label("Multiplayer • Team Deathmatch", 66, 184, 710, 34, 23, Color.Muted)
-	preferredButton = menuButton("Continue", "CONTINUE", 66, 267, 258, 56, function()
+	local backdrop = Color3.fromRGB(20, 25, 30)
+	local keyArt = Presentation.frame(panelBody, "TitleKeyArt", UDim2.fromOffset(24, 57), UDim2.fromOffset(576, 324), backdrop)
+	keyArt.ClipsDescendants = true
+	Presentation.stroke(keyArt)
+	local accent = Presentation.frame(keyArt, "TitleAccent", UDim2.fromOffset(36, 109), UDim2.fromOffset(4, 105), Color.Accent)
+	local fallback = Presentation.label(keyArt, "HOSTILE\nORDERS", UDim2.fromOffset(56, 84), UDim2.fromOffset(500, 154), 57, Color.Text, true)
+	fallback.Name = "TitleFallback"
+	local artwork = Instance.new("ImageLabel")
+	artwork.Name = "BlackHarborTitleArtwork"
+	artwork.Size = UDim2.fromScale(1, 1)
+	artwork.BackgroundTransparency = 1
+	artwork.BorderSizePixel = 0
+	artwork.ScaleType = Enum.ScaleType.Fit
+	if game.PlaceId > 0 then
+		artwork.Image = ("rbxthumb://type=GameThumbnail&id=%d&w=768&h=432"):format(game.PlaceId)
+	end
+	artwork.Parent = keyArt
+
+	local menu = Presentation.frame(panelBody, "TitleModePanel", UDim2.fromOffset(620, 57), UDim2.fromOffset(228, 324), Color.Surface)
+	Presentation.stroke(menu)
+	Presentation.frame(menu, "TitleRule", UDim2.fromOffset(26, 41), UDim2.fromOffset(44, 2), Color.Accent)
+	Presentation.label(menu, "Multiplayer", UDim2.fromOffset(26, 63), UDim2.fromOffset(178, 33), 24, Color.Text, true)
+	Presentation.label(menu, "Zombies", UDim2.fromOffset(26, 103), UDim2.fromOffset(178, 33), 24, Color.Text, true)
+	Presentation.label(menu, "Campaign", UDim2.fromOffset(26, 143), UDim2.fromOffset(178, 33), 24, Color.Text, true)
+	preferredButton = Presentation.button(menu, "Continue", "PLAY", UDim2.fromOffset(26, 199), UDim2.fromOffset(176, 57), function()
 		opened = true
 		render()
 	end)
-	local prompt = label("", 66, 333, 460, 30, 14, Color.Muted)
+	preferredButton.TextSize = 19
+	local prompt = Presentation.label(menu, "", UDim2.fromOffset(26, 263), UDim2.fromOffset(176, 26), 13, Color.Muted)
+	prompt.TextXAlignment = Enum.TextXAlignment.Center
 	updatePanel = function()
-		local input = UserInputService.PreferredInput
-		prompt.Text = input == Enum.PreferredInput.Gamepad and "Press A to continue"
-			or (input == Enum.PreferredInput.Touch and "Tap to continue" or "")
+		accent.Visible = not artwork.IsLoaded
+		fallback.Visible = accent.Visible
+		prompt.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then "Press A to play" else ""
 	end
 end
 
@@ -307,7 +336,9 @@ local function buildLobby()
 	inviteBanner.Visible = false
 	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
 	local cancelZombies = menuButton("CancelZombiesQueue", "CANCEL ZOMBIES QUEUE", 265, 340, 196, 40, function()
-		if SideModes.zombiesQueueMap(player) then
+		if SideModes.crossQueueState(player) == "Waiting" then
+			lobby:FireServer("ZombiesCrossCancel")
+		elseif SideModes.zombiesQueueMap(player) then
 			lobby:FireServer("ZombiesCancelQueue")
 		end
 	end)
@@ -372,9 +403,13 @@ local function buildLobby()
 		local queued = queue and queue ~= ""
 		queueStatus.Text = queued and (queue .. " queue  •  Waiting for a full 5v5 match") or "Select a playlist to queue"
 		rangeButton.Visible = not queued
-		local zombiesQueue = SideModes.describeZombiesQueue(player, ZombiesCatalog)
-		cancelZombies.Visible = zombiesQueue ~= nil
-		selectedClass.Size = UDim2.fromOffset(zombiesQueue and 232 or 443, 25)
+		local crossState = SideModes.crossQueueState(player)
+		local crossQueue = SideModes.describeCrossQueue(player, ZombiesCatalog)
+		local localQueue = SideModes.describeZombiesQueue(player, ZombiesCatalog)
+		local zombiesQueue = crossQueue or localQueue
+		cancelZombies.Visible = crossState == "Waiting" or localQueue ~= nil
+		cancelZombies.Text = crossState == "Waiting" and "CANCEL CROSS-SERVER" or "CANCEL ZOMBIES QUEUE"
+		selectedClass.Size = UDim2.fromOffset(cancelZombies.Visible and 232 or 443, 25)
 		local inviteId = ZombiesInvitations.current(player)
 		inviteBanner.Visible = inviteId ~= nil
 		queueStatus.Visible = not inviteBanner.Visible or zombiesQueue ~= nil
@@ -685,6 +720,23 @@ local function buildZombies()
 	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
 end
 
+local function buildZombiesCrossQueue()
+	header("CROSS-SERVER ZOMBIES", "Public co-op with players across Roblox servers", function()
+		navigate("ZombiesMenu")
+	end)
+	preferredButton, updatePanel = SideModes.crossQueueMenu(sideContext())
+end
+
+local function buildZombiesTransfer()
+	header("JOINING A ZOMBIES SERVER", "Keep Roblox open while the squad connects.")
+	local status = label("", 24, 128, 824, 45, 20, Color.Accent, true)
+	status.Name = "ZombiesTransferStatus"
+	updatePanel = function()
+		local notice = player:GetAttribute("ZombiesCrossQueueNotice")
+		status.Text = type(notice) == "string" and notice ~= "" and notice or "Connecting to the squad…"
+	end
+end
+
 local function buildCampaign()
 	header("CAMPAIGN", "SOLO STORY PREVIEW", function()
 		navigate("Modes")
@@ -725,12 +777,17 @@ local function buildCredits()
 end
 
 local function panelAction(action)
+	if SideModes.crossQueueState(player) == "Joining" then
+		return false
+	end
 	if action == "Back" then
 		if overlay then
 			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
 			elseif overlay == "ZombiesInvitePanel" then
 				navigate("Pause")
+			elseif overlay == "ZombiesCrossQueue" then
+				navigate("ZombiesMenu")
 			elseif overlay == "Evidence" then
 				navigate("CampaignMenu")
 			elseif overlay == "ZombiesMenu" or overlay == "CampaignMenu" then
@@ -798,6 +855,8 @@ local builders = {
 	Settings = buildSettings,
 	Modes = buildModes,
 	ZombiesMenu = buildZombies,
+	ZombiesCrossQueue = buildZombiesCrossQueue,
+	ZombiesTransfer = buildZombiesTransfer,
 	ZombiesInbox = buildZombiesInbox,
 	ZombiesInvitePanel = buildZombiesInvitePanel,
 	CampaignMenu = buildCampaign,
@@ -836,6 +895,9 @@ local function buildLoadouts(page)
 end
 
 local function phasePage(phase, joined, activity, interlude)
+	if SideModes.crossQueueState(player) == "Joining" then
+		return "ZombiesTransfer"
+	end
 	if activity and interlude then
 		return "SideInterlude"
 	end

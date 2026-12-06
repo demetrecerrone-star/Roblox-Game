@@ -90,6 +90,76 @@ function SideModes.describeZombiesQueue(player, catalog)
 	return string.format("Zombies public   •   %d waiting   •   %s preferred%s", count, map and map.name or "Map", countdown)
 end
 
+function SideModes.crossQueueState(player)
+	if player:GetAttribute("InMatch") == true or player:GetAttribute("InRange") == true or SideModes.active(player) then
+		return nil
+	end
+	local status = player:GetAttribute("ZombiesCrossQueueStatus")
+	if status == "Waiting" or status == "Joining" or status == "Error" then
+		return status
+	end
+	return nil
+end
+
+function SideModes.describeCrossQueue(player, catalog)
+	local state = SideModes.crossQueueState(player)
+	if state == "Waiting" then
+		local map = catalog.MapById[player:GetAttribute("ZombiesCrossQueueMap") or ""]
+		return "Cross-server Zombies   •   Waiting to match" .. (map and ("   •   " .. map.name .. " preferred") or "")
+	elseif state == "Joining" then
+		return "Joining a Zombies server…"
+	elseif state == "Error" then
+		local notice = player:GetAttribute("ZombiesCrossQueueNotice")
+		return type(notice) == "string" and notice ~= "" and notice or "Could not join the cross-server queue."
+	end
+	return nil
+end
+
+function SideModes.crossQueueMenu(context)
+	local catalog = require(context.shared:WaitForChild("ZombiesCatalog"))
+	local status = menuLabel(context.panel, "", 24, 106, 824, 39, 17, Color.Accent, true)
+	status.Name = "CrossQueueStatus"
+	local queueButtons = {}
+	for index, map in ipairs(catalog.Maps) do
+		local panel = Presentation.frame(context.panel, "CrossMap" .. index, UDim2.fromOffset(24 + (index - 1) * 280, 155), UDim2.fromOffset(264, 182), Color.Surface)
+		Presentation.stroke(panel)
+		menuLabel(panel, map.name, 14, 12, 237, 35, 21, Color.Text, true)
+		local description = menuLabel(panel, map.objective, 14, 51, 236, 54, 15, Color.Muted)
+		description.TextWrapped = true
+		description.TextYAlignment = Enum.TextYAlignment.Top
+		queueButtons[index] = menuButton(panel, "CrossQueueMap" .. index, "", 14, 113, 236, 48, function()
+			local state = SideModes.crossQueueState(context.player)
+			local selected = context.player:GetAttribute("ZombiesCrossQueueMap")
+			if state == "Waiting" and selected == map.id then
+				context.lobby:FireServer("ZombiesCrossCancel")
+			elseif state ~= "Joining" and context.state:GetAttribute("ZombiesCrossQueueAvailable") == true
+				and (context.player:GetAttribute("QueueMode") or "") == "" then
+				context.lobby:FireServer("ZombiesCrossQueue", map.id)
+			end
+		end)
+	end
+	local notice = menuLabel(context.panel, "", 24, 354, 824, 47, 15, Color.Muted)
+	notice.TextWrapped = true
+	return queueButtons[1], function()
+		local state = SideModes.crossQueueState(context.player)
+		local active = context.state:GetAttribute("ZombiesCrossQueueAvailable") == true
+		local selected = context.player:GetAttribute("ZombiesCrossQueueMap")
+		local tdm = (context.player:GetAttribute("QueueMode") or "") ~= ""
+		status.Text = SideModes.describeCrossQueue(context.player, catalog) or "Choose a map preference to enter the cross-server queue"
+		status.TextColor3 = state == "Error" and Color.Warning or Color.Accent
+		notice.Text = tdm and "Leave the multiplayer queue before joining."
+			or (active and "The queue can move you to another Roblox server when a squad forms." or "Cross-server matchmaking is unavailable.")
+		for index, button in ipairs(queueButtons) do
+			local current = state == "Waiting" and selected == catalog.Maps[index].id
+			local enabled = current or (active and not tdm and state ~= "Joining")
+			button.Selectable = enabled
+			button.Active = enabled
+			button.TextTransparency = enabled and 0 or 0.36
+			button.Text = current and "CANCEL QUEUE" or (state == "Waiting" and "PREFER THIS MAP" or "QUEUE CROSS-SERVER")
+		end
+	end
+end
+
 function SideModes.zombiesMenu(context)
 	local catalog = require(context.shared:WaitForChild("ZombiesCatalog"))
 	local first
@@ -114,6 +184,12 @@ function SideModes.zombiesMenu(context)
 	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 569, 22, 150, 44, function()
 		context.navigate("Party")
 	end)
+	local cross = menuButton(context.panel, "ZombiesCrossQueueMenu", "CROSS-SERVER", 352, 22, 205, 44, function()
+		if context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or SideModes.crossQueueState(context.player) == "Waiting" then
+			context.navigate("ZombiesCrossQueue")
+		end
+	end)
+	cross.Visible = false
 	for index, map in ipairs(catalog.Maps) do
 		local x = 24 + (index - 1) * 279
 		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(x, 111), UDim2.fromOffset(266, 266), Color.Surface)
@@ -148,6 +224,9 @@ function SideModes.zombiesMenu(context)
 	local noticeLabel = menuLabel(context.panel, "", 24, 405, 824, 22, 13, Color.Muted)
 	return first, function()
 		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
+		local crossState = SideModes.crossQueueState(context.player)
+		cross.Visible = context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or crossState == "Waiting"
+		cross.Text = crossState == "Waiting" and "CROSS-SERVER QUEUED" or "CROSS-SERVER"
 		local public = context.state:GetAttribute("ZombiesPublicQueueAvailable") == true
 		local queued = SideModes.zombiesQueueMap(context.player)
 		local multiplayerQueued = (context.player:GetAttribute("QueueMode") or "") ~= ""

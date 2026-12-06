@@ -24,6 +24,7 @@ end
 
 local classes = {
 	Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true, ViewportFrame = true,
+	ImageLabel = true,
 }
 local functions = {}
 local fakeInstance = {}
@@ -45,7 +46,7 @@ function fakeInstance.new(class)
 			end
 			local eventNames = {
 				Activated = true, SelectionGained = true, SelectionLost = true, MouseEnter = true, MouseLeave = true,
-				InputBegan = true, InputEnded = true, JumpRequest = true, WindowFocusReleased = true,
+				InputBegan = true, InputEnded = true, JumpRequest = true, WindowFocusReleased = true, WindowFocused = true,
 				MenuOpened = true, CharacterRemoving = true, Heartbeat = true, PromptShown = true,
 				PromptHidden = true, FocusLost = true,
 			}
@@ -179,8 +180,8 @@ function functions:BindActionAtPriority(name, callback)
 	buttonActions[name] = callback
 end
 
-function functions:BindToRenderStep(name, _, callback)
-	renderSteps[name] = callback
+function functions:BindToRenderStep(name, priority, callback)
+	renderSteps[name] = { priority = priority, callback = callback }
 end
 
 local function create(class, name, parent)
@@ -192,11 +193,21 @@ end
 
 for _, name in ipairs({
 	"Players", "GuiService", "ReplicatedStorage", "RunService", "UserInputService",
-	"ContextActionService", "ProximityPromptService",
+	"ContextActionService", "ProximityPromptService", "VRService",
 }) do
 	service[name] = create(name)
 end
 
+local nativeInputSettings = { GamepadCameraSensitivity = 1, GetCameraYInvertValue = function() return 1 end }
+service.UserInputService.GetConnectedGamepads = function()
+	return { roblox.Enum.UserInputType.Gamepad1 }
+end
+service.UserInputService.GetLastInputType = function()
+	return roblox.Enum.UserInputType.Gamepad1
+end
+service.UserInputService.GetGamepadState = function(self)
+	return { { KeyCode = roblox.Enum.KeyCode.Thumbstick2, Position = roblox.Vector3.new(self.AxisX or 0, self.AxisY or 0, 0) } }
+end
 local time = 300
 local world = create("Workspace")
 function world:GetServerTimeNow()
@@ -231,6 +242,7 @@ local rootPart = create("Part", "HumanoidRootPart", player.Character)
 rootPart.Position = roblox.Vector3.zero
 player.Character:SetAttribute("Ammo", 30)
 player.Character:SetAttribute("Reserve", 90)
+player.Character:SetAttribute("WeaponId", "weapon.ar.01")
 player.Character:SetAttribute("WeaponName", "RDX-4 Sentinel")
 player.Character:SetAttribute("FireInterval", 0.20)
 player.Character:SetAttribute("MovementState", "Stand")
@@ -254,8 +266,8 @@ end
 local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
-	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera",
-	"ModelPreview", "ZombiesInvitations",
+	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
+	"ModelPreview", "ZombiesInvitations", "WeaponActions",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -272,8 +284,9 @@ local function runModule(descriptor)
 	end
 	local chunk = assert(loadstring(fs.readFile(descriptor.FilePath), descriptor.FilePath))
 	setfenv(chunk, setmetatable({
-		game = { GetService = function(_, name) return assert(service[name], name) end },
+		game = { PlaceId = 140058432352225, GetService = function(_, name) return assert(service[name], name) end },
 		workspace = world,
+		UserSettings = function() return { GameSettings = nativeInputSettings } end,
 		Instance = fakeInstance,
 		require = runModule,
 		task = workspaceTask,
@@ -342,8 +355,13 @@ end
 local function frame()
 	time += 0.1
 	service.RunService.Heartbeat:Fire(0.1)
+	local ordered = {}
 	for _, render in pairs(renderSteps) do
-		render(0.1)
+		table.insert(ordered, render)
+	end
+	table.sort(ordered, function(a, b) return a.priority < b.priority end)
+	for _, render in ipairs(ordered) do
+		render.callback(0.1)
 	end
 end
 local function action(name, ...)
@@ -358,13 +376,27 @@ local function input(name)
 end
 
 assert(service.GuiService.SelectedObject.Name == "Continue")
+local titleArt = assert(find("BlackHarborTitleArtwork"))
+local titleFallback = assert(find("TitleFallback"))
+assert(titleArt.Image == "rbxthumb://type=GameThumbnail&id=140058432352225&w=768&h=432")
+assert(titleFallback.Visible)
+titleArt.IsLoaded = true
+frame()
+assert(not titleFallback.Visible and service.GuiService.SelectedObject.Name == "Continue")
 click("Continue")
+assert(not find("BlackHarborTitleArtwork"), "title art remained mounted when leaving the title screen")
 assert(screen:GetAttribute("BaseFOV") == 80, "Persisted FOV loaded")
 click("Settings")
 click("FieldOfView")
 click("ReduceMotion")
 click("ToggleAim")
 click("Vibration")
+click("LookSettings")
+click("LookSensitivity")
+click("AimSensitivity")
+click("ScopeSensitivity")
+click("InvertY")
+click("RightStickDeadzone")
 click("TouchSettings")
 click("TouchScale")
 click("TouchSide")
@@ -382,6 +414,9 @@ assert(profile.State.settings.musicVolume == 0.20 and profile.State.settings.eff
 assert(player:GetAttribute("HOMasterVolume") == 1 and player:GetAttribute("HOMusicVolume") == 0.20 and player:GetAttribute("HOEffectsVolume") == 0)
 assert(screen:GetAttribute("ReducedMotion"))
 assert(profile.State.settings.vibration == false and player:GetAttribute("HOControllerVibration") == false)
+assert(profile.State.settings.lookSensitivity == 1.25 and profile.State.settings.aimSensitivity == 1.25)
+assert(profile.State.settings.scopeSensitivity == 1.25 and profile.State.settings.invertY)
+assert(profile.State.settings.controllerDeadzone == 0.20 and screen:GetAttribute("ControllerDeadzone") == 0.20)
 click("Back")
 click("JoinStandard")
 action("Queue", "Standard")
@@ -416,8 +451,13 @@ map:SetAttribute("Depth", 340)
 frame()
 assert(cover.Enabled and cover.Reticle.Visible)
 assert(find("TeamMinimap").Visible and find("Friendly"))
+local beforeInspect = combat.LastAction
+input("Inspect")
+assert(player.Character:GetAttribute("LocalInspectPulse") == 1 and combat.LastAction == beforeInspect)
 input("Fire")
 assert(combat.LastAction[1] == "Fire" and combat.LastAction[2] == roblox.CFrame.identity.LookVector)
+assert(player.Character:GetAttribute("LocalInspectPulse") == 0)
+buttonActions.HostileOrdersFire("Fire", roblox.Enum.UserInputState.End)
 local gamepadAim = { KeyCode = roblox.Enum.KeyCode.ButtonL2 }
 local aimAction = buttonActions.HostileOrdersAim
 aimAction("Aim", roblox.Enum.UserInputState.Begin, gamepadAim)
@@ -434,6 +474,9 @@ service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 frame()
 assert(find("TouchActions").Visible and find("TouchFIRE").Text == "FIRE")
 assert(find("TouchFIRE").Position.X.Scale < 0.25, "Left-side touch settings are applied to the in-match HUD.")
+local touchInspect = assert(find("TouchINSPECT"))
+touchInspect.InputBegan:Fire({ UserInputType = roblox.Enum.UserInputType.Touch })
+assert(player.Character:GetAttribute("LocalInspectPulse") == 1 and touchInspect.Position.X.Scale < 0.40)
 click("Scoreboard")
 assert(find("Rows"))
 click("Back")
@@ -491,7 +534,74 @@ click("FiringRange")
 action("Range")
 player:SetAttribute("InRange", true)
 frame()
+
+-- Play a synthetic native camera update through the real pre/post ordering.
+world.CurrentCamera.CameraSubject = humanoid
+local gameplayLook = runModule(client.GameplayLook)
+local camera = world.CurrentCamera
+local eye = roblox.Vector3.new(2, 3.5, 1)
+local start = roblox.CFrame.new(eye)
+local nativePitch, nativeYaw = 0.04, 0.10
+renderSteps.NativeFixtureCamera = {
+	priority = roblox.Enum.RenderPriority.Camera.Value,
+	callback = function()
+		camera.CFrame = roblox.CFrame.new(eye) * roblox.CFrame.fromOrientation(nativePitch, nativeYaw, 0)
+	end,
+}
+local function closeAngle(value, expected)
+	assert(math.abs(value - expected) < 0.0001)
+end
+
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+camera.CFrame = start
+frame()
+local yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(yaw, nativeYaw * 1.25)
+closeAngle(pitch, nativePitch * -1.25)
+assert(camera.CFrame.Position == eye and camera.CameraSubject == humanoid and camera.CameraType == roblox.Enum.CameraType.Custom)
+
+player.Character:SetAttribute("Aiming", true)
+screen:SetAttribute("AimSensitivity", 0.5)
+screen:SetAttribute("ScopeSensitivity", 0.25)
+player.Character:SetAttribute("WeaponCategory", "ar")
+camera.CFrame = start
+frame()
+local normalAim = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(normalAim, nativeYaw * 0.5)
+player.Character:SetAttribute("WeaponAttachments", "attachment.optics.05")
+camera.CFrame = start
+frame()
+local scopeAim = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(scopeAim, nativeYaw * 0.25)
+player.Character:SetAttribute("Aiming", false)
+
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+camera.CFrame = start
+service.UserInputService.AxisX = 0.1
+frame()
+yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+closeAngle(yaw, 0)
+closeAngle(pitch, 0)
+camera.CFrame = start
+service.UserInputService.AxisX = 0.5
+frame()
+yaw = gameplayLook.nativeDelta(start, camera.CFrame)
+assert(yaw < 0, "The right-stick input outside the chosen dead zone rotates the view.")
+service.UserInputService.AxisX = 0
+screen:SetAttribute("LookSensitivity", 1)
+screen:SetAttribute("InvertLookY", false)
+screen:SetAttribute("ControllerDeadzone", 0.15)
+camera.CFrame = start
+frame()
+assert(camera.CFrame == roblox.CFrame.new(eye) * roblox.CFrame.fromOrientation(nativePitch, nativeYaw, 0), "Defaults keep the native view unchanged.")
+screen:SetAttribute("LookSensitivity", 1.25)
+screen:SetAttribute("InvertLookY", true)
+screen:SetAttribute("ControllerDeadzone", 0.20)
 input("Pause")
+camera.CFrame = start
+frame()
+assert(camera.CFrame == roblox.CFrame.new(eye) * roblox.CFrame.fromOrientation(nativePitch, nativeYaw, 0), "Pause menu does not tune the native view.")
+renderSteps.NativeFixtureCamera = nil
 click("ExitRange")
 action("ExitRange")
 player:SetAttribute("InRange", false)
@@ -558,6 +668,49 @@ frame()
 assert(not find("CancelZombiesQueue").Visible)
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
 service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+click("ComingSoon")
+click("ZombiesMenu")
+frame()
+assert(not find("ZombiesCrossQueueMenu").Visible, "Cross-server queue is explicitly feature-gated.")
+state:SetAttribute("ZombiesCrossQueueAvailable", true)
+frame()
+click("ZombiesCrossQueueMenu")
+frame()
+click("CrossQueueMap1")
+action("ZombiesCrossQueue", "quarantine_zero")
+player:SetAttribute("ZombiesCrossQueueStatus", "Waiting")
+player:SetAttribute("ZombiesCrossQueueMap", "quarantine_zero")
+frame()
+assert(find("CrossQueueMap1").Text == "CANCEL QUEUE" and find("CrossQueueMap3").Text == "PREFER THIS MAP")
+assert(string.find(find("CrossQueueStatus").Text, "Quarantine Zero preferred", 1, true))
+click("CrossQueueMap3")
+action("ZombiesCrossQueue", "silent_ridge")
+player:SetAttribute("ZombiesCrossQueueMap", "silent_ridge")
+player:SetAttribute("ZombiesCrossQueueStatus", "Joining")
+frame()
+assert(find("ZombiesTransferStatus") and not find("CrossQueueMap3") and not find("Back"), "A transfer locks gameplay launch and cancellation.")
+input("Back")
+frame()
+assert(find("ZombiesTransferStatus"))
+player:SetAttribute("ZombiesCrossQueueStatus", "Error")
+player:SetAttribute("ZombiesCrossQueueNotice", "Transfer failed. Try again.")
+frame()
+assert(find("CrossQueueStatus").Text == "Transfer failed. Try again.")
+click("CrossQueueMap2")
+action("ZombiesCrossQueue", "dead_freight")
+player:SetAttribute("ZombiesCrossQueueStatus", "Waiting")
+player:SetAttribute("ZombiesCrossQueueMap", "dead_freight")
+click("Back")
+click("Back")
+click("Back")
+frame()
+assert(find("CancelZombiesQueue").Text == "CANCEL CROSS-SERVER")
+click("CancelZombiesQueue")
+action("ZombiesCrossCancel")
+player:SetAttribute("ZombiesCrossQueueStatus", "")
+player:SetAttribute("ZombiesCrossQueueMap", "")
+player:SetAttribute("ZombiesCrossQueueNotice", "")
+frame()
 click("ComingSoon")
 click("ZombiesMenu")
 player:SetAttribute("QueueMode", "Standard")
@@ -686,4 +839,4 @@ player:SetAttribute("CampaignNextMission", 2)
 frame()
 click("ActivityPrimary")
 action("CampaignStart", 2, "Operator")
-print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, touch layout, settings audio, viewport weapon/attachment/operator and earned camouflage, range, Zombies public queue, preferences, invitations and spectating, and Campaign cinematic/skip/next.")
+print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, native first-person look tuning, touch layout, settings audio, viewport weapon/attachment/operator and earned camouflage, range, Zombies local and cross-server queues, invitations and spectating, and Campaign cinematic/skip/next.")

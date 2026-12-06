@@ -11,6 +11,7 @@ local World = require(script.Parent.CampaignWorld)
 local Cinematics = require(script.Parent.CampaignCinematics)
 local Screen = require(script.Parent.CampaignSceneSession)
 local Cast = require(script.Parent.CampaignCast)
+local Actors = require(script.Parent.CampaignActors)
 
 local Campaign = {}
 local sessions = {}
@@ -165,28 +166,12 @@ local function save(session)
 	publishProgress(session.player, progress)
 end
 
-local function actor(session, name, position, color, hostile)
-	local model = Instance.new("Model")
-	model.Name = name
-	local torso = part(model, "HumanoidRootPart", position + Vector3.new(0, 2.6, 0),
-		Vector3.new(2, 2.2, 1.2), color, Enum.Material.SmoothPlastic, false)
-	model.PrimaryPart = torso
-	part(model, "Head", position + Vector3.new(0, 4.2, 0),
-		Vector3.new(1.2, 1, 1.1), Color3.fromRGB(175, 160, 143), Enum.Material.SmoothPlastic, false)
-	for _, side in { -1, 1 } do
-		part(model, "Arm", position + Vector3.new(side * 1.3, 2.65, 0),
-			Vector3.new(0.55, 1.9, 0.7), color, Enum.Material.SmoothPlastic, false)
-		part(model, "Leg", position + Vector3.new(side * 0.52, 0.9, 0),
-			Vector3.new(0.8, 1.8, 0.95), color, Enum.Material.SmoothPlastic, false)
+local function actor(session, name, position, hostile)
+	local appearance = name
+	if hostile then
+		appearance = if session.state.mission.number == 12 then "ExecutiveSecurity" else "RelaySecurity"
 	end
-	local humanoid = Instance.new("Humanoid")
-	humanoid.RequiresNeck = false
-	humanoid.BreakJointsOnDeath = false
-	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	humanoid.MaxHealth = 55
-	humanoid.Health = 55
-	humanoid.Parent = model
-	model.Parent = session.stage
+	local model, humanoid = Actors.create(session.stage, name, position, appearance)
 	if hostile then
 		session.targets[model] = true
 	end
@@ -265,12 +250,6 @@ local function evidenceProps(session)
 		end
 	end
 end
-
-local escortColors = {
-	Graves = Color3.fromRGB(112, 93, 71),
-	Mercer = Color3.fromRGB(153, 173, 177),
-	Witness = Color3.fromRGB(140, 129, 117),
-}
 
 local function scenePoint(session, zone, coordinates)
 	return localPoint(session, zone, coordinates[1], coordinates[2], coordinates[3])
@@ -374,8 +353,7 @@ local function escortObjective(session, stage, objective, zone)
 	local companionName = escortByMission[session.state.mission.number] or "Companion"
 	local start = localPoint(session, zone, -2.75, -9, 0)
 	local destination = localPoint(session, zone, 0, zone.forwardSize / 2 - 7, 0)
-	local companionColor = escortColors[companionName] or Color3.fromRGB(87, 132, 150)
-	local companion = actor(session, companionName, start, companionColor, false)
+	local companion = actor(session, companionName, start, false)
 	local startPrompt
 	startPrompt = preparePrompt(session, companionName, "Start escort", start + Vector3.yAxis * 1.15, function()
 		startPrompt:Destroy()
@@ -400,7 +378,7 @@ local function escortObjective(session, stage, objective, zone)
 					arrivalStarted = if nearExit then arrivalStarted or os.clock() else nil
 					local target = if nearExit then destination + Vector3.yAxis * 2.6 else localPoint(session, zone, side, forward, 2.6)
 					if not companion.Parent then
-						companion = actor(session, companionName, target - Vector3.yAxis * 2.6, companionColor, false)
+						companion = actor(session, companionName, target - Vector3.yAxis * 2.6, false)
 					end
 					local position = companion:GetPivot().Position
 					local delta = target - position
@@ -427,7 +405,7 @@ local function encounter(session, stage, objective, zone)
 		local targetCount = if objective.kind == "survive" then 4 else 3
 		for index = 1, targetCount do
 			local position = localPoint(session, zone, (index - (targetCount + 1) / 2) * 4.25, 10 + index * 1.7, 0)
-			local model, humanoid = actor(session, "Opposing guard", position, Color3.fromRGB(124, 83, 79), true)
+			local model, humanoid = actor(session, "Opposing guard", position, true)
 			local sight = RaycastParams.new()
 			sight.FilterType = Enum.RaycastFilterType.Exclude
 			sight.FilterDescendantsInstances = {model}

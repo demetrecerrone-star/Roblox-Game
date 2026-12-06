@@ -13,7 +13,7 @@ for _, identity in Operators.Catalog do
 	operatorsByName[identity.Name] = identity
 end
 
-local civilians = {
+local wardrobes = {
 	Mercer = {
 		skin = rgb(172, 123, 98), hair = rgb(70, 62, 59), coat = rgb(173, 190, 194),
 		shirt = rgb(73, 105, 112), trousers = rgb(62, 76, 82), shoes = rgb(43, 50, 54),
@@ -25,6 +25,16 @@ local civilians = {
 	Vale = {
 		skin = rgb(216, 165, 136), hair = rgb(131, 118, 113), coat = rgb(54, 49, 66),
 		shirt = rgb(165, 168, 175), trousers = rgb(45, 42, 51), shoes = rgb(31, 29, 34),
+	},
+	RelaySecurity = {
+		skin = rgb(155, 111, 90), hair = rgb(49, 41, 40), coat = rgb(63, 73, 79),
+		shirt = rgb(132, 102, 89), trousers = rgb(61, 64, 70), shoes = rgb(38, 42, 49),
+		guard = true, trim = rgb(175, 111, 86), crest = "Relay jacket patch",
+	},
+	ExecutiveSecurity = {
+		skin = rgb(194, 143, 112), hair = rgb(65, 52, 46), coat = rgb(59, 53, 66),
+		shirt = rgb(109, 82, 95), trousers = rgb(52, 50, 62), shoes = rgb(34, 33, 42),
+		guard = true, trim = rgb(204, 152, 132), crest = "Executive jacket patch",
 	},
 }
 
@@ -97,6 +107,20 @@ local function tailoring(model, name, style)
 		end
 		trim("Silk tie", torso + Vector3.new(0, 0.17, -0.423), Vector3.new(0.105, 0.47, 0.054), rgb(153, 93, 104))
 		trim("Pocket square", torso + Vector3.new(-0.39, 0.13, -0.416), Vector3.new(0.215, 0.073, 0.04), rgb(224, 198, 190))
+	elseif style.guard then
+		feature("Cap shell", Vector3.new(0, 0.335, 0.05), Vector3.new(0.86, 0.35, 0.78), style.coat, {round = true})
+		feature("Cap brim", Vector3.new(0, 0.275, -0.27), Vector3.new(0.68, 0.075, 0.43), style.shoes, {round = true})
+		trim("Security jacket front", torso + Vector3.new(0, -0.06, -0.339),
+			Vector3.new(1.13, 0.74, 0.13), style.shirt)
+		trim("Zip piping", torso + Vector3.new(0, -0.04, -0.412),
+			Vector3.new(0.046, 0.69, 0.035), style.shoes)
+		for _, sign in {-1, 1} do
+			trim("Jacket collar", torso + Vector3.new(sign * 0.285, 0.29, -0.37),
+				Vector3.new(0.34, 0.11, 0.058), style.shoes, {roll = sign * 0.17})
+			trim("Utility pocket", torso + Vector3.new(sign * 0.34, -0.21, -0.422),
+				Vector3.new(0.28, 0.19, 0.074), style.coat)
+		end
+		trim(style.crest, torso + Vector3.new(-0.39, 0.12, -0.435), Vector3.new(0.22, 0.105, 0.046), style.trim)
 	else
 		trim("Wrapped scarf", torso + Vector3.new(0, 0.37, -0.32), Vector3.new(0.85, 0.21, 0.26), style.shirt)
 		trim("Scarf tail", torso + Vector3.new(0.16, 0.1, -0.399), Vector3.new(0.21, 0.48, 0.08), style.shirt, {roll = 0.2})
@@ -107,8 +131,8 @@ local function tailoring(model, name, style)
 	end
 end
 
-local function makeCivilian(name)
-	local style = civilians[name] or civilians.Witness
+local function makeWardrobeRig(name)
+	local style = wardrobes[name] or wardrobes.Witness
 	local model = Instance.new("Model")
 	local function limb(label, x, y, z, width, height, depth, color, isHead)
 		return part(model, label, Vector3.new(x, y, z), Vector3.new(width, height, depth), color,
@@ -140,19 +164,18 @@ local function poseGroup(partName)
 	return nil
 end
 
-function Cast.create(name, position, lookAt)
+local function outfit(name)
 	local identity = operatorsByName[name]
 	local dressed = identity and Operators.BuildPreview(identity.FactionId, identity.Id)
-	local model = dressed or makeCivilian(name)
-	model.Name = name
+	return dressed or makeWardrobeRig(name)
+end
 
+local function fit(model, stage, headHeight, groups)
 	local head = model:FindFirstChild("Head")
 	local foot = model:FindFirstChild("LeftFoot")
 	local sourceFloor = foot.CFrame.Position.Y - foot.Size.Y / 2
-	local scale = cameraHeadHeight / (head.CFrame.Position.Y - sourceFloor)
-	local stage = CFrame.lookAt(position, lookAt)
+	local scale = headHeight / (head.CFrame.Position.Y - sourceFloor)
 	local neutral = CFrame.new(0, sourceFloor, 0)
-	local groups = {Head = {}, Arm = {}}
 	for _, limb in model:GetDescendants() do
 		if limb:IsA("BasePart") then
 			local group = if limb:GetAttribute("HeadFeature") then "Head" else poseGroup(limb.Name)
@@ -169,12 +192,20 @@ function Cast.create(name, position, lookAt)
 			limb.CanQuery = false
 			limb.Size *= scale
 			limb.CFrame = stage * CFrame.new(localPose.Position * scale) * localPose.Rotation
-			if group then
+			if groups and group then
 				table.insert(groups[group], {part = limb, rest = limb.CFrame})
 			end
 		end
 	end
+	return head
+end
 
+function Cast.create(name, position, lookAt)
+	local model = outfit(name)
+	model.Name = name
+	local stage = CFrame.lookAt(position, lookAt)
+	local groups = {Head = {}, Arm = {}}
+	local head = fit(model, stage, cameraHeadHeight, groups)
 	local forearm = model:FindFirstChild("RightLowerArm")
 	return {
 		name = name,
@@ -184,6 +215,17 @@ function Cast.create(name, position, lookAt)
 		neck = head.CFrame * CFrame.new(0, -head.Size.Y * 0.29, 0),
 		elbow = forearm.CFrame * CFrame.new(0, forearm.Size.Y * 0.44, 0),
 	}
+end
+
+function Cast.attachGameplay(actor, appearance, floor)
+	local root = actor.PrimaryPart
+	local head = actor:FindFirstChild("Head")
+	local model = outfit(appearance)
+	model.Name = "GameplayAppearance"
+	local stage = CFrame.lookAt(floor, floor + root.CFrame.LookVector)
+	fit(model, stage, head.CFrame.Position.Y - floor.Y)
+	model.Parent = actor
+	return model
 end
 
 local function pose(pieces, joint, rotation)

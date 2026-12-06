@@ -1,5 +1,6 @@
 local fs = require("@lune/fs")
 local Roblox = require("@lune/roblox")
+local Fixture = require("./geometry_fixture")
 local Catalog = require("../../src/shared/CampaignCatalog")
 local Cinematics = require("../../src/server/CampaignCinematics")
 
@@ -31,6 +32,10 @@ local Cast = load("src/server/CampaignCast.lua", {
 	script = {Parent = {OperatorService = "OperatorService"}},
 	require = function(name) assert(name == "OperatorService") return Operators end,
 	TweenInfo = {new = function(seconds) return seconds end},
+})
+local Actors = load("src/server/CampaignActors.lua", {
+	script = {Parent = {CampaignCast = "CampaignCast"}},
+	require = function(name) assert(name == "CampaignCast") return Cast end,
 })
 
 local function near(actual, expected)
@@ -107,4 +112,101 @@ assert(foot.CFrame == footRest and #recorded > 4)
 Cast.cue({rigs.Mason, rigs.Vega}, "Vega", 3)
 assert((masonArm.CFrame.Position - mocap.Position).Magnitude < 0.002 and vegaArm.CFrame ~= vegaRest)
 assert(foot.CFrame == footRest)
-print("Campaign cast verified all ten operator uniforms, three civilian wardrobes, complete scene coverage, floor/head alignment, and dialogue poses.")
+
+local workspace = Fixture.newInstance("Workspace")
+local function mirrorGeometry(actor, kind)
+	local group = Fixture.newInstance("Model")
+	for _, object in actor:GetDescendants() do
+		if object:IsA("BasePart") then
+			local authoritative = object.Parent == actor
+			if kind == "combined" or (kind == "gameplay" and authoritative) or (kind == "cosmetic" and not authoritative) then
+				local copy = Fixture.newInstance("Part")
+				copy.CFrame = object.CFrame
+				copy.Size = object.Size
+				copy.Name = object.Name
+				copy.Original = object
+				copy.CanQuery = if kind == "cosmetic" then true else object.CanQuery
+				copy.Parent = group
+			end
+		end
+	end
+	return {FilterDescendantsInstances = {group}}
+end
+
+local Vector3 = Roblox.Vector3
+local stage = Roblox.Instance.new("Model")
+local subjects = {
+	{ name = "Mercer", appearance = "Mercer", marker = "Research badge" },
+	{ name = "Witness", appearance = "Witness", marker = "Wrapped scarf" },
+	{ name = "Graves", appearance = "Graves" },
+	{ name = "Opposing guard", appearance = "RelaySecurity", marker = "Relay jacket patch" },
+	{ name = "Opposing guard", appearance = "ExecutiveSecurity", marker = "Executive jacket patch" },
+}
+local guardColors = {}
+local comparisons = 0
+local cosmeticOnly = 0
+for index, subject in subjects do
+	local floor = Vector3.new(12 * index, 9, -7)
+	local actor, humanoid = Actors.create(stage, subject.name, floor, subject.appearance)
+	assert(actor.Parent == stage and actor.Name == subject.name and humanoid.Parent == actor)
+	assert(humanoid.Health == 55 and humanoid.MaxHealth == 55 and not humanoid.RequiresNeck and not humanoid.BreakJointsOnDeath)
+	local root = actor.PrimaryPart
+	local head = actor:FindFirstChild("Head")
+	assert(root.Name == "HumanoidRootPart")
+	near((root.CFrame.Position - (floor + Vector3.new(0, 2.6, 0))).Magnitude, 0)
+	near((root.Size - Vector3.new(2, 2.2, 1.2)).Magnitude, 0)
+	near((head.Size - Vector3.new(1.2, 1, 1.1)).Magnitude, 0)
+	near((head.CFrame.Position - (floor + Vector3.new(0, 4.2, 0))).Magnitude, 0)
+	local hitboxes = 0
+	for _, body in actor:GetChildren() do
+		if body:IsA("BasePart") then
+			hitboxes += 1
+			assert(body.Anchored and body.CanQuery and body.CanTouch and not body.CanCollide and body.Transparency == 1)
+			assert(body.Material == Roblox.Enum.Material.SmoothPlastic)
+		end
+	end
+	assert(hitboxes == 6)
+	local appearance = actor:FindFirstChild("GameplayAppearance")
+	assert(appearance and appearance ~= actor and not appearance:FindFirstChildOfClass("Humanoid"))
+	if subject.marker then
+		assert(appearance:FindFirstChild("CampaignWardrobe"):FindFirstChild(subject.marker))
+	else
+		assert(appearance:GetAttribute("OperatorId") == "operator.graves")
+	end
+	if subject.name == "Opposing guard" then
+		local guardColor = tostring(appearance.PrimaryPart.Color)
+		assert(not guardColors[guardColor])
+		guardColors[guardColor] = true
+	end
+	local visualHead = appearance:FindFirstChild("Head")
+	assert((visualHead.CFrame.Position - head.CFrame.Position).Magnitude < 0.002)
+	local visualFoot = appearance:FindFirstChild("LeftFoot")
+	near(visualFoot.CFrame.Position.Y - visualFoot.Size.Y / 2, floor.Y)
+	for _, detail in appearance:GetDescendants() do
+		if detail:IsA("BasePart") then
+			assert(detail.Anchored and not detail.CanQuery and not detail.CanTouch and not detail.CanCollide)
+		end
+	end
+
+	local reference = mirrorGeometry(actor, "gameplay")
+	local detailed = mirrorGeometry(actor, "combined")
+	local hypothetical = mirrorGeometry(actor, "cosmetic")
+	for x = -1.7, 1.7, 0.17 do
+		for y = 0.25, 4.95, 0.1 do
+			local origin = floor + Vector3.new(x, y, -8)
+			local direction = Vector3.zAxis * 16
+			local before = workspace:Raycast(origin, direction, reference)
+			local after = workspace:Raycast(origin, direction, detailed)
+			assert((before and before.Instance.Original) == (after and after.Instance.Original))
+			if after then
+				assert(after.Instance.Original.Parent == actor)
+				near((after.Position - before.Position).Magnitude, 0)
+			elseif workspace:Raycast(origin, direction, hypothetical) then
+				cosmeticOnly += 1
+			end
+			comparisons += 1
+		end
+	end
+end
+assert(cosmeticOnly > 15, "The test must cover rays that would hit a queried costume part")
+print(("Campaign cast verified scene and gameplay appearances, floor/head alignment, dialogue poses, and %d unchanged gameplay rays."):format(comparisons))

@@ -5,6 +5,7 @@ local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
 local TouchLayout = require(script.Parent.TouchLayout)
+local WeaponActions = require(script.Parent.WeaponActions)
 
 local Controls = {}
 
@@ -41,6 +42,23 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		return nil, nil
 	end
 
+	local function cancelInspect()
+		local character = player.Character
+		if character and (character:GetAttribute("LocalInspectPulse") or 0) > 0 then
+			character:SetAttribute("LocalInspectPulse", 0)
+		end
+	end
+
+	local function inspect()
+		local character = liveCharacter()
+		if character and not heldFire and not aimHeld and not sprintHeld and character:GetAttribute("WeaponId")
+			and WeaponActions.CanInspect(character:GetAttribute("MovementState") or "Stand", character:GetAttribute("Aiming"),
+				character:GetAttribute("Reloading"), false)
+		then
+			character:SetAttribute("LocalInspectPulse", (character:GetAttribute("LocalInspectPulse") or 0) + 1)
+		end
+	end
+
 	local function setSprint(enabled, tactical)
 		tactical = enabled and tactical == true
 		if sprintHeld == enabled and tacticalSprint == tactical then
@@ -48,6 +66,9 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 		sprintHeld = enabled
 		tacticalSprint = tactical
+		if enabled then
+			cancelInspect()
+		end
 		if enabled and aimHeld then
 			aimHeld = false
 			movement:FireServer("Aim", false)
@@ -60,6 +81,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 			return
 		end
 		if enabled then
+			cancelInspect()
 			setSprint(false)
 		end
 		aimHeld = enabled
@@ -80,11 +102,13 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local function melee()
 		local direction = aimDirection()
 		if direction then
+			cancelInspect()
 			combat:FireServer("Melee", direction)
 		end
 	end
 
 	local function resetHeldActions()
+		cancelInspect()
 		heldFire = false
 		crouchSince = nil
 		crouchLong = false
@@ -115,6 +139,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local function setFire(enabled)
 		heldFire = enabled
 		if enabled then
+			cancelInspect()
 			setSprint(false)
 			shoot()
 		end
@@ -125,6 +150,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		if character then
 			local slot = character:GetAttribute("WeaponSlot")
 			if slot ~= 1 or character:GetAttribute("SecondaryAvailable") ~= false then
+				cancelInspect()
 				combat:FireServer("Slot", slot == 1 and 2 or 1)
 			end
 		end
@@ -134,6 +160,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		local character = liveCharacter()
 		local direction = aimDirection()
 		if character and direction and character:GetAttribute(kind .. "Ready") then
+			cancelInspect()
 			combat:FireServer(kind, direction)
 		end
 	end
@@ -167,6 +194,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		if not character or not humanoid then
 			return
 		end
+		cancelInspect()
 		if humanoid.FloorMaterial ~= Enum.Material.Air then
 			movement:FireServer("Vault")
 			humanoid.Jump = true
@@ -252,11 +280,13 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 			end
 		end
 		if inputState == Enum.UserInputState.Begin then
+			cancelInspect()
 			combat:FireServer("Reload")
 		end
 		return Enum.ContextActionResult.Sink
 	end)
 	bind("Swap", { Enum.KeyCode.ButtonY, Enum.KeyCode.Q }, press(swap))
+	bind("Inspect", { Enum.KeyCode.DPadDown, Enum.KeyCode.I }, press(inspect))
 	bind("Sprint", { Enum.KeyCode.ButtonL3, Enum.KeyCode.LeftShift }, press(toggleSprint))
 	bind("Stance", { Enum.KeyCode.ButtonB, Enum.KeyCode.C }, hold(crouchPress))
 	bind("Jump", { Enum.KeyCode.ButtonA, Enum.KeyCode.Space }, press(jump))
@@ -325,8 +355,11 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	end)
 	touch("swap", "SWAP", swap)
 	touch("reload", "LOAD", function()
+		cancelInspect()
 		combat:FireServer("Reload")
 	end)
+	local inspectButton = touch("inspect", "INSPECT", inspect)
+	inspectButton.TextSize = 12
 	touch("stance", "LOW", function()
 		crouchPress(true)
 	end, function()
