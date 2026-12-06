@@ -1,0 +1,84 @@
+name: Hostile Orders build and connection verification (no publishing)
+
+on:
+  push:
+    branches: [hostile-orders]
+    paths:
+      - 'hostile-orders/**'
+      - '.github/workflows/hostile-orders-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rojo
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error 'https://github.com/rojo-rbx/rojo/releases/download/v7.7.1/rojo-7.7.1-linux-x86_64.zip' -o /tmp/rojo.zip
+          mkdir -p /tmp/rojo-bin "$HOME/.local/bin"
+          unzip -q /tmp/rojo.zip -d /tmp/rojo-bin
+          install -m 755 /tmp/rojo-bin/rojo "$HOME/.local/bin/rojo"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build place
+        working-directory: hostile-orders
+        run: rojo build default.project.json -o HostileOrders.rbxlx
+      - name: Verify XML and mapped scripts
+        working-directory: hostile-orders
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          root = E.parse('HostileOrders.rbxlx').getroot()
+          assert root.tag == 'roblox'
+          found = {(i.get('class'), i.findtext('./Properties/string[@name="Name"]')) for i in root.iter('Item')}
+          expected = {('ModuleScript','Config'),('Script','Foundation'),('Script','Match'),('LocalScript','Camera'),('LocalScript','MatchHud')}
+          assert expected <= found, 'Missing scripts: ' + str(expected-found)
+          print('All five expected script objects present. Runtime behavior has not been tested.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HostileOrders-build-only
+          path: hostile-orders/HostileOrders.rbxlx
+          if-no-files-found: error
+  connection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+      PLACE_ID: '140058432352225'
+    steps:
+      - name: Resolve universe and check existing key with read-only requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          p = os.environ['PLACE_ID']
+          key = os.environ.get('ROBLOX_API_KEY', '')
+          def get(path, key=None):
+              url = 'https://apis.roblox.com' + path
+              req = urllib.request.Request(url, headers={'x-api-key': key} if key else {})
+              # Do not forward an API key to a redirect destination.
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args, **kwargs):
+                      return None
+              opener = urllib.request.build_opener(NoRedirect)
+              try:
+                  with opener.open(req, timeout=20) as r:
+                      return json.load(r)
+              except urllib.error.HTTPError as e:
+                  raise SystemExit(f'Roblox GET returned HTTP {e.code} for {path}')
+          universe = str(get(f'/universes/v1/places/{p}/universe').get('universeId', ''))
+          assert universe.isdecimal() and int(universe)>0, 'Universe could not be resolved'
+          print(f'Experience 4 recorded place ID: {p}; resolved universe ID: {universe}')
+          assert key and key == key.strip(), 'Existing ROBLOX_API_KEY missing or malformed'
+          place = get(f'/cloud/v2/universes/{universe}/places/{p}', key)
+          print('Get Place succeeded:', place.get('path','(path not returned)'))
+          print('Read access only; this does not establish the universe-places:write publishing scope.')
+          PY
