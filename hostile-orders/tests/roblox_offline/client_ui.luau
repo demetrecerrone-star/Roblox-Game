@@ -49,7 +49,7 @@ function fakeInstance.new(class)
 			end
 			local eventNames = {
 				Activated = true, SelectionGained = true, SelectionLost = true, MouseEnter = true, MouseLeave = true,
-				InputBegan = true, InputEnded = true, JumpRequest = true, WindowFocusReleased = true, WindowFocused = true,
+				InputBegan = true, InputEnded = true, TouchMoved = true, JumpRequest = true, WindowFocusReleased = true, WindowFocused = true,
 				MenuOpened = true, CharacterRemoving = true, Heartbeat = true, PromptShown = true,
 				PromptHidden = true, FocusLost = true, OnClientEvent = true,
 			}
@@ -295,6 +295,7 @@ local function runModule(descriptor)
 		require = runModule,
 		task = workspaceTask,
 		script = descriptor,
+		os = if descriptor.Name == "Controls" then setmetatable({ clock = function() return time end }, { __index = os }) else os,
 	}, {
 		__index = function(_, key)
 			return roblox[key] or getfenv()[key]
@@ -797,6 +798,96 @@ frame()
 local scopeAim = gameplayLook.nativeDelta(start, camera.CFrame)
 closeAngle(scopeAim, nativeYaw * 0.25)
 player.Character:SetAttribute("Aiming", false)
+
+do
+	local inputService = service.UserInputService
+	local fireButton = assert(find("TouchFIRE"))
+	local function newFinger()
+		local finger = create("InputObject")
+		finger.UserInputType = roblox.Enum.UserInputType.Touch
+		finger.UserInputState = roblox.Enum.UserInputState.Begin
+		return finger
+	end
+	local function drag(finger, x, y)
+		finger.Delta = roblox.Vector3.new(x, y, 0)
+		inputService.TouchMoved:Fire(finger, true)
+	end
+	local function fireFrame()
+		camera.CFrame = start
+		frame()
+	end
+
+	camera.ViewportSize = roblox.Vector2.new(900, 450)
+	player.Character:SetAttribute("Automatic", false)
+	local savedPitch, savedYaw = nativePitch, nativeYaw
+	nativePitch, nativeYaw = 0, 0
+	local trigger, other = newFinger(), newFinger()
+	camera.CFrame = start
+	local before = combat.LastAction
+	fireButton.InputBegan:Fire(trigger)
+	assert(combat.LastAction ~= before and combat.LastAction[1] == "Fire", "Fire should shoot on the initial touch.")
+	local initialShot = combat.LastAction
+	fireButton.InputBegan:Fire(other)
+	drag(other, 180, 160)
+	inputService.InputEnded:Fire(other, true)
+	drag(trigger, 45, -15)
+	fireFrame()
+	yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+	closeAngle(yaw, -math.rad(12) * 1.25)
+	closeAngle(pitch, -math.rad(4) * 1.25)
+	assert(combat.LastAction == initialShot, "Holding Fire must respect the trigger cadence.")
+	nativeYaw = 0.12
+	drag(trigger, 15, 0)
+	fireFrame()
+	yaw = gameplayLook.nativeDelta(start, camera.CFrame)
+	closeAngle(yaw, (0.12 - math.rad(4)) * 1.25)
+	assert(combat.LastAction ~= initialShot and combat.LastAction[1] == "Fire"
+		and combat.LastAction[2] == camera.CFrame.LookVector, "Repeated fire must use the newly aimed camera direction.")
+	local heldShot = combat.LastAction
+	inputService.InputEnded:Fire(trigger, true)
+	for _ = 1, 3 do fireFrame() end
+	assert(combat.LastAction == heldShot, "Lifting off outside the button must stop repeat fire.")
+
+	player.Character:SetAttribute("FireTriggerInterval", 0.60)
+	local burstTrigger = newFinger()
+	fireButton.InputBegan:Fire(burstTrigger)
+	local burstShot = combat.LastAction
+	assert(burstShot ~= heldShot)
+	screen:SetAttribute("LookSensitivity", 1)
+	screen:SetAttribute("InvertLookY", false)
+	drag(burstTrigger, 30, 15)
+	fireFrame()
+	yaw, pitch = gameplayLook.nativeDelta(start, camera.CFrame)
+	closeAngle(yaw, nativeYaw - math.rad(8))
+	closeAngle(pitch, -math.rad(4))
+	screen:SetAttribute("LookSensitivity", 1.25)
+	screen:SetAttribute("InvertLookY", true)
+	for _ = 1, 4 do fireFrame() end
+	assert(combat.LastAction == burstShot, "A held burst weapon must wait for its full burst cadence.")
+	for _ = 1, 2 do fireFrame() end
+	assert(combat.LastAction ~= burstShot, "A held burst weapon should send the next trigger pull.")
+	local beforeCancel = combat.LastAction
+	drag(burstTrigger, 70, 60)
+	burstTrigger.UserInputState = roblox.Enum.UserInputState.Cancel
+	burstTrigger:GetPropertyChangedSignal("UserInputState"):Fire()
+	for _ = 1, 7 do fireFrame() end
+	assert(combat.LastAction == beforeCancel, "A canceled touch must stop fire without relying on InputEnded.")
+	yaw = gameplayLook.nativeDelta(start, camera.CFrame)
+	closeAngle(yaw, nativeYaw * 1.25)
+	player.Character:SetAttribute("FireTriggerInterval", nil)
+
+	local interrupted = newFinger()
+	fireButton.InputBegan:Fire(interrupted)
+	local beforeFocusLoss = combat.LastAction
+	assert(beforeFocusLoss ~= beforeCancel)
+	drag(interrupted, 45, 30)
+	inputService.WindowFocusReleased:Fire()
+	for _ = 1, 3 do fireFrame() end
+	assert(combat.LastAction == beforeFocusLoss, "Losing focus must clear held Fire and pending drag.")
+	inputService.WindowFocused:Fire()
+	player.Character:SetAttribute("Automatic", nil)
+	nativePitch, nativeYaw = savedPitch, savedYaw
+end
 
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
 camera.CFrame = start

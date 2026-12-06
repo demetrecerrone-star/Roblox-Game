@@ -435,6 +435,7 @@ workspaceMock.hit = nil
 advance(2)
 local burstStart = rangeStats[tester].shots
 local burstInterval = exactCharacter:GetAttribute('FireInterval')
+assert(exactCharacter:GetAttribute('FireTriggerInterval') == burstInterval * 3)
 fire(tester)
 assert(rangeStats[tester].shots == burstStart + 1)
 advance(burstInterval + 0.001)

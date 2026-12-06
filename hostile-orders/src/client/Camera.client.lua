@@ -88,7 +88,7 @@ RunService:BindToRenderStep("HostileOrdersLookSample", Enum.RenderPriority.Camer
 	local invertX = hud:GetAttribute("InvertLookX") == true
 	local invertY = hud:GetAttribute("InvertLookY") == true
 	local customDeadzone = GameplayLook.customDeadzone(hud, preferred)
-	if sensitivity ~= 1 or invertX or invertY or customDeadzone then
+	if preferred == Enum.PreferredInput.Touch or sensitivity ~= 1 or invertX or invertY or customDeadzone then
 		beforeCamera = {
 			camera = camera, humanoid = humanoid, preferred = preferred, frame = camera.CFrame, sensitivity = sensitivity,
 			invertX = invertX, invertY = invertY, customDeadzone = customDeadzone,
@@ -96,12 +96,16 @@ RunService:BindToRenderStep("HostileOrdersLookSample", Enum.RenderPriority.Camer
 	end
 end)
 
-local function tuneLook(camera, character, deltaTime)
+local function tuneLook(camera, character, deltaTime, fireDrag)
 	local sample = beforeCamera
 	beforeCamera = nil
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not sample or sample.camera ~= camera or sample.humanoid ~= humanoid
 		or sample.preferred ~= UserInputService.PreferredInput or not eligibleLook(camera, humanoid) then
+		return
+	end
+	local hasFireDrag = sample.preferred == Enum.PreferredInput.Touch and fireDrag ~= Vector2.zero
+	if not hasFireDrag and sample.sensitivity == 1 and not sample.invertX and not sample.invertY and not sample.customDeadzone then
 		return
 	end
 	local frame = camera.CFrame
@@ -119,6 +123,12 @@ local function tuneLook(camera, character, deltaTime)
 		local nativeInvert = nativeSettings:GetCameraYInvertValue()
 		yaw, pitch = GameplayLook.thumbstickDelta(stick, hud:GetAttribute("ControllerDeadzone") or 0.15, deltaTime, sensitivity, nativeInvert)
 	end
+	if hasFireDrag then
+		-- The Fire button consumes its own input. Other fingers still use Roblox's native look.
+		local dragYaw, dragPitch = GameplayLook.touchDragDelta(fireDrag, camera.ViewportSize)
+		yaw += dragYaw
+		pitch += dragPitch
+	end
 	camera.CFrame = GameplayLook.adjustFrame(
 		sample.frame, frame, yaw, pitch, sample.sensitivity, sample.invertX, sample.invertY
 	)
@@ -126,6 +136,7 @@ end
 
 RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Camera.Value + 1, function(deltaTime)
 	local camera = workspace.CurrentCamera
+	local fireDrag = GameplayLook.takeFireDrag()
 	if campaignCamera(camera, hud:GetAttribute("ReducedMotion"), workspace:GetServerTimeNow()) or not camera then
 		beforeCamera = nil
 		return
@@ -152,7 +163,7 @@ RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Came
 
 	local targetFov = hud:GetAttribute("BaseFOV") or 75
 	local character = player.Character
-	tuneLook(camera, character, deltaTime)
+	tuneLook(camera, character, deltaTime, fireDrag)
 	if character and character:GetAttribute("Aiming") and hud:GetAttribute("GameplayVisible") and not hud:GetAttribute("ReducedMotion") then
 		targetFov = targetFov * 0.8
 	end

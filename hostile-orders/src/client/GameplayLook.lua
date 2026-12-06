@@ -2,6 +2,7 @@ local GameplayLook = {}
 
 local pitchLimit = math.rad(78)
 local defaultDeadzone = 0.15
+local fireDrag = Vector2.zero
 
 local function angles(direction)
 	return math.atan2(-direction.X, -direction.Z), math.asin(math.clamp(direction.Y, -1, 1))
@@ -41,6 +42,21 @@ function GameplayLook.thumbstickDelta(stick, deadzone, deltaTime, nativeSensitiv
 	local response = ((magnitude - deadzone) / (1 - deadzone)) ^ 1.6
 	local amount = response * math.clamp(deltaTime, 0, 0.1) * nativeSensitivity
 	return -direction.X * math.rad(150) * amount, direction.Y * math.rad(116) * nativeInvert * amount
+end
+
+function GameplayLook.addFireDrag(delta)
+	fireDrag += delta
+end
+
+function GameplayLook.takeFireDrag()
+	local delta = fireDrag
+	fireDrag = Vector2.zero
+	return delta
+end
+
+function GameplayLook.touchDragDelta(delta, viewport)
+	local radiansPerPixel = math.rad(120) / math.max(1, viewport.Y)
+	return -delta.X * radiansPerPixel, -delta.Y * radiansPerPixel
 end
 
 function GameplayLook.adjustFrame(previous, current, yawDelta, pitchDelta, sensitivity, invertX, invertY)

@@ -4,6 +4,8 @@ local RunService = game:GetService("RunService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
+local GameplayLook = require(script.Parent.GameplayLook)
+local Color = require(script.Parent.Presentation).Color
 local TouchLayout = require(script.Parent.TouchLayout)
 local WeaponActions = require(script.Parent.WeaponActions)
 
@@ -18,6 +20,8 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local combat = remotes:WaitForChild("CombatAction")
 	local movement = remotes:WaitForChild("MovementAction")
 	local heldFire = false
+	local fireTouch
+	local fireTouchState
 	local aimHeld = false
 	local sprintHeld = false
 	local tacticalSprint = false
@@ -51,7 +55,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 
 	local function inspect()
 		local character = liveCharacter()
-		if character and not heldFire and not aimHeld and not sprintHeld and character:GetAttribute("WeaponId")
+		if character and not heldFire and not fireTouch and not aimHeld and not sprintHeld and character:GetAttribute("WeaponId")
 			and WeaponActions.CanInspect(character:GetAttribute("MovementState") or "Stand", character:GetAttribute("Aiming"),
 				character:GetAttribute("Reloading"), false)
 		then
@@ -107,9 +111,19 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 	end
 
+	local function releaseTouchFire()
+		fireTouch = nil
+		if fireTouchState then
+			fireTouchState:Disconnect()
+			fireTouchState = nil
+		end
+	end
+
 	local function resetHeldActions()
 		cancelInspect()
 		heldFire = false
+		releaseTouchFire()
+		GameplayLook.takeFireDrag()
 		crouchSince = nil
 		crouchLong = false
 		lastSprintPress = -math.huge
@@ -130,18 +144,22 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 		local direction = aimDirection()
 		if direction then
-			local interval = character:GetAttribute("FireInterval") or 0.2
+			local interval = character:GetAttribute("FireTriggerInterval") or character:GetAttribute("FireInterval") or 0.2
 			nextShot = os.clock() + math.clamp(interval, 0.05, 3)
 			combat:FireServer("Fire", direction)
 		end
 	end
 
+	local function startFire()
+		cancelInspect()
+		setSprint(false)
+		shoot()
+	end
+
 	local function setFire(enabled)
 		heldFire = enabled
 		if enabled then
-			cancelInspect()
-			setSprint(false)
-			shoot()
+			startFire()
 		end
 	end
 
@@ -335,7 +353,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		control.Selectable = false
 		control.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.Touch and playable() then
-				callback()
+				callback(input)
 				if onRelease then
 					touchInputs[input] = onRelease
 				end
@@ -344,10 +362,23 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		return control
 	end
 
-	local fire = touch("fire", "FIRE", function()
-		setFire(true)
-	end, function()
-		setFire(false)
+	local fire = touch("fire", "FIRE", function(input)
+		if fireTouch or not liveCharacter() then
+			return
+		end
+		fireTouch = input
+		fireTouchState = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+			if fireTouch ~= input then
+				return
+			end
+			if input.UserInputState == Enum.UserInputState.End then
+				releaseTouchFire()
+			elseif input.UserInputState == Enum.UserInputState.Cancel then
+				releaseTouchFire()
+				GameplayLook.takeFireDrag()
+			end
+		end)
+		startFire()
 	end)
 	fire.TextSize = 15
 	local aim = touch("aim", "AIM", function()
@@ -381,15 +412,30 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	end)
 
 	UserInputService.InputEnded:Connect(function(input)
+		if input == fireTouch then
+			releaseTouchFire()
+		end
 		local release = touchInputs[input]
 		if release then
 			touchInputs[input] = nil
 			release()
 		end
 	end)
+	UserInputService.TouchMoved:Connect(function(input)
+		if input == fireTouch and playable() and UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+			GameplayLook.addFireDrag(Vector2.new(input.Delta.X, input.Delta.Y))
+		end
+	end)
 	UserInputService.WindowFocusReleased:Connect(resetHeldActions)
 	GuiService.MenuOpened:Connect(resetHeldActions)
 	player.CharacterRemoving:Connect(resetHeldActions)
+
+	-- Use the view after Roblox's look input, the Fire drag, and character camera effects.
+	RunService:BindToRenderStep("HostileOrdersTouchFire", Enum.RenderPriority.Camera.Value + 3, function()
+		if fireTouch and UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+			shoot()
+		end
+	end)
 
 	local lastLayoutSettings
 	local lastViewport
@@ -403,6 +449,10 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 
 		local touchVisible = currentPlayable and UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		touchLayer.Visible = touchVisible
+		if not touchVisible and fireTouch then
+			releaseTouchFire()
+			GameplayLook.takeFireDrag()
+		end
 		if not currentPlayable then
 			return
 		end
@@ -424,6 +474,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 					TouchLayout.apply(control, key, viewport, settings)
 				end
 			end
+			fire.TextColor3 = fireTouch and Color.Accent or Color.Text
 			aim.Text = aimHeld and "AIM ON" or "AIM"
 			sprint.Text = tacticalSprint and "FAST" or (sprintHeld and "RUN ON" or "RUN")
 			local practicing = player:GetAttribute("InRange") == true
