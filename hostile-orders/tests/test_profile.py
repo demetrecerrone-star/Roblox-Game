@@ -10,7 +10,7 @@ class ProfilePersistenceTests(unittest.TestCase):
         project = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
-            for module in ("Arsenal.lua", "Progression.lua"):
+            for module in ("Arsenal.lua", "Progression.lua", "ZombiesCatalog.lua"):
                 shutil.copyfile(project / "src" / "shared" / module, scratch / module)
             source = (project / "src" / "server" / "ProfileService.lua").read_text()
             harness = (project / "tests" / "profile_harness.lua").read_text()

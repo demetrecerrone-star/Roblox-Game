@@ -1,0 +1,60 @@
+name: Hostile Orders private playtest
+
+on:
+  push:
+    tags:
+      - 'hostile-orders-save-*'
+      - 'hostile-orders-playtest-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hostile-orders-experience-4
+  cancel-in-progress: false
+
+jobs:
+  destination:
+    if: github.repository == 'demetrecerrone-star/Roblox-Game' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.tag.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tagged commit and select the requested release mode
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD refs/remotes/origin/hostile-orders
+          case "$GITHUB_REF_NAME" in
+            hostile-orders-save-?*) echo 'mode=save' >> "$GITHUB_OUTPUT" ;;
+            hostile-orders-playtest-?*) echo 'mode=publish' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+
+  build:
+    needs: destination
+    uses: ./.github/workflows/hostile-orders-verify.yml
+
+  upload:
+    needs: [destination, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: HostileOrders-build-only
+          path: verified-build
+      - name: Save or publish the verified place revision
+        env:
+          RELEASE_MODE: ${{ needs.destination.outputs.mode }}
+          ROBLOX_API_KEY: ${{ secrets.HOSTILE_ORDERS_ROBLOX_API_KEY }}
+        run: python3 hostile-orders/tools/roblox_release.py "$RELEASE_MODE" verified-build/HostileOrders.rbxlx
