@@ -1,0 +1,1 @@
+{"name":"HostileOrders","tree":{"$className":"DataModel","ReplicatedStorage":{"HostileOrders":{"$path":"src/shared"}},"ServerScriptService":{"HostileOrders":{"$path":"src/server"}},"StarterPlayer":{"StarterPlayerScripts":{"HostileOrders":{"$path":"src/client"}}}}}
