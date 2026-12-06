@@ -815,6 +815,38 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		end
 	end
 
+	local function canJoinZombies(player)
+		return unassigned(player) and not isQueued(player) and Profiles.get(player) ~= nil
+	end
+
+	local function zombiesInvitationAction(player, action, argument)
+		if action == "ZombiesInvite" then
+			if not Zombies.isActive(player) or type(argument) ~= "number" or argument % 1 ~= 0
+				or math.abs(argument) > 9007199254740991 then
+				return
+			end
+			local target = Players:GetPlayerByUserId(argument)
+			if target == nil or target == player or not canJoinZombies(target) then
+				player:SetAttribute("ZombiesNotice", "That player needs to be in the lobby and out of the queue.")
+				return
+			end
+			local sent, notice = Zombies.invite(player, target)
+			player:SetAttribute("ZombiesNotice", notice or (if sent then "Zombies invitation sent." else "Could not send the invitation."))
+		elseif type(argument) == "string" and #argument <= 100 then
+			if action == "ZombiesDeclineInvite" then
+				Zombies.declineInvite(player, argument)
+			elseif not canJoinZombies(player) then
+				player:SetAttribute("ZombiesNotice", "Return to the lobby and leave the queue before accepting.")
+			else
+				local accepted, notice = Zombies.acceptInvite(player, argument)
+				player:SetAttribute("ZombiesNotice", notice or (if accepted then "" else "That invitation is no longer available."))
+				if accepted then
+					spawnCharacter(player)
+				end
+			end
+		end
+	end
+
 	local function onLobbyAction(player, action, argument, secondary)
 		if type(action) ~= "string" or (recentActions[player] or 0) > now() then
 			return
@@ -852,6 +884,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		elseif (action == "ZombiesStart" or action == "ZombiesCoopStart") and unassigned(player)
 			and type(argument) == "string" and ZombieCatalog.MapById[argument] then
 			startZombies(player, argument, action == "ZombiesCoopStart")
+		elseif action == "ZombiesInvite" or action == "ZombiesAcceptInvite" or action == "ZombiesDeclineInvite" then
+			zombiesInvitationAction(player, action, argument)
 		elseif action == "ZombiesLeave" and Zombies.isActive(player) then
 			Zombies.stop(player)
 			spawnCharacter(player)

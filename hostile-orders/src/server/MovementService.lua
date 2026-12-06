@@ -58,11 +58,13 @@ local function drive(state, velocity)
 	state.drive = actuator
 end
 
-local function setState(state, movement)
+local function setState(state, movement, now)
 	if state.motion == movement then
 		return
 	end
 	state.motion = movement
+	state.character:SetAttribute("MovementStartAt", now)
+	state.character:SetAttribute("MovementFinishAt", state.traversalEnds or 0)
 	state.character:SetAttribute("WallRunSide", state.wallSide or 0)
 	state.character:SetAttribute("MovementState", movement)
 end
@@ -119,7 +121,7 @@ local function updateState(state, now)
 		speed *= 0.8
 	end
 	speed *= state.character:GetAttribute("MobilityScale") or 1
-	setState(state, movement)
+	setState(state, movement, now)
 	state.humanoid.WalkSpeed = speed
 	state.humanoid.CameraOffset = Vector3.new(0, offset, 0)
 end

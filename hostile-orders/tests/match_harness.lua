@@ -188,6 +188,24 @@ local function newRuntime()
 			end
 			return true
 		end,
+		invite = function(inviter, target)
+			assert(zombiePartyUsers[inviter])
+			target:SetAttribute("ZombiesInviteId", "invite-" .. target.UserId)
+			return true
+		end,
+		declineInvite = function(target, token)
+			if token == target:GetAttribute("ZombiesInviteId") then
+				target:SetAttribute("ZombiesInviteId", nil)
+			end
+		end,
+		acceptInvite = function(target, token)
+			if token ~= target:GetAttribute("ZombiesInviteId") then
+				return false
+			end
+			target:SetAttribute("ZombiesInviteId", nil)
+			zombieUsers[target] = true
+			return true
+		end,
 		stop = function(player)
 			zombieUsers[player] = nil
 			zombiePartyUsers[player] = nil
@@ -562,6 +580,30 @@ assert(squad.runtime.GetMode(returning) == "Standard")
 returning:SetAttribute("ProfileStatus", "Ready")
 squad.wait(0.2)
 assert(squad.runtime.GetMode(returning) == "Zombies" and returning.Character.root.Position.zombies)
+
+squad.action(outsider, "Queue", "Standard")
+squad.action(leader, "ZombiesInvite", outsider.UserId)
+assert(outsider:GetAttribute("ZombiesInviteId") == nil)
+squad.wait(0.2)
+squad.action(outsider, "Leave")
+squad.action(leader, "ZombiesInvite", outsider.UserId)
+local invite = outsider:GetAttribute("ZombiesInviteId")
+assert(invite == "invite-35")
+local outsiderSpawns = #outsider.spawns
+squad.wait(0.2)
+squad.action(outsider, "ZombiesAcceptInvite", "unrelated-invite")
+assert(squad.runtime.GetMode(outsider) == "Standard" and #outsider.spawns == outsiderSpawns)
+squad.wait(0.2)
+squad.action(outsider, "ZombiesDeclineInvite", invite)
+assert(outsider:GetAttribute("ZombiesInviteId") == nil)
+squad.action(leader, "ZombiesInvite", outsider.UserId)
+squad.wait(0.2)
+squad.action(outsider, "ZombiesAcceptInvite", invite)
+assert(squad.runtime.GetMode(outsider) == "Zombies" and outsider.Character.root.Position.zombies)
+assert(#outsider.spawns == outsiderSpawns + 1)
+squad.wait(0.2)
+squad.action(outsider, "ZombiesAcceptInvite", invite)
+assert(#outsider.spawns == outsiderSpawns + 1, "replayed invite spawned an extra character")
 
 local oversized = newRuntime()
 local five = {}

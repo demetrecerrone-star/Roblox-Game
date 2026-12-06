@@ -23,7 +23,7 @@ local function signal()
 end
 
 local classes = {
-	Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true,
+	Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true, ViewportFrame = true,
 }
 local functions = {}
 local fakeInstance = {}
@@ -84,6 +84,21 @@ function functions:WaitForChild(name)
 	return self:FindFirstChild(name)
 end
 
+function functions:GetBoundingBox()
+	local largest = roblox.Vector3.new(0.1, 0.1, 0.1)
+	for _, part in ipairs(self:GetDescendants()) do
+		if part:IsA("BasePart") then
+			local position, size = part.CFrame.Position, part.Size
+			largest = roblox.Vector3.new(
+				math.max(largest.X, math.abs(position.X) * 2 + size.X),
+				math.max(largest.Y, math.abs(position.Y) * 2 + size.Y),
+				math.max(largest.Z, math.abs(position.Z) * 2 + size.Z)
+			)
+		end
+	end
+	return roblox.CFrame.identity, largest
+end
+
 function functions:FindFirstChildOfClass(class)
 	for _, child in self.Children do
 		if child.ClassName == class then
@@ -112,6 +127,7 @@ function functions:IsA(class)
 	return self.ClassName == class
 		or (class == "GuiObject" and classes[self.ClassName])
 		or (class == "GuiButton" and self.ClassName == "TextButton")
+		or (class == "BasePart" and (self.ClassName == "Part" or self.ClassName == "WedgePart"))
 end
 
 function functions:IsDescendantOf(parent)
@@ -186,7 +202,7 @@ local world = create("Workspace")
 function world:GetServerTimeNow()
 	return time
 end
-world.CurrentCamera = { CFrame = roblox.CFrame.identity, FieldOfView = 75 }
+world.CurrentCamera = { CFrame = roblox.CFrame.identity, FieldOfView = 75, CameraType = roblox.Enum.CameraType.Custom, Focus = roblox.CFrame.identity }
 
 local player = create("Player", "SampleUser", service.Players)
 player.UserId = 12
@@ -194,12 +210,16 @@ player.DisplayName = "Sample User"
 local partner = create("Player", "SecondUser", service.Players)
 partner.UserId = 34
 partner.DisplayName = "Second User"
+local lobbyPlayer = create("Player", "LobbyUser", service.Players)
+lobbyPlayer.UserId = 56
+lobbyPlayer.DisplayName = "Lobby Player"
+lobbyPlayer:SetAttribute("ProfileStatus", "Ready")
 service.Players.LocalPlayer = player
 function service.Players:GetPlayers()
-	return { player, partner }
+	return { player, partner, lobbyPlayer }
 end
 function service.Players:GetPlayerByUserId(id)
-	return id == player.UserId and player or (id == partner.UserId and partner or nil)
+	return id == player.UserId and player or (id == partner.UserId and partner or (id == lobbyPlayer.UserId and lobbyPlayer or nil))
 end
 local playerGui = create("PlayerGui", "PlayerGui", player)
 create("Folder", "PlayerScripts", player)
@@ -225,6 +245,7 @@ local movement = create("RemoteEvent", "MovementAction", remotes)
 local profile = create("RemoteFunction", "ProfileRequest", shared)
 local kinds = {
 	"Arsenal", "Progression", "CampaignCatalog", "ZombiesCatalog", "SettingsRules", "CamouflageCatalog",
+	"ChallengeRules", "OperatorAppearance", "WeaponPresentation",
 }
 for _, kind in ipairs(kinds) do
 	local item = create("ModuleScript", kind, shared)
@@ -233,7 +254,8 @@ end
 local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
-	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client",
+	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera",
+	"ModelPreview", "ZombiesInvitations",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -287,6 +309,8 @@ function profile:InvokeServer(action, slot, supplied)
 		self.State.settings = assert(settingsRules.apply(self.State.settings, slot))
 	elseif action == "getSettings" then
 		return { settings = self.State.settings, savePending = false }
+	elseif action == "selectOperator" then
+		self.State.selectedOperatorsByFaction[slot] = supplied
 	elseif action == "equipWeaponCamouflage" then
 		local camouflages = runModule(shared.CamouflageCatalog)
 		assert(camouflages.canEquip(self.State.ownedCosmetics, slot, supplied))
@@ -345,10 +369,16 @@ click("TouchScale")
 click("TouchSide")
 click("Positionfire")
 click("MoveRight")
+click("AudioSettings")
+click("MusicVolume")
+click("MusicVolume")
+click("EffectsVolume")
 click("SaveSettings")
 assert(profile.State.settings.fieldOfView == 85 and profile.State.settings.reducedMotion and profile.State.settings.toggleAim)
 assert(profile.State.settings.touchLeftHanded and profile.State.settings.touchScale > 1)
 assert(profile.State.settings.touchOffsets.fire.x > 0)
+assert(profile.State.settings.musicVolume == 0.20 and profile.State.settings.effectsVolume == 0)
+assert(player:GetAttribute("HOMasterVolume") == 1 and player:GetAttribute("HOMusicVolume") == 0.20 and player:GetAttribute("HOEffectsVolume") == 0)
 assert(screen:GetAttribute("ReducedMotion"))
 click("Back")
 click("JoinStandard")
@@ -420,9 +450,15 @@ action("PartyInvite", 34)
 click("Back")
 click("Loadouts")
 click("Custom1")
+click("PickprimaryId")
+assert(find("WeaponSelectionPreview") and find("ModelViewport").CurrentCamera, "Weapon preview should be backed by a viewport camera")
+click("Item1")
+click("UseWeapon")
 click("Gunsmith1")
+assert(find("GunsmithPreview") and find("HostileOrdersWeapon"))
 click("Category1")
 click("Attachment1")
+assert(find("AttachmentOptics"), "Gunsmith preview should create the selected optic geometry")
 click("Back")
 click("Back")
 click("SaveClass")
@@ -432,11 +468,18 @@ action("Class", "class.custom.1")
 click("Back")
 click("Back")
 click("Barracks")
+click("Operators")
+click("OperatorVega")
+assert(find("OperatorModel") and find("OperatorPreview"):GetAttribute("OperatorId") == "operator.vega")
+click("UseOperator")
+assert(profile.State.selectedOperatorsByFaction["faction.rookwell"] == "operator.vega")
+click("Back")
 click("Camouflage")
 click("CamouflageWeapon1")
 local lastProfileAction = profile.LastAction
 click("CamouflageFinish3")
 assert(profile.LastAction == lastProfileAction, "Locked camouflage should not call the server")
+assert(find("HostileOrdersWeapon"):GetAttribute("CamouflageFinish") == "camouflage.silver.weapon.ar.01")
 click("CamouflageFinish2")
 assert(profile.State.equippedCosmetics["weapon.ar.01"] == "camouflage.bronze.weapon.ar.01")
 click("Back")
@@ -452,6 +495,28 @@ action("ExitRange")
 player:SetAttribute("InRange", false)
 state:SetAttribute("ZombiesAvailable", true)
 state:SetAttribute("CampaignAvailable", true)
+player:SetAttribute("ZombiesInviteId", "offer-a")
+player:SetAttribute("ZombiesInviteFrom", lobbyPlayer.UserId)
+player:SetAttribute("ZombiesInviteName", lobbyPlayer.DisplayName)
+player:SetAttribute("ZombiesInviteMap", "Dead Freight")
+player:SetAttribute("ZombiesInviteExpiresAt", time + 25)
+player:SetAttribute("QueueMode", "Standard")
+frame()
+assert(find("ZombiesInbox").Visible)
+click("ZombiesInbox")
+frame()
+assert(not find("AcceptZombiesInvite").Selectable)
+click("CancelQueueForInvite")
+action("Leave")
+player:SetAttribute("QueueMode", "")
+frame()
+click("AcceptZombiesInvite")
+action("ZombiesAcceptInvite", "offer-a")
+player:SetAttribute("ZombiesInviteId", "offer-b")
+frame()
+click("DeclineZombiesInvite")
+action("ZombiesDeclineInvite", "offer-b")
+player:SetAttribute("ZombiesInviteId", "")
 frame()
 click("ComingSoon")
 click("ZombiesMenu")
@@ -501,6 +566,16 @@ local teammateHumanoid = create("Humanoid", "Humanoid", partner.Character)
 teammateHumanoid.Health = 75
 frame()
 assert(find("SurvivalTeam").Visible and string.find(find("Survivor1").Text, "READY", 1, true))
+player:SetAttribute("ZombiesLateJoinOpen", true)
+player:SetAttribute("ZombiesOpenSeats", 2)
+input("Pause")
+frame()
+click("ZombiesInvitePanel")
+frame()
+click("InviteZombies56")
+action("ZombiesInvite", 56)
+click("Back")
+click("Resume")
 click("WaveReady")
 action("ZombiesReady")
 player:SetAttribute("ZombiesReady", true)
@@ -536,15 +611,31 @@ click("ContinueCampaign")
 action("CampaignStart", 1, "Operator")
 player:SetAttribute("InCampaign", true)
 player:SetAttribute("CampaignPhase", "Opening")
+player:SetAttribute("CampaignCameraActive", true)
+player:SetAttribute("CampaignCameraFrom", roblox.CFrame.new(0, 4, 2))
+player:SetAttribute("CampaignCameraTo", roblox.CFrame.new(4, 4, 2))
+player:SetAttribute("CampaignCameraComfort", roblox.CFrame.new(1, 6, 2))
+player:SetAttribute("CampaignCameraStartedAt", time)
+player:SetAttribute("CampaignCameraDuration", 2)
+player:SetAttribute("CampaignCameraFov", 56)
+player:SetAttribute("CampaignCameraRevision", 1)
+player:SetAttribute("CampaignSubtitle", "Follow me.")
 frame()
+assert(find("CampaignLowerThird").Visible and string.find(find("CampaignSceneSubtitle").Text, "Follow me.", 1, true))
+assert(world.CurrentCamera.CameraType == roblox.Enum.CameraType.Scriptable and world.CurrentCamera.FieldOfView == 64)
+assert(world.CurrentCamera.CFrame.Position == roblox.Vector3.new(1, 6, 2), "Reduced motion holds the comfort frame")
+screen:SetAttribute("ReducedMotion", false)
+frame()
+assert(world.CurrentCamera.CFrame.Position.X > 0 and world.CurrentCamera.CFrame.Position.X < 4)
 click("ActivityPrimary")
 action("CampaignSkip")
 player:SetAttribute("CampaignPhase", "Gameplay")
 frame()
+assert(world.CurrentCamera.CameraType == roblox.Enum.CameraType.Custom)
 assert(cover.Enabled and cover.Reticle.Visible)
 player:SetAttribute("CampaignPhase", "Debrief")
 player:SetAttribute("CampaignNextMission", 2)
 frame()
 click("ActivityPrimary")
 action("CampaignStart", 2, "Operator")
-print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, touch layout, attachment loadout and earned camouflage, range, Zombies solo and co-op paths including spectating, and Campaign start/skip/next.")
+print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, touch layout, settings audio, viewport weapon/attachment/operator and earned camouflage, range, Zombies invitations/consent/spectating, and Campaign cinematic/skip/next.")

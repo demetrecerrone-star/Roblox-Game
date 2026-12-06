@@ -5,16 +5,18 @@ Original Roblox FPS for private testing in Experience 4. The game sources and wo
 ## Current build
 
 - Standard and Hardcore 5v5 Team Deathmatch, local parties and queues, streamed arena readiness, map voting, five multiplayer maps with distinct landmarks, and a solo firing range.
-- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, and equippable Blackout and other earned weapon finishes.
-- Three Zombies maps for solo or two to four players in a same-server party. Parties share waves and extraction, while players have individual credits, loadouts and rewards. Teammate revive, next-wave redeployment and reconnect within the live server are supported.
-- Twelve solo campaign chapters with authored environments, objectives, evidence, checkpoints, difficulty and subtitle sequences.
-- Profile-backed subtitle, motion, flash, controller aim and touch-layout options. The original Black Harbor listing artwork is tracked in `assets/hostile-orders-thumbnail.jpg`.
+- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, and equippable Blackout and other earned weapon finishes. Gunsmith and operator selection have generated 3D previews. Three daily and five weekly challenges rotate on UTC boundaries.
+- Three Zombies maps for solo or two to four players in a same-server party. Parties share waves and extraction, while players have individual credits, loadouts and rewards. Teammate revive, next-wave redeployment and same-server reconnect are supported. Squads can invite lobby players into open seats before round five.
+- Twelve solo campaign chapters with authored environments, objectives, evidence, checkpoints, and four difficulty settings. Opening and closing scenes have captions, skip controls, and static framing with reduced motion enabled.
+- Procedural character poses cover R6 and R15 traversal, with reduced-motion and first-person transition options. Subtitle, flash, controller aim, touch layout, and independent audio volumes save to the profile. The original Black Harbor listing artwork is tracked in `assets/hostile-orders-thumbnail.jpg`.
+
+Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesize_audio.py` with ffmpeg installed to regenerate them. The client loads only assets granted to Experience 4 in `src/shared/AudioCatalog.lua`.
 
 ## Build and verify
 
 Install Rojo 7.7.1, Luau 0.749, Lune 0.11.2 and Python 3. Run `tools/verify.sh` from this project directory. It compiles all Luau, runs rule tests and offline runtime fixtures, and produces `HostileOrders.rbxlx`. GitHub Actions attaches the verified file as `HostileOrders-build-only`.
 
-The offline fixtures check Match orchestration, profile storage, controls, combat, camouflage, Campaign geometry and solo and co-op Zombies behavior. Live Roblox multiplayer, live DataStore validation, Android and Xbox playtests, and final animation and audio are release gates. Zombies public matchmaking, late join and cross-server recovery are pending.
+The offline fixtures check Match orchestration, profile storage, controls, combat, character motion, audio routing, camouflage, Campaign geometry and scenes, and solo and co-op Zombies behavior. Live Roblox multiplayer, live DataStore validation, Android and Xbox playtests, and final animation and audio are release gates. Zombies public matchmaking and cross-server recovery are pending.
 
 ## Private playtest
 

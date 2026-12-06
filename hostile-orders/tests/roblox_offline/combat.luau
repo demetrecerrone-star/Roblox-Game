@@ -103,6 +103,7 @@ end
 local attacker = player('Attacker', 'Rookwell')
 local enemy = player('Enemy', 'Harrow')
 local ally = player('Ally', 'Rookwell')
+attacker.Character.contents.HumanoidRootPart.Position = Vector3.zAxis * 7
 local npc = model('Test Hologram')
 local workspaceMock = { hit = enemy.Character.contents.Head }
 function workspaceMock:GetServerTimeNow() return seconds end
@@ -214,6 +215,7 @@ assert(ammo(attacker) == 30 and enemy.Character.contents.Humanoid.Health == 100)
 fire(attacker)
 assert(ammo(attacker) == 29 and enemy.Character.contents.Humanoid.Health < 100)
 assert(enemy.Character:GetAttribute('DamagePulse') == 1)
+assert(enemy.Character:GetAttribute('DamageDirection') == Vector3.zAxis and enemy.Character:GetAttribute('DamageDirectionAt') == seconds)
 fire(attacker)
 assert(ammo(attacker) == 29, 'Accepted a shot before cadence elapsed')
 advance(0.4)
@@ -346,8 +348,11 @@ workspaceMock.hit = nil
 workspaceMock.Raycast = function() return { Instance = wall, Normal = -Vector3.xAxis, Position = Vector3.xAxis * 2 } end
 move('WallRun', 1)
 assert(state() == 'WallRun' and attacker.Character:GetAttribute('WallRunSide') == 1)
+assert(attacker.Character:GetAttribute('MovementStartAt') == seconds)
+assert(attacker.Character:GetAttribute('MovementFinishAt') > seconds)
 advance(0.7)
 assert(state() == 'Sprint' and attacker.Character:GetAttribute('WallRunSide') == 0)
+assert(attacker.Character:GetAttribute('MovementFinishAt') == 0)
 move('WallRun', 1)
 assert(state() == 'Sprint', 'Repeated wall run without landing')
 humanoid.FloorMaterial = roblox.Enum.Material.Grass

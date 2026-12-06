@@ -163,6 +163,68 @@ Session.step(reservedDowned, 32)
 assert(reservedDowned.phase == "Wave" and reservedDowned.players[61].state == "Alive")
 assert(reservedDowned.players[61].credits == Catalog.StarterCredits)
 
+local late = newSession({ 81, 82 }, "dead_freight", true)
+assert(Session.openSeats(late, 0) == 2)
+Session.step(late, 12)
+assert(late.phase == "Wave")
+assert(Session.disconnect(late, 82, 13))
+assert(Session.openSeats(late, 13) == 2)
+assert(Session.join(late, 83, 13))
+assert(Session.join(late, 84, 13))
+assert(not Session.join(late, 85, 13) and Session.openSeats(late, 13) == 0)
+assert(not Session.setReady(late, 83, true))
+Session.arrive(late, 83, 14)
+assert(late.players[83].credits == 500 and late.players[83].weapons[1].id == Catalog.StarterFirearm)
+assert(late.players[83].firstFullRound == 2 and late.players[83].selfRevives == 0)
+assert(not Session.damage(late, 83, 10, 14.5))
+assert(Session.join(late, 82, 16), "the reconnect reservation must win over extra late joins")
+late.questGoalRound = 1
+assert(Session.defeatEnemy(late, Session.spawnNext(late), 83, Catalog.StarterFirearm))
+while true do
+	local enemy = Session.spawnNext(late)
+	if not enemy then
+		break
+	end
+	assert(Session.defeatEnemy(late, enemy, 81, Catalog.StarterFirearm))
+end
+Session.step(late, 17)
+assert(late.phase == "Preparation" and late.players[83].credits == 600 and late.players[84].credits == 500)
+local newcomerRecord
+for _, reward in Session.drainRewards(late) do
+	assert(reward.playerId ~= 84, "an avatar still loading cannot receive past round receipts")
+	if reward.playerId == 83 then
+		assert(not newcomerRecord and reward.final and reward.eliminations == 1 and reward.zombiesXP == 0 and not reward.firstQuest)
+		newcomerRecord = reward
+	end
+end
+assert(newcomerRecord)
+Session.arrive(late, 84, 18)
+Session.step(late, 32)
+assert(late.phase == "Wave" and late.round == 2)
+for _ = 1, late.plan.total do
+	assert(Session.defeatEnemy(late, Session.spawnNext(late), 81, Catalog.StarterFirearm))
+end
+Session.step(late, 34)
+local paid = {}
+for _, reward in Session.drainRewards(late) do
+	assert(reward.round == 2 and reward.zombiesXP == 100)
+	paid[reward.playerId] = true
+end
+assert(paid[83] and paid[84])
+assert(Session.leave(late, 84))
+assert(not Session.join(late, 84, 34), "voluntary leave must not reset the same account's starter credits")
+
+local cutoff = newSession({ 91, 92 }, "quarantine_zero", true)
+cutoff.round = 4
+assert(Session.canLateJoin(cutoff, 93, 11.99))
+Session.step(cutoff, 12)
+assert(cutoff.round == 5 and Session.openSeats(cutoff, 12) == 0)
+assert(not Session.join(cutoff, 93, 12))
+assert(Session.disconnect(cutoff, 92, 13))
+assert(Session.join(cutoff, 92, 20), "round five must close late joins without closing reserved reconnects")
+local closed = newSession({ 93, 94 }, "silent_ridge", false)
+assert(not Session.join(closed, 95, 0) and Session.openSeats(closed, 0) == 0)
+
 local shop = newSession({ 111 }, "silent_ridge")
 local buyer = shop.players[111]
 buyer.credits = 100000

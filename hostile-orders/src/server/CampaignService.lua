@@ -8,6 +8,8 @@ local Rules = require(shared:WaitForChild("CampaignRules"))
 local Profiles = require(script.Parent:WaitForChild("ProfileService"))
 local Layouts = require(script.Parent.CampaignLayouts)
 local World = require(script.Parent.CampaignWorld)
+local Cinematics = require(script.Parent.CampaignCinematics)
+local Screen = require(script.Parent.CampaignSceneSession)
 
 local Campaign = {}
 local sessions = {}
@@ -194,7 +196,15 @@ local function actor(session, name, position, color, hostile)
 	return model, humanoid
 end
 
+local function releaseCamera(session)
+	if session.camera then
+		Screen.finish(session.camera)
+		session.camera = nil
+	end
+end
+
 local function setStage(session)
+	releaseCamera(session)
 	if session.stage then
 		session.stage:Destroy()
 	end
@@ -255,52 +265,106 @@ local function evidenceProps(session)
 	end
 end
 
+local castColors = {
+	Mason = Color3.fromRGB(65, 91, 105),
+	Vega = Color3.fromRGB(69, 123, 139),
+	Hale = Color3.fromRGB(72, 100, 117),
+	Cross = Color3.fromRGB(88, 113, 122),
+	Sable = Color3.fromRGB(118, 107, 67),
+	Graves = Color3.fromRGB(112, 93, 71),
+	Flint = Color3.fromRGB(131, 110, 81),
+	Nyx = Color3.fromRGB(129, 118, 79),
+	Mercer = Color3.fromRGB(153, 173, 177),
+	Witness = Color3.fromRGB(140, 129, 117),
+	Vale = Color3.fromRGB(108, 88, 105),
+}
+
+local function scenePoint(session, zone, coordinates)
+	return localPoint(session, zone, coordinates[1], coordinates[2], coordinates[3])
+end
+
+local function sceneCamera(session, zone, position, focus)
+	return CFrame.lookAt(scenePoint(session, zone, position), scenePoint(session, zone, focus))
+end
+
 local function cinematic(session, stage)
 	local state = session.state
 	local phase = state.phase
 	local opening = phase == "Opening"
 	local lines = if opening then state.mission.opening else state.mission.ending
-	local title = if opening then "Briefing" else "Closing scene"
 	local zone = currentZone(session)
+	local plan = Cinematics.build(state.mission.number, phase, state.mission.operator, lines)
+
+	local function stillCurrent()
+		return sessions[session.player] == session and session.stage == stage and stage:IsDescendantOf(Workspace)
+	end
+
 	local function finish()
-		if session.stage == stage then
+		if stillCurrent() then
 			finishScene(session, phase)
 		end
 	end
-	local startDistance = if opening then -zone.forwardSize / 2 + 11 else zone.forwardSize / 2 - 11
-	local start = localPoint(session, zone, 0, startDistance, 1.15)
-	preparePrompt(session, title, "Skip scene", start, finish)
-	local visitors = {}
-	local column = 0
-	for _, line in lines do
-		if line.speaker ~= state.mission.operator and not visitors[line.speaker] then
-			column += 1
-			local side = if column % 2 == 0 then -1 else 1
-			actor(session, line.speaker, localPoint(session, zone, side * (3 + column), startDistance - 2 + column, 0),
-				Color3.fromRGB(94, 112, 129), false)
-			visitors[line.speaker] = true
-		end
+
+	local skipAt = if opening then -zone.forwardSize / 2 + 11 else zone.forwardSize / 2 - 11
+	preparePrompt(session, plan.name, "Skip scene", localPoint(session, zone, 0, skipAt, 1.15), finish)
+	for _, role in plan.cast do
+		local position = scenePoint(session, zone, role.stand)
+		local facing = scenePoint(session, zone, role.facing)
+		local model = actor(session, role.name, position, castColors[role.name] or Color3.fromRGB(97, 115, 131), false)
+		local eyeLine = model:GetPivot().Position
+		model:PivotTo(CFrame.lookAt(eyeLine, eyeLine + facing - position))
 	end
-	setDisplay(session, title, if opening then state.mission.briefing else "")
+
+	setDisplay(session, plan.name, if opening then state.mission.briefing else "")
 	task.spawn(function()
-		-- Wait for the normal character spawn before beginning a new scene.
-		while stage:IsDescendantOf(Workspace) do
-			local root = rootOf(session.player)
-			if root and insideZone(session, zone, root.Position) then
+		local root
+		while stillCurrent() do
+			local candidate = rootOf(session.player)
+			if candidate and insideZone(session, zone, candidate.Position) then
+				root = candidate
 				break
 			end
-			task.wait(0.25)
+			task.wait(0.2)
 		end
-		for _, line in lines do
-			if not stage.Parent then
+		if not root or not stillCurrent() then
+			return
+		end
+		root.AssemblyLinearVelocity = Vector3.zero
+		local camera = Screen.begin(session.player, root)
+		session.camera = camera
+		local establishingPosition = scenePoint(session, zone, plan.shots[1].from)
+		pcall(session.player.RequestStreamAroundAsync, session.player, establishingPosition, 3)
+		if not stillCurrent() then
+			return
+		end
+		if rootOf(session.player) ~= root then
+			showStage(session)
+			return
+		end
+
+		local comfort = sceneCamera(session, zone, plan.comfort.position, plan.comfort.focus)
+		for _, shot in plan.shots do
+			if not stillCurrent() then
 				return
 			end
-			setDisplay(session, title, line.text, line.speaker)
-			task.wait(math.clamp(#line.text / 13, 3.2, 7))
+			local first = sceneCamera(session, zone, shot.from, shot.focus)
+			local last = sceneCamera(session, zone, shot.to, shot.focus)
+			setDisplay(session, plan.name, shot.text or (if opening then state.mission.briefing else ""), shot.speaker)
+			Screen.publish(camera, first, last, comfort, Workspace:GetServerTimeNow(), shot.duration, shot.fov)
+			task.wait(shot.duration)
 		end
-		if stage.Parent then
-			finish()
+
+		if opening and stillCurrent() and root.Parent == session.player.Character then
+			local forward = World.direction(zone)
+			local head = root.Parent:FindFirstChild("Head")
+			local destination = if head then head.Position else root.Position + Vector3.yAxis * 1.3
+			local approach = destination - forward * 1.15 + Vector3.yAxis * 0.25
+			setDisplay(session, plan.name, "")
+			Screen.publish(camera, CFrame.lookAt(approach, approach + forward),
+				CFrame.lookAt(destination, destination + forward), comfort, Workspace:GetServerTimeNow(), 0.72, 72)
+			task.wait(0.72)
 		end
+		finish()
 	end)
 end
 
@@ -310,34 +374,46 @@ local escortByMission = {
 }
 
 local function escortObjective(session, stage, objective, zone)
-	local companionName = escortByMission[session.state.mission.number]
+	local companionName = escortByMission[session.state.mission.number] or "Companion"
 	local start = localPoint(session, zone, -2.75, -9, 0)
 	local destination = localPoint(session, zone, 0, zone.forwardSize / 2 - 7, 0)
-	local companion = actor(session, companionName, start, Color3.fromRGB(87, 132, 150), false)
+	local companionColor = castColors[companionName] or Color3.fromRGB(87, 132, 150)
+	local companion = actor(session, companionName, start, companionColor, false)
 	local startPrompt
 	startPrompt = preparePrompt(session, companionName, "Start escort", start + Vector3.yAxis * 1.15, function()
 		startPrompt:Destroy()
+		setDisplay(session, "Guide " .. companionName .. " to the safe point", zone.name)
 		preparePrompt(session, "Safe point", "Finish escort", destination + Vector3.yAxis * 1.15, function()
 			if companion.Parent and (companion:GetPivot().Position - destination).Magnitude < 10 then
 				objectiveComplete(session, objective)
 			else
-				setDisplay(session, objective.prompt, "Wait for your companion to reach the safe point.")
+				setDisplay(session, "Wait here for " .. companionName, zone.name)
 			end
 		end)
 		task.spawn(function()
-			while stage.Parent and companion.Parent do
+			local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
+			local arrivalStarted
+			while stage.Parent do
 				local root = rootOf(session.player)
 				if root and insideZone(session, zone, root.Position) then
-					local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
 					local playerPosition = actorFrame:PointToObjectSpace(root.Position)
 					local forward = math.clamp(-playerPosition.Z - 3.25, -12, zone.forwardSize / 2 - 5.5)
-					local target = localPoint(session, zone, math.clamp(playerPosition.X, -6, 6), forward, 2.6)
+					local side = math.clamp(playerPosition.X, -6, 6)
+					local nearExit = (root.Position - destination).Magnitude < 11.5
+					arrivalStarted = if nearExit then arrivalStarted or os.clock() else nil
+					local target = if nearExit then destination + Vector3.yAxis * 2.6 else localPoint(session, zone, side, forward, 2.6)
+					if not companion.Parent then
+						companion = actor(session, companionName, target - Vector3.yAxis * 2.6, companionColor, false)
+					end
 					local position = companion:GetPivot().Position
 					local delta = target - position
+					local waiting = arrivalStarted and os.clock() - arrivalStarted > 5.5
 					if delta.Magnitude > 0.7 then
-						local nextPosition = position + delta.Unit * math.min(1.8, delta.Magnitude)
+						local nextPosition = if waiting then target else position + delta.Unit * math.min(1.8, delta.Magnitude)
 						companion:PivotTo(CFrame.lookAt(nextPosition, nextPosition + delta.Unit))
 					end
+				else
+					arrivalStarted = nil
 				end
 				task.wait(0.15)
 			end
@@ -425,6 +501,11 @@ local function gameplay(session, stage)
 					local accepted, finished = Rules.recordObjectiveInteraction(session.state, objective.id, id)
 					if accepted and not finished then
 						device:Destroy()
+						local copied = 0
+						for _ in session.state.interactions do
+							copied += 1
+						end
+						setDisplay(session, ("%s · %d/%d"):format(objective.prompt, copied, #objective.interactions), zone.name)
 					elseif finished then
 						save(session)
 						showStage(session)
@@ -613,6 +694,7 @@ function Campaign.stop(player)
 		return
 	end
 	sessions[player] = nil
+	releaseCamera(session)
 	occupiedSlots[session.slot] = nil
 	session.world:Destroy()
 	player:SetAttribute("InCampaign", false)

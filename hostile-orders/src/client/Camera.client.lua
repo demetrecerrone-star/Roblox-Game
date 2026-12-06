@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local CampaignCamera = require(script.Parent.CampaignCamera)
 
 local player = Players.LocalPlayer
 local matchState = ReplicatedStorage:WaitForChild("HostileOrders"):WaitForChild("MatchState")
@@ -10,6 +11,7 @@ local hud = playerGui:WaitForChild("HostileOrdersHUD")
 playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
 
 local spectating = false
+local campaignCamera = CampaignCamera.new(player)
 
 local function updateCameraMode()
 	local phase = matchState:GetAttribute("Phase")
@@ -33,7 +35,7 @@ updateCameraMode()
 
 RunService:BindToRenderStep("HostileOrdersFieldOfView", Enum.RenderPriority.Camera.Value + 1, function(deltaTime)
 	local camera = workspace.CurrentCamera
-	if not camera then
+	if campaignCamera(camera, hud:GetAttribute("ReducedMotion"), workspace:GetServerTimeNow()) or not camera then
 		return
 	end
 	local targetId = hud:GetAttribute("ZombiesSpectateId") or 0

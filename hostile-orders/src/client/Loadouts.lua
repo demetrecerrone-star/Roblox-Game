@@ -1,4 +1,5 @@
 local Presentation = require(script.Parent.Presentation)
+local ModelPreview = require(script.Parent.ModelPreview)
 local Color = Presentation.Color
 
 local Loadouts = {}
@@ -28,6 +29,8 @@ function Loadouts.open(page, context)
 	local arsenal = context.arsenal
 	local progression = require(context.shared:WaitForChild("Progression"))
 	local camouflages = require(context.shared:WaitForChild("CamouflageCatalog"))
+	local weapons = require(context.shared:WaitForChild("WeaponPresentation"))
+	local operators = require(context.shared:WaitForChild("OperatorAppearance"))
 	local content = Presentation.frame(context.parent, "LoadoutContent", UDim2.fromOffset(24, 103), UDim2.fromOffset(824, 323), nil, 1)
 	local screen = "Home"
 	local profile
@@ -39,6 +42,7 @@ function Loadouts.open(page, context)
 	local attachmentWeapon
 	local attachmentCategory
 	local camouflageWeapon
+	local previewOperator
 	local copySlot
 	local status = "Loading profile…"
 	local statusLabel
@@ -245,16 +249,55 @@ function Loadouts.open(page, context)
 		return first
 	end
 
+	local function camouflageSelected(weaponId)
+		local selected = (profile.equippedCosmetics or {})[weaponId]
+		if camouflages.canEquip(profile.ownedCosmetics, weaponId, selected) then
+			return selected
+		end
+		return camouflages.DefaultId
+	end
+
+	local function showWeapon(view, weapon, attachments, finish)
+		local key = weapon.id .. "|" .. (finish or "") .. "|" .. table.concat(attachments or {}, ",")
+		view.show(key, function()
+			return weapons.Build(weapon.category, weapon.id, attachments, finish)
+		end)
+	end
+
+	local function watchPreview(control, callback)
+		control.SelectionGained:Connect(callback)
+		control.MouseEnter:Connect(callback)
+	end
+
 	local function drawPicker()
 		local isWeapon = pickField == "primaryId" or pickField == "secondaryId"
 		local isEquipment = pickField == "lethalId" or pickField == "tacticalId"
 		local items = isWeapon and arsenal.Weapons or isEquipment and arsenal.Equipment or arsenal.Perks
 		local listWidth = 824
 		local x = 0
+		local showChoice
+		local viewed
+		local function choose(item)
+			if not unlocked(item) then
+				setStatus("This unlocks at rank " .. item.unlockRank .. ".")
+				return
+			end
+			if pickPerkIndex then
+				draft.perkIds[pickPerkIndex] = item.id
+			else
+				if isWeapon and draft[pickField] ~= item.id then
+					draft.attachments[draft[pickField]] = nil
+				end
+				draft[pickField] = item.id
+			end
+			screen = "Edit"
+			setStatus("Unsaved changes")
+			render()
+		end
 		if isWeapon then
-			listWidth = 601
-			x = 223
-			local categoryList = Presentation.scroller(content, "WeaponCategories", UDim2.fromOffset(0, 0), UDim2.fromOffset(209, 276))
+			listWidth = 314
+			x = 194
+			local categoryList = Presentation.scroller(content, "WeaponCategories", UDim2.fromOffset(0, 0), UDim2.fromOffset(177, 276))
 			Presentation.listButton(categoryList, "AllWeapons", "All categories", function()
 				weaponCategory = nil
 				render()
@@ -268,9 +311,28 @@ function Loadouts.open(page, context)
 					end, index)
 				end
 			end
+			local name = label("", 521, 0, 303, 31, 19, Color.Text, true)
+			local view = ModelPreview.mount(content, "WeaponSelectionPreview", UDim2.fromOffset(521, 36), UDim2.fromOffset(303, 151))
+			local detail = label("", 521, 189, 303, 44, 13, Color.Muted)
+			detail.TextWrapped = true
+			local pick = button("UseWeapon", "USE WEAPON", 521, 239, 303, 43, function()
+				if viewed then
+					choose(viewed)
+				end
+			end)
+			showChoice = function(item)
+				viewed = item
+				name.Text = item.displayName
+				showWeapon(view, item, draft.attachments[item.id], camouflageSelected(item.id))
+				detail.Text = item.description or titleCase(item.category)
+				local usable = unlocked(item)
+				pick.Text = usable and "USE WEAPON" or ("LOCKED   •   RANK " .. item.unlockRank)
+				pick.TextTransparency = usable and 0 or 0.34
+			end
 		end
 		local list = Presentation.scroller(content, "Choices", UDim2.fromOffset(x, 0), UDim2.fromOffset(listWidth, 276))
 		local first
+		local firstAvailable
 		for index, item in ipairs(items) do
 			local visible
 			if isWeapon then
@@ -289,24 +351,26 @@ function Loadouts.open(page, context)
 					labelText ..= "   •   Unavailable in Hardcore"
 				end
 				local option = Presentation.listButton(list, "Item" .. index, labelText, function()
-					if not unlocked(item) then
-						setStatus("This unlocks at rank " .. item.unlockRank .. ".")
-						return
-					end
-					if pickPerkIndex then
-						draft.perkIds[pickPerkIndex] = item.id
+					if showChoice then
+						showChoice(item)
 					else
-						if isWeapon and draft[pickField] ~= item.id then
-							draft.attachments[draft[pickField]] = nil
-						end
-						draft[pickField] = item.id
+						choose(item)
 					end
-					screen = "Edit"
-					setStatus("Unsaved changes")
-					render()
 				end, index)
+				if showChoice then
+					watchPreview(option, function()
+						showChoice(item)
+					end)
+					if item.id == draft[pickField] then
+						showChoice(item)
+					end
+				end
 				first = first or option
+				firstAvailable = firstAvailable or item
 			end
+		end
+		if showChoice and not viewed and firstAvailable then
+			showChoice(firstAvailable)
 		end
 		return first
 	end
@@ -318,12 +382,17 @@ function Loadouts.open(page, context)
 		local record = profile.weaponProgressById[attachmentWeapon] or {}
 		label(weapon.displayName, 0, 0, 313, 34, 24, Color.Text, true)
 		label(string.format("Weapon level %d   •   %d / %d attachments", record.level or 1, #selected, arsenal.MaximumAttachments), 0, 39, 320, 23, 14, Color.Muted)
+		local view = ModelPreview.mount(content, "GunsmithPreview", UDim2.fromOffset(0, 67), UDim2.fromOffset(318, 130))
+		local finish = camouflageSelected(weapon.id)
+		showWeapon(view, weapon, selected, finish)
 		local ratings = { "damage", "fireRate", "accuracy", "range", "control", "mobility", "handling", "reload" }
 		for index, key in ipairs(ratings) do
 			local value = stats.ratings[key] or weapon.ratings[key]
 			if value then
 				local caption = key == "fireRate" and "Fire rate" or titleCase(key)
-				label(string.format("%s   %d → %d", caption, weapon.ratings[key], value), 0, 72 + (index - 1) * 25, 310, 24, 15, Color.Text)
+				local x = index > 4 and 162 or 0
+				local y = 201 + ((index - 1) % 4) * 21
+				label(string.format("%s   %d → %d", caption, weapon.ratings[key], value), x, y, 154, 20, 12, Color.Text)
 			end
 		end
 		local list = Presentation.scroller(content, "AttachmentChoices", UDim2.fromOffset(329, 0), UDim2.fromOffset(495, 276))
@@ -358,6 +427,22 @@ function Loadouts.open(page, context)
 				end
 				render()
 			end, 0)
+			local function previewAttachment(id)
+				local fitted = {}
+				for _, current in ipairs(selected) do
+					local item = arsenal.getAttachment(current)
+					if item.category ~= attachmentCategory and #fitted < arsenal.MaximumAttachments - (id and 1 or 0) then
+						table.insert(fitted, current)
+					end
+				end
+				if id then
+					table.insert(fitted, id)
+				end
+				showWeapon(view, weapon, fitted, finish)
+			end
+			watchPreview(first, function()
+				previewAttachment(nil)
+			end)
 			local compatible = 0
 			for index, id in ipairs(weapon.compatibleAttachmentIds) do
 				local attachment = arsenal.getAttachment(id)
@@ -374,7 +459,8 @@ function Loadouts.open(page, context)
 						local boost = attachment.capacityBonus > 0 and (math.round(attachment.capacityBonus * 100) .. "%") or attachment.improvementPoints
 						labelText ..= string.format("   •   +%s %s / −%d %s", tostring(boost), attachment.improvement, attachment.tradeOffPoints, attachment.tradeOff)
 					end
-					Presentation.listButton(list, "Attachment" .. index, labelText, function()
+					local choice = Presentation.listButton(list, "Attachment" .. index, labelText, function()
+						previewAttachment(id)
 						if context.canEdit and not context.canEdit() then
 							setStatus("Class editing is available between matches.")
 						elseif (record.level or 1) < required then
@@ -391,6 +477,9 @@ function Loadouts.open(page, context)
 							render()
 						end
 					end, index)
+					watchPreview(choice, function()
+						previewAttachment(id)
+					end)
 				end
 			end
 			if compatible == 0 then
@@ -460,14 +549,6 @@ function Loadouts.open(page, context)
 		return prestigeButton or refresh
 	end
 
-	local function camouflageSelected(weaponId)
-		local selected = (profile.equippedCosmetics or {})[weaponId]
-		if camouflages.canEquip(profile.ownedCosmetics, weaponId, selected) then
-			return selected
-		end
-		return camouflages.DefaultId
-	end
-
 	local function drawCamouflageWeapons()
 		label("WEAPON CAMOUFLAGE", 0, 0, 824, 31, 19, Color.Text, true)
 		local list = Presentation.scroller(content, "CamouflageWeapons", UDim2.fromOffset(0, 40), UDim2.fromOffset(824, 243))
@@ -491,15 +572,21 @@ function Loadouts.open(page, context)
 		local selectedOption = camouflages.get(weapon.id, selected)
 		label(weapon.displayName, 0, 0, 313, 38, 24, Color.Text, true)
 		label("Equipped  •  " .. selectedOption.name, 0, 45, 313, 28, 16, Color.Accent)
-		local details = label(selectedOption.requirement, 0, 82, 296, 72, 16, Color.Muted)
+		local view = ModelPreview.mount(content, "CamouflagePreview", UDim2.fromOffset(0, 77), UDim2.fromOffset(312, 141))
+		local details = label(selectedOption.requirement, 0, 223, 305, 58, 14, Color.Muted)
 		details.TextWrapped = true
+		showWeapon(view, weapon, nil, selected)
 		local list = Presentation.scroller(content, "CamouflageFinishes", UDim2.fromOffset(320, 0), UDim2.fromOffset(504, 282))
 		local focus
 		for index, item in ipairs(camouflages.options(weapon.id)) do
 			local owned = camouflages.canEquip(profile.ownedCosmetics, weapon.id, item.id)
 			local suffix = if item.id == selected then "   •   Equipped" elseif not owned then "   •   Locked" else ""
-			local choice = Presentation.listButton(list, "CamouflageFinish" .. index, item.name .. suffix, function()
+			local function inspect()
 				details.Text = item.requirement
+				showWeapon(view, weapon, nil, item.id)
+			end
+			local choice = Presentation.listButton(list, "CamouflageFinish" .. index, item.name .. suffix, function()
+				inspect()
 				if not owned then
 					setStatus("Complete this mastery requirement first.")
 				elseif item.id ~= selected then
@@ -508,6 +595,7 @@ function Loadouts.open(page, context)
 					end)
 				end
 			end, index)
+			watchPreview(choice, inspect)
 			if not focus or item.id == selected then
 				focus = choice
 			end
@@ -517,25 +605,47 @@ function Loadouts.open(page, context)
 
 	local function drawOperators()
 		local selected = profile.selectedOperatorsByFaction or {}
-		local factions = {
-			{ id = "faction.rookwell", name = "ROOKWELL DEFENSE GROUP", members = { "Mason", "Vega", "Bishop", "Hale", "Cross" } },
-			{ id = "faction.harrow", name = "HARROW STRATEGIC SERVICES", members = { "Graves", "Sable", "Slate", "Nyx", "Flint" } },
-		}
-		local first
-		for factionIndex, faction in ipairs(factions) do
-			local x = (factionIndex - 1) * 421
-			label(faction.name, x, 0, 398, 24, 14, Color.Muted, true)
-			for index, name in ipairs(faction.members) do
-				local id = "operator." .. string.lower(name)
-				local title = name .. (selected[faction.id] == id and "   •   Selected" or "")
-				local item = button("Operator" .. name, title, x, 31 + (index - 1) * 48, 403, 42, function()
-					request("selectOperator", faction.id, id, function()
-						setStatus("Operator selected for future spawns.")
-					end)
+		local view = ModelPreview.mount(content, "OperatorModel", UDim2.fromOffset(495, 0), UDim2.fromOffset(329, 217), true)
+		local name = label("", 495, 218, 329, 28, 17, Color.Text, true)
+		local use = button("UseOperator", "USE OPERATOR", 495, 248, 329, 42, function()
+			local record = previewOperator
+			if record then
+				request("selectOperator", record.FactionId, record.Id, function()
+					setStatus("Operator selected for future spawns.")
 				end)
-				first = first or item
+			end
+		end)
+		local function inspect(record)
+			previewOperator = record
+			name.Text = record.Name .. (selected[record.FactionId] == record.Id and "   •   Selected" or "")
+			use.Text = selected[record.FactionId] == record.Id and "SELECTED" or "USE " .. string.upper(record.Name)
+			view.show(record.Id, function()
+				return operators.BuildPreview(record.FactionId, record.Id)
+			end)
+		end
+		local positions = { ["faction.rookwell"] = 0, ["faction.harrow"] = 247 }
+		local rows = {}
+		label("ROOKWELL DEFENSE GROUP", 0, 0, 238, 24, 13, Color.Rookwell, true)
+		label("HARROW STRATEGIC SERVICES", 247, 0, 238, 24, 13, Color.Harrow, true)
+		local first
+		local initial = previewOperator
+		for _, record in ipairs(operators.Catalog) do
+			local faction = record.FactionId
+			local row = (rows[faction] or 0) + 1
+			rows[faction] = row
+			local title = record.Name .. (selected[faction] == record.Id and "   •   Selected" or "")
+			local choice = button("Operator" .. record.Name, title, positions[faction], 31 + (row - 1) * 48, 236, 42, function()
+				inspect(record)
+			end)
+			watchPreview(choice, function()
+				inspect(record)
+			end)
+			first = first or choice
+			if not initial and selected[faction] == record.Id then
+				initial = record
 			end
 		end
+		inspect(initial or operators.Catalog[1])
 		return first
 	end
 

@@ -19,10 +19,12 @@ local Zombies = {}
 local sessions = {}
 local runs = {}
 local reservations = {}
+local invites = {}
 local mapSlots = {}
 local REVIVE_DISTANCE = 9
 local REVIVE_MOVEMENT_TOLERANCE = 2.2
 local ASSIST_WINDOW = 10
+local INVITE_SECONDS = 30
 
 local function clock()
 	return Workspace:GetServerTimeNow()
@@ -36,6 +38,40 @@ local function attribute(player, name, value)
 	local key = "Zombies" .. name
 	if player:GetAttribute(key) ~= value then
 		player:SetAttribute(key, value)
+	end
+end
+
+local function clearInvite(target)
+	if invites[target] then
+		invites[target] = nil
+		attribute(target, "InviteId", "")
+		attribute(target, "InviteFrom", 0)
+		attribute(target, "InviteName", "")
+		attribute(target, "InviteMap", "")
+		attribute(target, "InviteExpiresAt", 0)
+	end
+end
+
+local function hasActiveReservation(player, time)
+	local run = reservations[player.UserId]
+	if run and Session.hasReconnectSeat(run.session, player.UserId, time) then
+		return true
+	end
+	reservations[player.UserId] = nil
+	return false
+end
+
+local function inviteAvailable(target, offer, time)
+	return offer.expiresAt > time and target.Parent == Players and offer.inviter.Parent == Players
+		and sessions[offer.inviter] == offer.run and not sessions[target]
+		and not hasActiveReservation(target, time) and Session.canLateJoin(offer.run.session, target.UserId, time)
+end
+
+local function pruneInvites(time)
+	for target, offer in invites do
+		if not inviteAvailable(target, offer, time) then
+			clearInvite(target)
+		end
 	end
 end
 
@@ -59,9 +95,10 @@ local function counts(session)
 	for playerId, participant in session.players do
 		if participant.connected then
 			roster += 1
-			alive += if participant.state == "Alive" then 1 else 0
-			ready += if participant.state == "Alive" and session.ready[playerId] then 1 else 0
-			if participant.state ~= "Eliminated" then
+			local living = participant.state == "Alive" and participant.arrived ~= false
+			alive += if living then 1 else 0
+			ready += if living and session.ready[playerId] then 1 else 0
+			if participant.arrived ~= false and participant.state ~= "Eliminated" then
 				yes += if session.votes[playerId] == true then 1 else 0
 				no += if session.votes[playerId] == false then 1 else 0
 			end
@@ -92,7 +129,7 @@ local function reflect(run, player, now, summary)
 	attribute(player, "QuestComplete", session.questComplete == true)
 	attribute(player, "Roster", summary.roster)
 	attribute(player, "Alive", summary.alive)
-	attribute(player, "Ready", participant.state == "Alive" and session.ready[player.UserId] == true)
+	attribute(player, "Ready", participant.state == "Alive" and participant.arrived ~= false and session.ready[player.UserId] == true)
 	attribute(player, "ReadyCount", summary.ready)
 	attribute(player, "VoteChoice", if session.votes[player.UserId] == true then "Extract"
 		elseif session.votes[player.UserId] == false then "Stay" else "")
@@ -100,6 +137,9 @@ local function reflect(run, player, now, summary)
 	attribute(player, "VotesStay", summary.no)
 	attribute(player, "Reserves", summary.reserves)
 	attribute(player, "RespawnRound", if participant.state == "Eliminated" and session.phase ~= "Ended" then session.round + 1 else 0)
+	local open = Session.openSeats(session, now)
+	attribute(player, "OpenSeats", open)
+	attribute(player, "LateJoinOpen", open > 0 and participant.arrived ~= false and participant.state == "Alive")
 end
 
 local function syncHealth(run, player)
@@ -758,9 +798,10 @@ end
 local function attach(run, seat, player)
 	seat.player = player
 	seat.character = nil
-	seat.awaitingRespawn = false
+	seat.awaitingRespawn = getPlayerState(run, player).arrived == false
 	seat.anchoredDuringElimination = false
 	sessions[player] = run
+	clearInvite(player)
 	attribute(player, "SessionId", run.session.id)
 	attribute(player, "Coop", not run.session.solo)
 	attribute(player, "Map", run.session.map.name)
@@ -770,13 +811,14 @@ local function attach(run, seat, player)
 	attribute(player, "Active", true)
 end
 
-local function startRoster(roster, mapId, solo, respawn)
+local function startRoster(roster, mapId, solo, respawn, allowLateJoin)
 	if not Catalog.MapById[mapId] then
 		return false
 	end
 	local playerIds = {}
+	local time = clock()
 	for index, player in roster do
-		if player.Parent ~= Players or sessions[player] or reservations[player.UserId] then
+		if player.Parent ~= Players or sessions[player] or hasActiveReservation(player, time) then
 			return false
 		end
 		playerIds[index] = player.UserId
@@ -784,9 +826,10 @@ local function startRoster(roster, mapId, solo, respawn)
 	local session = Session.new({
 		id = HttpService:GenerateGUID(false),
 		mapId = mapId,
-		now = clock(),
+		now = time,
 		playerIds = playerIds,
 		solo = solo,
+		lateJoin = allowLateJoin,
 	})
 	if not session then
 		return false
@@ -830,28 +873,120 @@ function Zombies.start(player, mapId)
 	return startRoster({ player }, mapId, true, nil)
 end
 
-function Zombies.startParty(roster, mapId, respawn)
+function Zombies.startParty(roster, mapId, respawn, allowLateJoin)
 	if type(roster) ~= "table" or #roster < 2 or #roster > 4 or type(respawn) ~= "function" then
 		return false
 	end
-	return startRoster(roster, mapId, false, respawn)
+	return startRoster(roster, mapId, false, respawn, allowLateJoin ~= false)
+end
+
+local function findOpenSeatIndex(run, time)
+	local occupied = {}
+	for playerId, seat in run.seats do
+		local participant = run.session.players[playerId]
+		if participant.connected or Session.hasReconnectSeat(run.session, playerId, time) then
+			occupied[seat.index] = true
+		end
+	end
+	for index = 1, 4 do
+		if not occupied[index] then
+			return index
+		end
+	end
+	return nil
+end
+
+function Zombies.invite(inviter, target)
+	local run = sessions[inviter]
+	local time = clock()
+	if not run or not Zombies.isPlaying(inviter) or Session.openSeats(run.session, time) == 0 then
+		return false, "Squad invites close when the squad fills or round five starts."
+	end
+	if not target or target == inviter or target.Parent ~= Players or sessions[target] or not Profiles.get(target)
+		or hasActiveReservation(target, time) or not Session.canLateJoin(run.session, target.UserId, time) then
+		return false, "That player is unavailable for a squad invite."
+	end
+	local existing = invites[target]
+	if existing and inviteAvailable(target, existing, time) then
+		return false, "That player already has a squad invite."
+	end
+	clearInvite(target)
+	local offer = {
+		id = HttpService:GenerateGUID(false),
+		run = run,
+		inviter = inviter,
+		expiresAt = time + INVITE_SECONDS,
+	}
+	invites[target] = offer
+	attribute(target, "InviteFrom", inviter.UserId)
+	attribute(target, "InviteName", inviter.DisplayName)
+	attribute(target, "InviteMap", run.session.map.name)
+	attribute(target, "InviteExpiresAt", offer.expiresAt)
+	attribute(target, "InviteId", offer.id)
+	return true
+end
+
+function Zombies.acceptInvite(target, requestId)
+	local offer = invites[target]
+	if not offer or offer.id ~= requestId then
+		return false, "That squad invite is unavailable."
+	end
+	local time = clock()
+	if not inviteAvailable(target, offer, time) then
+		clearInvite(target)
+		return false, "That squad invite has closed."
+	end
+	if not Profiles.get(target) then
+		return false, "Progress is still loading. Try again in a moment."
+	end
+	local run = offer.run
+	local index = findOpenSeatIndex(run, time)
+	if not index then
+		clearInvite(target)
+		return false, "That squad is full."
+	end
+	if not pcall(run.map.model.AddPersistentPlayer, run.map.model, target) then
+		return false, "Could not load the squad map. Try again in a moment."
+	end
+	if not Session.join(run.session, target.UserId, time) then
+		pcall(run.map.model.RemovePersistentPlayer, run.map.model, target)
+		clearInvite(target)
+		return false, "That squad is unavailable."
+	end
+	local seat = { index = index, pendingRewards = {} }
+	run.seats[target.UserId] = seat
+	attach(run, seat, target)
+	pruneInvites(time)
+	return true
+end
+
+function Zombies.declineInvite(target, requestId)
+	local offer = invites[target]
+	if not offer or offer.id ~= requestId then
+		return false, "That squad invite is unavailable."
+	end
+	clearInvite(target)
+	return true
 end
 
 function Zombies.tryRejoin(player)
-	local run = reservations[player.UserId]
-	if not run or sessions[player] or player.Parent ~= Players or not Profiles.get(player) then
+	local playerId = player.UserId
+	local run = reservations[playerId]
+	local time = clock()
+	if not run or sessions[player] or player.Parent ~= Players or not Profiles.get(player)
+		or not hasActiveReservation(player, time) then
 		return false
 	end
-	local seat = run.seats[player.UserId]
-	if not Session.join(run.session, player.UserId, clock()) then
-		if run.session.players[player.UserId].departed or run.session.phase == "Ended" then
-			reservations[player.UserId] = nil
-		end
+	if not pcall(run.map.model.AddPersistentPlayer, run.map.model, player) then
 		return false
 	end
-	reservations[player.UserId] = nil
-	run.map.model:AddPersistentPlayer(player)
-	attach(run, seat, player)
+	if not Session.join(run.session, playerId, time) then
+		pcall(run.map.model.RemovePersistentPlayer, run.map.model, player)
+		hasActiveReservation(player, time)
+		return false
+	end
+	reservations[playerId] = nil
+	attach(run, run.seats[playerId], player)
 	return true
 end
 
@@ -877,6 +1012,7 @@ function Zombies.bindCharacter(player, character)
 		end
 		local seat = run.seats[player.UserId]
 		discardRevivePrompt(seat)
+		Session.arrive(run.session, player.UserId, clock())
 		seat.character = character
 		seat.awaitingRespawn = false
 		seat.anchoredDuringElimination = false
@@ -1058,10 +1194,11 @@ local function detach(run, player)
 	pcall(run.map.model.RemovePersistentPlayer, run.map.model, player)
 	attribute(player, "Active", false)
 	attribute(player, "Coop", false)
+	attribute(player, "LateJoinOpen", false)
 	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice" } do
 		attribute(player, name, "")
 	end
-	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound" } do
+	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound", "OpenSeats" } do
 		attribute(player, name, 0)
 	end
 	attribute(player, "Ready", false)
@@ -1080,6 +1217,7 @@ function Zombies.stop(player)
 end
 
 function Zombies.disconnect(player)
+	clearInvite(player)
 	local run = sessions[player]
 	if not run then
 		return
@@ -1104,6 +1242,7 @@ RunService.Heartbeat:Connect(function(delta)
 	for run in runs do
 		step(run, now, stepDelta)
 	end
+	pruneInvites(now)
 end)
 
 return table.freeze(Zombies)

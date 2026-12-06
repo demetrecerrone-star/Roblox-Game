@@ -53,6 +53,7 @@ local function instance(class)
 	end
 	function item:AddPersistentPlayer(player)
 		assert(player and self.ModelStreamingMode == roblox.Enum.ModelStreamingMode.PersistentPerPlayer)
+		assert(not player.BlockStreaming, "The team map could not attach.")
 		self.PersistentPlayers = self.PersistentPlayers or {}
 		self.PersistentPlayers[player] = true
 	end
@@ -422,3 +423,143 @@ for size = 2, 3 do
 	assert(smallerArena.Destroyed)
 end
 print("Two- and three-player Zombies sessions reached the next preparation with their approved wave sizes.")
+
+local function playCurrentWave(arenaModel, player)
+	local count = 0
+	for _ = 1, 160 do
+		local infected = findInfected(arenaModel)
+		if infected then
+			assert(service.damageTarget(player, infected, 1000, Catalog.StarterFirearm))
+			count += 1
+		end
+		advance(0.6)
+		if player:GetAttribute("ZombiesPhase") == "Preparation" then
+			return count
+		end
+	end
+	error("The offline Zombies wave failed to end.")
+end
+
+local squadLead, squadMate = newPlayer(201), newPlayer(202)
+local lateGuest, lastSeat, standby = newPlayer(203), newPlayer(204), newPlayer(205)
+assert(service.startParty({ squadLead, squadMate }, "quarantine_zero", respawn))
+bind(squadLead)
+bind(squadMate)
+local inviteArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+local inviteSession = squadLead:GetAttribute("ZombiesSessionId")
+assert(squadLead:GetAttribute("ZombiesLateJoinOpen") and squadLead:GetAttribute("ZombiesOpenSeats") == 2)
+assert(not service.invite(lateGuest, squadMate))
+assert(not service.invite(squadLead, squadMate))
+
+lateGuest.ProfileLoading = true
+assert(not service.invite(squadLead, lateGuest))
+lateGuest.ProfileLoading = false
+assert(service.invite(squadLead, lateGuest))
+local firstOffer = lateGuest:GetAttribute("ZombiesInviteId")
+assert(type(firstOffer) == "string" and firstOffer ~= "")
+assert(lateGuest:GetAttribute("ZombiesInviteFrom") == squadLead.UserId)
+assert(lateGuest:GetAttribute("ZombiesInviteMap") == "Quarantine Zero")
+assert(not service.acceptInvite(standby, firstOffer))
+assert(not service.acceptInvite(lateGuest, "forged-offer"))
+assert(not service.invite(squadMate, lateGuest))
+assert(service.declineInvite(lateGuest, firstOffer))
+assert(not service.acceptInvite(lateGuest, firstOffer))
+
+assert(service.ready(squadLead) and service.ready(squadMate))
+advance(0.6)
+assert(squadLead:GetAttribute("ZombiesPhase") == "Wave")
+assert(service.invite(squadMate, lateGuest))
+local consent = lateGuest:GetAttribute("ZombiesInviteId")
+assert(consent ~= firstOffer)
+lateGuest.ProfileLoading = true
+assert(not service.acceptInvite(lateGuest, consent))
+assert(lateGuest:GetAttribute("ZombiesInviteId") == consent)
+lateGuest.ProfileLoading = false
+lateGuest.BlockStreaming = true
+assert(not service.acceptInvite(lateGuest, consent))
+assert(not service.isActive(lateGuest) and lateGuest:GetAttribute("ZombiesInviteId") == consent)
+lateGuest.BlockStreaming = false
+assert(service.acceptInvite(lateGuest, consent))
+assert(service.isActive(lateGuest) and not service.isPlaying(lateGuest))
+assert(not service.acceptInvite(lateGuest, consent))
+assert(lateGuest:GetAttribute("ZombiesCredits") == 500 and lateGuest:GetAttribute("ZombiesSessionId") == inviteSession)
+assert(lateGuest:GetAttribute("ZombiesInviteId") == "" and inviteArena.PersistentPlayers[lateGuest])
+assert(not respawns[lateGuest], "Gameplay must spawn once through the Match handoff only")
+bind(lateGuest)
+assert(service.isPlaying(lateGuest))
+
+service.disconnect(squadMate)
+assert(service.invite(squadLead, lastSeat) and service.invite(squadLead, standby))
+local lastSeatOffer = lastSeat:GetAttribute("ZombiesInviteId")
+local competingOffer = standby:GetAttribute("ZombiesInviteId")
+assert(service.acceptInvite(lastSeat, lastSeatOffer))
+assert(not service.acceptInvite(standby, competingOffer))
+assert(standby:GetAttribute("ZombiesInviteId") == "")
+assert(not service.invite(squadLead, standby))
+local originalMate = squadMate
+squadMate = newPlayer(originalMate.UserId)
+squadMate.BlockStreaming = true
+assert(not service.tryRejoin(squadMate))
+squadMate.BlockStreaming = false
+assert(service.tryRejoin(squadMate), "an accepted invite must not steal a reconnect seat")
+bind(squadMate)
+assert((service.getSpawn(squadMate).Position - service.getSpawn(lastSeat).Position).Magnitude > 1)
+assert(service.damageTarget(lateGuest, assert(findInfected(inviteArena)), 1000, Catalog.StarterFirearm))
+advance(0.6)
+assert(playCurrentWave(inviteArena, squadLead) + 1 == Rules.roundPlan(1, 2).total)
+advance(2.1)
+assert(rewards[lateGuest.UserId][inviteSession .. ":participation:1"].eliminations == 1)
+assert(not rewards[lateGuest.UserId][inviteSession .. ":round:1"])
+assert(not rewards[lastSeat.UserId])
+assert(lastSeat:GetAttribute("ZombiesCredits") == 500)
+assert(rewards[squadMate.UserId][inviteSession .. ":round:1"].zombiesXP == 100)
+bind(lastSeat)
+for _, player in { squadLead, squadMate, lateGuest, lastSeat } do
+	assert(service.ready(player))
+end
+advance(0.6)
+assert(playCurrentWave(inviteArena, squadLead) == Rules.roundPlan(2, 4).total)
+advance(2.1)
+assert(rewards[lateGuest.UserId][inviteSession .. ":round:2"].zombiesXP == 100)
+assert(rewards[lastSeat.UserId][inviteSession .. ":round:2"].zombiesXP == 100)
+for _, player in { squadLead, squadMate, lateGuest, lastSeat } do
+	service.stop(player)
+end
+assert(inviteArena.Destroyed)
+
+local closer, closerMate, waiting = newPlayer(211), newPlayer(212), newPlayer(213)
+assert(service.startParty({ closer, closerMate }, "silent_ridge", respawn))
+bind(closer)
+bind(closerMate)
+local closingArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+assert(service.invite(closerMate, waiting))
+local staleOffer = waiting:GetAttribute("ZombiesInviteId")
+advance(30.1)
+assert(not service.acceptInvite(waiting, staleOffer))
+assert(waiting:GetAttribute("ZombiesInviteId") == "")
+assert(playCurrentWave(closingArena, closer) == Rules.roundPlan(1, 2).total)
+for round = 2, 4 do
+	assert(service.ready(closer) and service.ready(closerMate))
+	advance(0.6)
+	assert(playCurrentWave(closingArena, closer) == Rules.roundPlan(round, 2).total)
+end
+assert(closer:GetAttribute("ZombiesRound") == 4)
+assert(service.invite(closer, waiting))
+local beforeFive = waiting:GetAttribute("ZombiesInviteId")
+assert(service.ready(closer) and service.ready(closerMate))
+advance(0.6)
+assert(closer:GetAttribute("ZombiesRound") == 5)
+assert(not closer:GetAttribute("ZombiesLateJoinOpen") and closer:GetAttribute("ZombiesOpenSeats") == 0)
+assert(not service.acceptInvite(waiting, beforeFive) and not service.invite(closer, waiting))
+assert(waiting:GetAttribute("ZombiesInviteId") == "")
+service.stop(closer)
+service.stop(closerMate)
+assert(closingArena.Destroyed)
+assert(service.startParty({ closer, closerMate }, "silent_ridge", respawn, false))
+assert(not service.invite(closer, waiting))
+service.stop(closer)
+service.stop(closerMate)
+assert(service.start(waiting, "silent_ridge"))
+assert(not service.invite(waiting, closer))
+service.stop(waiting)
+print("Zombie squad invites passed explicit consent, starter loadout, account receipts, 90-second reserves, cap races and the round-five cutoff.")

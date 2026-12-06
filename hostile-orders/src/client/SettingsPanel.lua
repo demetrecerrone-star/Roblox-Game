@@ -26,6 +26,13 @@ local function cycle(value, values)
 	return values[1]
 end
 
+local volumeLevels = { 0, 0.20, 0.40, 0.60, 0.80, 1 }
+local audioSettings = {
+	{ "MasterVolume", "Master volume", "masterVolume", volumeLevels, percent },
+	{ "MusicVolume", "Music volume", "musicVolume", volumeLevels, percent },
+	{ "EffectsVolume", "Effects volume", "effectsVolume", volumeLevels, percent },
+}
+
 local viewSettings = {
 	{ "FieldOfView", "Field of view", "fieldOfView", { 60, 65, 70, 75, 80, 85, 90, 95 }, tostring },
 	{ "TextSize", "Menu text size", "uiScale", { 0.88, 1, 1.12, 1.24 }, percent },
@@ -54,6 +61,10 @@ function SettingsPanel.open(panel, controller, onFocus)
 		selectedTab = "Touch"
 		renderBody()
 	end)
+	local audioTab = button(panel, "AudioSettings", "AUDIO", 450, 112, 202, 43, function()
+		selectedTab = "Audio"
+		renderBody()
+	end)
 	button(panel, "SaveSettings", "APPLY SETTINGS", 624, 383, 224, 43, controller.save)
 
 	local function toggle(setting)
@@ -80,6 +91,15 @@ function SettingsPanel.open(panel, controller, onFocus)
 			local x = index > 3 and 423 or 0
 			local y = (index - 1) % 3 * 58
 			local control = settingRow(body, x, y, row)
+			first = first or control
+		end
+		return first
+	end
+
+	local function drawAudio()
+		local first
+		for index, row in ipairs(audioSettings) do
+			local control = settingRow(body, 0, (index - 1) * 58, row)
 			first = first or control
 		end
 		return first
@@ -131,7 +151,7 @@ function SettingsPanel.open(panel, controller, onFocus)
 		table.clear(fixed)
 		table.clear(previewButtons)
 		selected = nil
-		local focus = selectedTab == "Display" and drawDisplay() or drawTouch()
+		local focus = if selectedTab == "Audio" then drawAudio() elseif selectedTab == "Touch" then drawTouch() else drawDisplay()
 		onFocus(focus)
 	end
 
@@ -141,6 +161,7 @@ function SettingsPanel.open(panel, controller, onFocus)
 		local current = controller.get()
 		displayTab.Text = selectedTab == "Display" and "•  DISPLAY & INPUT" or "DISPLAY & INPUT"
 		touchTab.Text = selectedTab == "Touch" and "•  TOUCH CONTROLS" or "TOUCH CONTROLS"
+		audioTab.Text = selectedTab == "Audio" and "•  AUDIO" or "AUDIO"
 		for key, record in pairs(fixed) do
 			local value = current[key]
 			record[1].Text = record[2] and record[2](value) or (value and "ON" or "OFF")

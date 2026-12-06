@@ -1,6 +1,17 @@
 local fixture = require('./geometry_fixture')
 local roblox = require('@lune/roblox')
-local loadModule = fixture.serverModuleLoader()
+local fs = require('@lune/fs')
+local appearance = assert(loadstring(fs.readFile('src/shared/OperatorAppearance.lua')))
+setfenv(appearance, setmetatable({}, {
+	__index = function(_, key) return roblox[key] or getfenv()[key] end,
+}))
+local generated = appearance()
+local remotes = { WaitForChild = function(_, name) return name end }
+local replicated = { WaitForChild = function(_, name) assert(name == 'HostileOrders') return remotes end }
+local loadModule = fixture.serverModuleLoader(nil, {
+	game = { GetService = function(_, name) assert(name == 'ReplicatedStorage') return replicated end },
+	require = function(name) assert(name == 'OperatorAppearance') return generated end,
+})
 local operators = loadModule('OperatorService')
 local rigs = {
 	{'Head', 'UpperTorso', 'LeftUpperArm', 'RightUpperArm', 'LeftHand', 'RightHand', 'LeftFoot', 'RightFoot'},
@@ -37,4 +48,11 @@ for _, partNames in rigs do
 		assert(character:GetAttribute('OperatorId') == 'operator.graves')
 	end
 end
-print('All 10 R15 and R6 appearances passed faction, collision and replacement checks')
+for _, record in ipairs(operators.Catalog) do
+	local preview = assert(operators.BuildPreview(record.FactionId, record.Id))
+	assert(preview:GetAttribute('OperatorId') == record.Id and preview.PrimaryPart ~= nil)
+	assert(preview:FindFirstChild('LeftFoot').Color ~= preview:FindFirstChild('Head').Color)
+	local uniform = assert(preview:FindFirstChild('HostileOrdersUniform'))
+	assert(uniform:FindFirstChild('Eye') and uniform:FindFirstChild('Preview Insignia'))
+end
+print('All 10 R15, R6, and generated menu appearances passed faction, collision, and replacement checks')

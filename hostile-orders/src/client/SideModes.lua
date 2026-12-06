@@ -200,6 +200,36 @@ function SideModes.evidenceMenu(context)
 	return context.panel:FindFirstChild("Back")
 end
 
+function SideModes.buildCinematic(context, interlude)
+	local strip = Presentation.frame(context.panel, "CampaignLowerThird", UDim2.fromOffset(24, 297), UDim2.fromOffset(824, 123), Color.Background, 0.1)
+	Presentation.stroke(strip)
+	local heading = menuLabel(strip, "", 15, 8, 616, 23, 16, Color.Accent, true)
+	heading.Name = "CampaignSceneTitle"
+	local subtitles = menuLabel(strip, "", 15, 32, 610, 51, 19, Color.Text, true)
+	subtitles.Name = "CampaignSceneSubtitle"
+	subtitles.TextWrapped = true
+	subtitles.TextYAlignment = Enum.TextYAlignment.Top
+	local notice = menuLabel(strip, "", 15, 86, 610, 25, 13, Color.Muted)
+	local skip = menuButton(strip, "ActivityPrimary", "SKIP SCENE", 645, 9, 165, 49, function()
+		context.lobby:FireServer("CampaignSkip")
+	end)
+	menuButton(strip, "ActivityLeave", "RETURN TO LOBBY", 645, 66, 165, 43, function()
+		context.lobby:FireServer("CampaignLeave")
+	end)
+	return skip, function()
+		local title = context.player:GetAttribute("CampaignTitle") or "Campaign"
+		heading.Text = title .. (interlude == "Opening" and "   •   BRIEFING" or "   •   CLOSING SCENE")
+		local text = context.player:GetAttribute("CampaignSubtitle")
+		local speaker = context.player:GetAttribute("CampaignSpeaker")
+		if context.readSettings().subtitles and type(text) == "string" and text ~= "" then
+			subtitles.Text = type(speaker) == "string" and speaker ~= "" and (speaker .. "  •  " .. text) or text
+		else
+			subtitles.Text = ""
+		end
+		notice.Text = context.player:GetAttribute("CampaignNotice") or ""
+	end
+end
+
 function SideModes.buildInterlude(context, mode, interlude)
 	local player = context.player
 	local detail = menuLabel(context.panel, "", 24, 111, 816, 184, 22, Color.Text)
@@ -228,10 +258,6 @@ function SideModes.buildInterlude(context, mode, interlude)
 				context.lobby:FireServer("ZombiesExtraction", false)
 			end)
 		end
-	elseif interlude == "Opening" or interlude == "Ending" then
-		action("SKIP", function()
-			context.lobby:FireServer("CampaignSkip")
-		end)
 	elseif interlude == "Failed" then
 		action("RETRY CHECKPOINT", function()
 			context.lobby:FireServer("CampaignRetry")

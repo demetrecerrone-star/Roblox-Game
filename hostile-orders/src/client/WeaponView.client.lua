@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local WeaponPresentation = require(shared:WaitForChild("WeaponPresentation"))
+local CharacterPoses = require(script.Parent:WaitForChild("CharacterPoses"))
 local gui = player:WaitForChild("PlayerGui"):WaitForChild("HostileOrdersHUD")
 
 local hipPose = CFrame.new(0.59, -0.59, -1.59)
@@ -318,6 +319,13 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 			* CFrame.Angles(-0.17 * lowered, 0.12 * lowered, 0.25 * lowered)
 	elseif aiming and (stance == "Stand" or stance == "Crouch" or stance == "Prone" or stance == "WallRun") then
 		target = CFrame.new(0, -current.aimHeight - 0.036, -1.53)
+	elseif stance == "Vault" or stance == "Mantle" then
+		local weight = CharacterPoses.TraversalWeight(
+			character:GetAttribute("MovementStartAt") or 0,
+			character:GetAttribute("MovementFinishAt") or 0,
+			workspace:GetServerTimeNow()
+		)
+		target = hipPose:Lerp(target, weight * (reducedMotion and 0.56 or 1))
 	elseif stance == "WallRun" and not reducedMotion then
 		local side = character:GetAttribute("WallRunSide") or 0
 		target = hipPose * CFrame.Angles(0.02, -0.05 * side, -0.19 * side)

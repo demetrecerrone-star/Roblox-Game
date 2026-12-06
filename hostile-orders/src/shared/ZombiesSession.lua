@@ -43,7 +43,7 @@ end
 
 local function living(session, playerId)
 	local player = present(session, playerId)
-	return if player and player.state == "Alive" then player else nil
+	return if player and player.state == "Alive" and player.arrived ~= false then player else nil
 end
 
 local function award(session, playerId, suffix, payload)
@@ -66,17 +66,17 @@ local function awardCombat(session, playerId, suffix, payload)
 	player.revives = 0
 end
 
-local function awardFinalCombat(session, playerId)
+local function awardRemainingCombat(session, playerId, suffix)
 	local player = session.players[playerId]
 	if player.revives > 0 or player.eliminations > 0 or next(player.weaponXP) ~= nil then
-		awardCombat(session, playerId, "final", { final = true, zombiesXP = 0 })
+		awardCombat(session, playerId, suffix, { final = true, zombiesXP = 0 })
 	end
 end
 
 local function finish(session, result)
 	for playerId, player in session.players do
 		if not player.departed then
-			awardFinalCombat(session, playerId)
+			awardRemainingCombat(session, playerId, "final")
 		end
 	end
 	session.phase = "Ended"
@@ -133,7 +133,7 @@ function Session.leave(session, playerId)
 	if not player or player.departed then
 		return false
 	end
-	awardFinalCombat(session, playerId)
+	awardRemainingCombat(session, playerId, "final")
 	eliminate(session, playerId, player)
 	player.connected = false
 	player.departed = true
@@ -206,6 +206,43 @@ function Session.disconnect(session, playerId, time)
 	return true
 end
 
+function Session.hasReconnectSeat(session, playerId, time)
+	local player = session.players[playerId]
+	return session.phase ~= "Ended" and player ~= nil and not player.connected and not player.departed
+		and player.reservedUntil > time
+end
+
+function Session.openSeats(session, time)
+	if not session.lateJoin or session.round >= Catalog.LateJoinCutoffRound
+		or (session.phase ~= "Preparation" and session.phase ~= "Wave") then
+		return 0
+	end
+	local occupied, hasLivingPlayer = 0, false
+	for playerId, player in session.players do
+		if player.connected or Session.hasReconnectSeat(session, playerId, time) then
+			occupied += 1
+		end
+		if player.connected and player.arrived ~= false and player.state == "Alive" then
+			hasLivingPlayer = true
+		end
+	end
+	return if hasLivingPlayer then math.max(0, 4 - occupied) else 0
+end
+
+function Session.canLateJoin(session, playerId, time)
+	return type(playerId) == "number" and playerId % 1 == 0
+		and session.players[playerId] == nil and Session.openSeats(session, time) > 0
+end
+
+function Session.arrive(session, playerId, time)
+	local player = present(session, playerId)
+	if player and player.arrived == false then
+		player.arrived = true
+		player.firstFullRound = math.max(player.firstFullRound, session.round + 1)
+		player.protectedUntil = time + Catalog.ReviveProtectionSeconds
+	end
+end
+
 function Session.join(session, playerId, time)
 	if session.phase == "Ended" or type(playerId) ~= "number" or playerId % 1 ~= 0 then
 		return false
@@ -223,19 +260,13 @@ function Session.join(session, playerId, time)
 		end
 		return true
 	end
-	if not session.lateJoin or session.round >= Catalog.LateJoinCutoffRound then
+	if not Session.canLateJoin(session, playerId, time) then
 		return false
 	end
-	local occupied = 0
-	for _, contender in session.players do
-		if not contender.departed then
-			occupied += 1
-		end
-	end
-	if occupied >= 4 then
-		return false
-	end
-	session.players[playerId] = newPlayer(false)
+	local newcomer = newPlayer(false)
+	newcomer.arrived = false
+	newcomer.firstFullRound = session.round + 1
+	session.players[playerId] = newcomer
 	return true
 end
 
@@ -250,7 +281,7 @@ end
 local function beginWave(session)
 	local count = 0
 	for _, player in session.players do
-		if player.connected then
+		if player.connected and player.arrived ~= false then
 			count += 1
 			if player.state == "Eliminated" then
 				resetLoadout(player)
@@ -279,7 +310,7 @@ function Session.spawnNext(session)
 	end
 	local hasLivingPlayer = false
 	for _, player in session.players do
-		if player.connected and player.state == "Alive" then
+		if player.connected and player.arrived ~= false and player.state == "Alive" then
 			hasLivingPlayer = true
 			break
 		end
@@ -330,7 +361,7 @@ local function tryDrop(session, time, eligibilityRoll, typeRoll)
 	end
 	local eligible = false
 	for _, player in session.players do
-		if player.connected and player.state == "Alive" then
+		if player.connected and player.arrived ~= false and player.state == "Alive" then
 			eligible = true
 			break
 		end
@@ -367,14 +398,14 @@ function Session.defeatEnemy(session, token, killerId, weaponId, assists, drop)
 
 	local kind = if index == 1 then "basic" elseif index == 8 then "boss" else "special"
 	local killer = present(session, killerId)
-	if killer and killer.state ~= "Eliminated" then
+	if killer and killer.arrived ~= false and killer.state ~= "Eliminated" then
 		killer.credits += Catalog.Reward[kind]
 		killer.eliminations += 1
 		recordWeaponXP(killer, weaponId, kind, true)
 	end
 	for playerId, assistWeaponId in assists or {} do
 		local assistant = present(session, playerId)
-		if playerId ~= killerId and assistant and assistant.state ~= "Eliminated" then
+		if playerId ~= killerId and assistant and assistant.arrived ~= false and assistant.state ~= "Eliminated" then
 			assistant.credits += if index == 8 then Catalog.Reward.boss else Catalog.Reward.assist
 			if index == 8 then
 				recordWeaponXP(assistant, assistWeaponId, "boss", false)
@@ -382,7 +413,7 @@ function Session.defeatEnemy(session, token, killerId, weaponId, assists, drop)
 		end
 	end
 	-- A drop attempt is tied to this enemy token and a valid server-provided location.
-	if killer and killer.state ~= "Eliminated" and drop then
+	if killer and killer.arrived ~= false and killer.state ~= "Eliminated" and drop then
 		local pickupToken, pickupId = tryDrop(session, drop.time, drop.chanceRoll, drop.kindRoll)
 		return true, pickupToken, pickupId
 	end
@@ -398,7 +429,7 @@ function Session.claimPickup(session, playerId, token)
 	session.pickups[token] = nil
 	if pickup == "credit_bonus" or pickup == "emergency_aid" or pickup == "supply_charge" then
 		for _, player in session.players do
-			if player.connected and player.state == "Alive" then
+			if player.connected and player.arrived ~= false and player.state == "Alive" then
 				if pickup == "credit_bonus" then
 					player.credits += 250
 				elseif pickup == "emergency_aid" then
@@ -515,7 +546,7 @@ end
 
 function Session.voteExtraction(session, playerId, accept)
 	local player = present(session, playerId)
-	if session.phase ~= "ExtractionVote" or not player or player.state == "Eliminated" then
+	if session.phase ~= "ExtractionVote" or not player or player.arrived == false or player.state == "Eliminated" then
 		return false
 	end
 	session.votes[playerId] = accept == true
@@ -536,14 +567,18 @@ end
 
 local function completeWave(session, time)
 	for playerId, player in session.players do
-		if not player.departed then
-			player.credits += Catalog.Reward.round
-			awardCombat(session, playerId, "round:" .. session.round, {
-				zombiesXP = Catalog.ZombiesXP.round,
-				round = session.round,
-			})
-			if session.questGoalRound and session.round >= session.questGoalRound then
-				award(session, playerId, "quest", { zombiesXP = Catalog.ZombiesXP.firstQuest, firstQuest = true })
+		if not player.departed and player.arrived ~= false then
+			if session.round >= (player.firstFullRound or 1) then
+				player.credits += Catalog.Reward.round
+				awardCombat(session, playerId, "round:" .. session.round, {
+					zombiesXP = Catalog.ZombiesXP.round,
+					round = session.round,
+				})
+				if session.questGoalRound and session.round >= session.questGoalRound then
+					award(session, playerId, "quest", { zombiesXP = Catalog.ZombiesXP.firstQuest, firstQuest = true })
+				end
+			else
+				awardRemainingCombat(session, playerId, "participation:" .. session.round)
 			end
 		end
 	end
@@ -566,7 +601,7 @@ local function resolveExtractionVote(session, time)
 	local yes = 0
 	local total = 0
 	for playerId, player in session.players do
-		if player.connected and player.state ~= "Eliminated" then
+		if player.connected and player.arrived ~= false and player.state ~= "Eliminated" then
 			eligible += 1
 			if session.votes[playerId] ~= nil then
 				total += 1
@@ -604,7 +639,7 @@ function Session.step(session, time, extractionParticipants)
 	if session.phase == "Preparation" then
 		local eligible, ready = 0, 0
 		for playerId, player in session.players do
-			if player.connected and player.state == "Alive" then
+			if player.connected and player.arrived ~= false and player.state == "Alive" then
 				eligible += 1
 				ready += if session.ready[playerId] then 1 else 0
 			end
@@ -637,7 +672,7 @@ function Session.completeExtraction(session, time, participantsInZone)
 		return false
 	end
 	for playerId, player in session.players do
-		if not player.departed then
+		if not player.departed and player.arrived ~= false then
 			awardCombat(session, playerId, "extraction", { zombiesXP = Catalog.ZombiesXP.extraction, extracted = true })
 		end
 	end

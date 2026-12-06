@@ -8,6 +8,7 @@ local module = Fixture.serverModuleLoader(workspace, {
 })
 local Layouts = module("CampaignLayouts")
 local World = module("CampaignWorld")
+local Cinematics = module("CampaignCinematics")
 local CFrame, Vector3 = Roblox.CFrame, Roblox.Vector3
 
 local assertions = 0
@@ -54,6 +55,36 @@ for number, mission in Catalog.Missions do
 			clearFooting(point, "WalkableLanding")
 			checked(#workspace:GetPartBoundsInBox(CFrame.new(point + Vector3.yAxis * 3), Vector3.new(2.8, 4.5, 2.8),
 				params) == 0, zone.name .. " has an obstructed checkpoint or main objective")
+		end
+	end
+
+	for _, phase in {"Opening", "Ending"} do
+		local opening = phase == "Opening"
+		local zone = if opening then layout.zones[1] else layout.zones[4]
+		local plan = Cinematics.build(number, phase, mission.operator, if opening then mission.opening else mission.ending)
+		local function point(coordinates)
+			return World.point(origin, zone, coordinates[1], coordinates[2], coordinates[3])
+		end
+		local function testSightLine(position, focus)
+			local eye, target = point(position), point(focus)
+			local hit = workspace:Raycast(eye, target - eye, params)
+			checked(not hit, plan.name .. " has a blocked shot through " .. (hit and hit.Instance.Name or "nothing"))
+			checked(#workspace:GetPartBoundsInBox(CFrame.new(eye), Vector3.new(0.7, 0.7, 0.7), params) == 0,
+				plan.name .. " has a camera position intersecting scenery")
+		end
+		for _, actor in plan.cast do
+			clearFooting(point(actor.stand), "WalkableLanding")
+		end
+		testSightLine(plan.comfort.position, plan.comfort.focus)
+		for _, shot in plan.shots do
+			for step = 0, 4 do
+				local percent = step / 4
+				local position = {}
+				for axis = 1, 3 do
+					position[axis] = shot.from[axis] + (shot.to[axis] - shot.from[axis]) * percent
+				end
+				testSightLine(position, shot.focus)
+			end
 		end
 	end
 

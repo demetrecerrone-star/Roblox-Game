@@ -1,5 +1,6 @@
 local Arsenal = require(if script then script.Parent.Arsenal else "./Arsenal")
 local Zombies = require(if script then script.Parent.ZombiesCatalog else "./ZombiesCatalog")
+local Challenges = require(if script then script.Parent.ChallengeRules else "./ChallengeRules")
 
 local Progression = {
 	SchemaVersion = 1,
@@ -233,74 +234,16 @@ local function updateCompletionCosmetics(profile)
 	end
 end
 
-local challengeTemplates = {
-	{ id = "matches", name = "Complete matches", stat = "matches", dailyTarget = 2, weeklyTarget = 10, dailyXP = 450, weeklyXP = 1500 },
-	{ id = "victories", name = "Win matches", stat = "wins", dailyTarget = 2, weeklyTarget = 8, dailyXP = 550, weeklyXP = 2000 },
-	{ id = "assists", name = "Earn assists", stat = "assists", dailyTarget = 8, weeklyTarget = 35, dailyXP = 600, weeklyXP = 1750 },
-	{ id = "eliminations", name = "Earn eliminations", stat = "kills", dailyTarget = 15, weeklyTarget = 70, dailyXP = 500, weeklyXP = 1500 },
-	{ id = "assault", name = "Earn assault rifle eliminations", stat = "ar", dailyTarget = 10, weeklyTarget = 40, dailyXP = 450, weeklyXP = 1500 },
-	{ id = "vanguard", name = "Earn submachine gun eliminations", stat = "smg", dailyTarget = 10, weeklyTarget = 40, dailyXP = 450, weeklyXP = 1500 },
-	{ id = "support", name = "Earn light machine gun eliminations", stat = "lmg", dailyTarget = 10, weeklyTarget = 40, dailyXP = 500, weeklyXP = 1500 },
-	{ id = "recon", name = "Earn sniper rifle eliminations", stat = "sniper", dailyTarget = 8, weeklyTarget = 35, dailyXP = 650, weeklyXP = 2000 },
-}
-
 function Progression.getChallenges(profile, now)
-	local day = math.floor(now / 86400)
-	local week = math.floor((day + 3) / 7)
-	local challenges = {}
-	for _, weekly in ipairs({ false, true }) do
-		local period = weekly and week or day
-		for index = 1, weekly and 5 or 3 do
-			local template = challengeTemplates[(period + (index - 1) * 3) % #challengeTemplates + 1]
-			local cadence = weekly and "weekly" or "daily"
-			local id = string.format("challenge.%s.%d.%s", cadence, period, template.id)
-			challenges[#challenges + 1] = {
-				id = id,
-				name = template.name,
-				stat = template.stat,
-				target = weekly and template.weeklyTarget or template.dailyTarget,
-				xp = weekly and template.weeklyXP or template.dailyXP,
-				cadence = cadence,
-				progress = count(profile.challengeProgress[id]),
-				claimed = profile.claimedRewardIds[id] == true,
-			}
-		end
-	end
-	return challenges
-end
-
-local function updateChallenges(profile, totals, now)
-	local currentProgress = {}
-	local currentClaims = {}
-	for _, challenge in ipairs(Progression.getChallenges(profile, now)) do
-		currentProgress[challenge.id] = math.min(challenge.target, challenge.progress + (totals[challenge.stat] or 0))
-		if challenge.claimed then
-			currentClaims[challenge.id] = true
-		end
-	end
-	for id, claimed in pairs(profile.claimedRewardIds) do
-		if type(id) ~= "string" or string.sub(id, 1, 10) ~= "challenge." then
-			currentClaims[id] = claimed
-		end
-	end
-	profile.challengeProgress = currentProgress
-	profile.claimedRewardIds = currentClaims
+	return Challenges.list(profile, now)
 end
 
 function Progression.claimChallenge(profile, id, now)
-	for _, challenge in ipairs(Progression.getChallenges(profile, now)) do
-		if id == challenge.id then
-			if challenge.claimed then
-				return false, "Challenge reward already claimed."
-			elseif challenge.progress < challenge.target then
-				return false, "Challenge is incomplete."
-			end
-			profile.claimedRewardIds[id] = true
-			awardPlayerXP(profile, challenge.xp)
-			return true, challenge.xp
-		end
+	local ok, result = Challenges.claim(profile, id, now)
+	if ok then
+		awardPlayerXP(profile, result)
 	end
-	return false, "Challenge has expired."
+	return ok, result
 end
 
 local function validReceiptTime(finishedAt, now)
@@ -330,7 +273,7 @@ function Progression.awardMatch(profile, matchId, awards, now)
 	if not completed and outcome ~= "abandoned" then
 		return false, "Invalid match result."
 	end
-	local finishedAt = awards.finishedAt or now
+	local finishedAt = if awards.finishedAt == nil then now else awards.finishedAt
 	if not validReceiptTime(finishedAt, now) then
 		return false, "Expired match award."
 	end
@@ -364,7 +307,7 @@ function Progression.awardMatch(profile, matchId, awards, now)
 				local assists = count(weaponEvents.assists, assistsRemaining)
 				killsRemaining -= kills
 				assistsRemaining -= assists
-				local used = weaponEvents.used or kills + assists > 0
+				local used = weaponEvents.used == true or kills + assists > 0
 				local xp = kills * 100 + assists * 50 + (completed and used and 100 or 0)
 				if xp > 0 then
 					awardWeaponXP(profile, id, xp)
@@ -377,7 +320,7 @@ function Progression.awardMatch(profile, matchId, awards, now)
 	end
 	updateCompletionCosmetics(profile)
 	if completed then
-		updateChallenges(profile, totals, now)
+		Challenges.creditMatch(profile, totals, math.min(finishedAt, now), now)
 	end
 	return true, { playerXP = playerXP, weaponXP = weaponXP }
 end

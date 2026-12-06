@@ -384,6 +384,11 @@ function CombatService.Start(context)
 			return
 		end
 		victim.lastDamageAt = now
+		local sourceDirection = attacker.root.Position - victim.root.Position
+		if sourceDirection.Magnitude > 0.01 then
+			victim.character:SetAttribute("DamageDirection", sourceDirection.Unit)
+			victim.character:SetAttribute("DamageDirectionAt", now)
+		end
 		attacker.character:SetAttribute("HitPulse", (attacker.character:GetAttribute("HitPulse") or 0) + 1)
 		local enemies = attacker.player.Team ~= victim.player.Team
 		if enemies then

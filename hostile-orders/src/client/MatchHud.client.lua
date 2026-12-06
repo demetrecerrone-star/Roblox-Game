@@ -8,6 +8,7 @@ local Presentation = require(script.Parent.Presentation)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
 local SideModes = require(script.Parent.SideModes)
+local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
 local SettingsController = require(script.Parent.SettingsController)
@@ -145,7 +146,7 @@ local panel = Presentation.frame(panelShade, "Menu", UDim2.fromScale(0.5, 0.5), 
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 local panelScale = Instance.new("UIScale")
 panelScale.Parent = panel
-Presentation.stroke(panel)
+local panelStroke = Presentation.stroke(panel)
 local panelBody = Presentation.frame(panel, "Content", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), nil, 1)
 
 local opened = false
@@ -188,10 +189,14 @@ local function settingChanged(settings)
 	gui:SetAttribute("ReducedEffects", settings.reduceFlashes)
 	gui:SetAttribute("ReducedMotion", settings.reducedMotion)
 	gui:SetAttribute("TouchLeftHanded", settings.touchLeftHanded)
+	player:SetAttribute("HOMasterVolume", settings.masterVolume)
+	player:SetAttribute("HOMusicVolume", settings.musicVolume)
+	player:SetAttribute("HOEffectsVolume", settings.effectsVolume)
 	fitPanel()
 end
 
 local playerSettings = SettingsController.new(player, shared, SettingsRules, settingChanged)
+settingChanged(playerSettings.get())
 
 local function scaleMenuText()
 	for _, element in ipairs(panelBody:GetDescendants()) do
@@ -235,7 +240,7 @@ local function focusMenu()
 	if current and current:IsDescendantOf(panelBody) and current.Selectable ~= false and visibleSelection(current) then
 		return
 	end
-	if preferredButton and preferredButton.Parent and visibleSelection(preferredButton) then
+	if preferredButton and preferredButton.Parent and preferredButton.Selectable ~= false and visibleSelection(preferredButton) then
 		GuiService.SelectedObject = preferredButton
 		return
 	end
@@ -292,7 +297,11 @@ local function buildLobby()
 	header("HOSTILE ORDERS", "MULTIPLAYER     •     TEAM DEATHMATCH")
 	local rank = label("", 640, 30, 208, 30, 15, Color.Accent, true)
 	rank.TextXAlignment = Enum.TextXAlignment.Right
-	local queueStatus = label("", 24, 319, 824, 25, 16, Color.Accent, true)
+	local queueStatus = label("", 24, 310, 824, 27, 16, Color.Accent, true)
+	local inviteBanner = menuButton("ZombiesInbox", "ZOMBIES INVITE", 24, 307, 435, 32, function()
+		navigate("ZombiesInbox")
+	end)
+	inviteBanner.Visible = false
 	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
 	local joinButtons = {}
 	local playlists = {
@@ -353,6 +362,13 @@ local function buildLobby()
 		local queued = queue and queue ~= ""
 		queueStatus.Text = queued and (queue .. " queue  •  Waiting for a full 5v5 match") or "Select a playlist to queue"
 		rangeButton.Visible = not queued
+		local inviteId = ZombiesInvitations.current(player)
+		inviteBanner.Visible = inviteId ~= nil
+		queueStatus.Visible = not inviteBanner.Visible
+		if inviteId then
+			local inviter = player:GetAttribute("ZombiesInviteName") or ""
+			inviteBanner.Text = inviter ~= "" and ("ZOMBIES INVITE   •   " .. inviter) or "ZOMBIES INVITE"
+		end
 		local leader = player:GetAttribute("PartyLeader") or 0
 		local isPartyMember = leader ~= 0 and leader ~= player.UserId
 		local partySize = player:GetAttribute("PartySize") or 1
@@ -554,6 +570,13 @@ local function buildPause()
 		menuButton("ChangeClass", "CHANGE CLASS", 24, 197, 332, 56, function()
 			navigate("Loadouts")
 		end)
+	elseif activity == "Zombies" then
+		local inviteButton = menuButton("ZombiesInvitePanel", "INVITE TO SQUAD", 24, 197, 332, 56, function()
+			navigate("ZombiesInvitePanel")
+		end)
+		updatePanel = function()
+			inviteButton.Visible = ZombiesInvitations.canInvite(player)
+		end
 	end
 	menuButton("MatchSettings", "SETTINGS", 24, 266, 332, 56, function()
 		navigate("Settings")
@@ -570,7 +593,7 @@ local function buildPause()
 end
 
 local function buildSettings()
-	header("SETTINGS", "Adjust your display, aim, and touch controls.", function()
+	header("SETTINGS", "Display, controls, and audio preferences.", function()
 		navigate((inMatch() or inRange() or SideModes.active(player)) and "Pause" or nil)
 	end)
 	preferredButton, updatePanel = SettingsPanel.open(panelBody, playerSettings, function(target)
@@ -614,6 +637,23 @@ local function sideContext()
 	}
 end
 
+local function buildZombiesInbox()
+	header("ZOMBIES SQUAD INVITATION", "Joining is optional. Your multiplayer party stays the same.", function()
+		navigate(nil)
+	end)
+	preferredButton, updatePanel = ZombiesInvitations.inbox(panelBody, player, lobby, function()
+		navigate(nil)
+	end)
+end
+
+local function buildZombiesInvitePanel()
+	header("INVITE TO ZOMBIES", "Invite a player who is waiting in the lobby.", function()
+		navigate("Pause")
+	end)
+	preferredButton, updatePanel = ZombiesInvitations.roster(panelBody, player, lobby)
+	preferredButton = preferredButton or panelBody:FindFirstChild("Back")
+end
+
 local function buildZombies()
 	local coop = state:GetAttribute("ZombiesCoopAvailable") == true
 	header("ZOMBIES", coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW", function()
@@ -636,7 +676,15 @@ local function buildEvidence()
 	preferredButton = SideModes.evidenceMenu(sideContext())
 end
 
+local function sceneInterlude(activity, interlude)
+	return activity == "Campaign" and (interlude == "Opening" or interlude == "Ending")
+end
+
 local function buildInterlude(activity, interlude)
+	if sceneInterlude(activity, interlude) then
+		preferredButton, updatePanel = SideModes.buildCinematic(sideContext(), interlude)
+		return
+	end
 	local title = interlude
 	if activity == "Campaign" then
 		title = player:GetAttribute("CampaignTitle") or "Campaign"
@@ -657,6 +705,8 @@ local function panelAction(action)
 	if action == "Back" then
 		if overlay then
 			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
+				navigate("Pause")
+			elseif overlay == "ZombiesInvitePanel" then
 				navigate("Pause")
 			elseif overlay == "Evidence" then
 				navigate("CampaignMenu")
@@ -725,6 +775,8 @@ local builders = {
 	Settings = buildSettings,
 	Modes = buildModes,
 	ZombiesMenu = buildZombies,
+	ZombiesInbox = buildZombiesInbox,
+	ZombiesInvitePanel = buildZombiesInvitePanel,
 	CampaignMenu = buildCampaign,
 	Evidence = buildEvidence,
 	Credits = buildCredits,
@@ -949,6 +1001,10 @@ render = function()
 		preferredButton = nil
 		renderedPage = page
 		panelShade.Visible = page ~= nil
+		local cinematic = page == "SideInterlude" and sceneInterlude(activity, interlude)
+		panelShade.BackgroundTransparency = cinematic and 1 or 0.05
+		panel.BackgroundTransparency = cinematic and 1 or 0
+		panelStroke.Enabled = not cinematic
 		gui:SetAttribute("MenuVisible", page ~= nil)
 		Presentation.clear(panelBody)
 		if page then
