@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
-      ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+      ROBLOX_API_KEY: ${{ secrets.HOSTILE_ORDERS_ROBLOX_API_KEY }}
       PLACE_ID: '140058432352225'
     steps:
       - name: Resolve universe and check existing key with read-only requests
@@ -75,9 +75,9 @@ jobs:
               except urllib.error.HTTPError as e:
                   raise SystemExit(f'Roblox GET returned HTTP {e.code} for {path}')
           universe = str(get(f'/universes/v1/places/{p}/universe').get('universeId', ''))
-          assert universe.isdecimal() and int(universe)>0, 'Universe could not be resolved'
+          assert universe == '10777926426', 'Place did not resolve to approved Experience 4 universe'
           print(f'Experience 4 recorded place ID: {p}; resolved universe ID: {universe}')
-          assert key and key == key.strip(), 'Existing ROBLOX_API_KEY missing or malformed'
+          assert key and key == key.strip(), 'HOSTILE_ORDERS_ROBLOX_API_KEY missing or malformed; configure the dedicated repository secret'
           place = get(f'/cloud/v2/universes/{universe}/places/{p}', key)
           print('Get Place succeeded:', place.get('path','(path not returned)'))
           print('Read access only; this does not establish the universe-places:write publishing scope.')
