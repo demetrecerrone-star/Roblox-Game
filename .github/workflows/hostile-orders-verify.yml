@@ -33,6 +33,13 @@ jobs:
           curl --fail --location --silent --show-error 'https://github.com/luau-lang/luau/releases/download/0.749/luau-ubuntu.zip' -o "$RUNNER_TEMP/luau.zip"
           unzip -q "$RUNNER_TEMP/luau.zip" -d "$RUNNER_TEMP/hostile-orders-luau"
           echo "$RUNNER_TEMP/hostile-orders-luau" >> "$GITHUB_PATH"
+      - name: Install Lune
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error 'https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-x86_64.zip' -o "$RUNNER_TEMP/lune.zip"
+          unzip -q "$RUNNER_TEMP/lune.zip" -d "$RUNNER_TEMP/hostile-orders-lune"
+          echo "$RUNNER_TEMP/hostile-orders-lune" >> "$GITHUB_PATH"
       - name: Compile, test and build place
         working-directory: hostile-orders
         run: tools/verify.sh

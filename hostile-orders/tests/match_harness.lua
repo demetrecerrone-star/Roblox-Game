@@ -1,0 +1,505 @@
+-- The runner supplies the actual Match.lua source. Roblox services, clock,
+-- characters, and the map and PvE runtime boundaries are simulated.
+local Config = require("./Config")
+local Arsenal = require("./Arsenal")
+local rules = require("./MatchRules")
+local queueRules = require("./QueueRules")
+local catalog = require("./ZombiesCatalog")
+
+local function newRuntime()
+	local time = 10
+	local jobs, players, awards, parties = {}, {}, {}, {}
+
+	local function schedule(at, thread, args)
+		table.insert(jobs, { at = at, thread = thread, args = args })
+	end
+
+	local function spawn(callback, ...)
+		schedule(time, coroutine.create(callback), table.pack(...))
+	end
+
+	local function advance(target)
+		local iterations = 0
+		while true do
+			local index
+			for position, job in ipairs(jobs) do
+				if job.at <= target and (not index or job.at < jobs[index].at) then
+					index = position
+				end
+			end
+			if not index then
+				break
+			end
+			iterations += 1
+			assert(iterations < 20000, "mock scheduler did not advance")
+			local job = table.remove(jobs, index)
+			time = job.at
+			local args = job.args
+			local ok, nextDelay = coroutine.resume(job.thread, table.unpack(args, 1, args.n))
+			assert(ok, debug.traceback(job.thread, tostring(nextDelay)))
+			if coroutine.status(job.thread) ~= "dead" then
+				schedule(time + (nextDelay or 0.01), job.thread, table.pack())
+			end
+		end
+		time = target
+	end
+
+	local event
+	local function attributes(tableValue)
+		local values = {}
+		local signals = {}
+		tableValue.SetAttribute = function(_, key, value)
+			local previous = values[key]
+			values[key] = value
+			if previous ~= value and signals[key] then
+				signals[key]:emit()
+			end
+		end
+		tableValue.GetAttribute = function(_, key)
+			return values[key]
+		end
+		tableValue.GetAttributeChangedSignal = function(_, key)
+			signals[key] = signals[key] or event()
+			return signals[key]
+		end
+		return tableValue
+	end
+
+	event = function()
+		local listeners = {}
+		return {
+			Connect = function(_, callback)
+				local listener = { callback = callback }
+				table.insert(listeners, listener)
+				return { Disconnect = function() listener.disconnected = true end }
+			end,
+			Once = function(_, callback)
+				table.insert(listeners, { callback = callback, once = true })
+			end,
+			emit = function(_, ...)
+				local replies = table.clone(listeners)
+				for index = #listeners, 1, -1 do
+					if listeners[index].once then
+						table.remove(listeners, index)
+					end
+				end
+				for _, item in ipairs(replies) do
+					if not item.disconnected then
+						spawn(item.callback, ...)
+					end
+				end
+			end,
+		}
+	end
+
+	local service = { PlayerAdded = event(), PlayerRemoving = event() }
+	function service:GetPlayers()
+		return table.clone(players)
+	end
+	function service:GetPlayerByUserId(id)
+		for _, player in ipairs(players) do
+			if player.UserId == id then
+				return player
+			end
+		end
+		return nil
+	end
+
+	local localParty = {
+		getMembers = function(player)
+			return parties[player] or { player }
+		end,
+		getId = function(player)
+			return parties[player]
+		end,
+		isLeader = function(player)
+			return not parties[player] or parties[player][1] == player
+		end,
+		remove = function(player)
+			local party = parties[player]
+			if party then
+				table.remove(party, table.find(party, player))
+				parties[player] = nil
+			end
+		end,
+	}
+
+	local mapCatalog = {}
+	for i = 1, 5 do
+		table.insert(mapCatalog, { Id = "map" .. i, Name = "Map " .. i })
+	end
+	local arena = { Position = { inArena = true } }
+	local lobby = { Position = { inArena = false } }
+	local maps = {
+		Catalog = mapCatalog,
+		BuildLobby = function() end,
+		Build = function() return arena end,
+		Destroy = function() end,
+		GetSpawn = function() return arena end,
+		GetLobbySpawn = function() return lobby end,
+		IsInBounds = function(position) return position.inArena end,
+	}
+
+	local rangeUsers = {}
+	local range = {
+		isAssigned = function(player) return rangeUsers[player] == true end,
+		assign = function(player) rangeUsers[player] = true end,
+		remove = function(player) rangeUsers[player] = nil end,
+		getSpawn = function(player) return if rangeUsers[player] then { Position = { range = true } } else nil end,
+		canDamage = function() return false end,
+	}
+	local campaignUsers = {}
+	local campaign = {
+		getSpawn = function(player) return if campaignUsers[player] then { Position = { campaign = true } } else nil end,
+		isActive = function(player) return campaignUsers[player] == true end,
+		isPlaying = function(player) return campaignUsers[player] == true end,
+		canDamageTarget = function() return false end,
+		start = function(player)
+			campaignUsers[player] = true
+			return true
+		end,
+		stop = function(player)
+			campaignUsers[player] = nil
+		end,
+		retry = function(player)
+			player.campaignRetries = (player.campaignRetries or 0) + 1
+			return true
+		end,
+	}
+	local zombieUsers = {}
+	local zombies = {
+		getSpawn = function(player) return if zombieUsers[player] then { Position = { zombies = true } } else nil end,
+		isActive = function(player) return zombieUsers[player] == true end,
+		isPlaying = function(player) return zombieUsers[player] == true end,
+		canDamageTarget = function() return false end,
+		bindCharacter = function() end,
+		getLoadout = function() return nil end,
+		start = function(player)
+			zombieUsers[player] = true
+			return true
+		end,
+		stop = function(player)
+			zombieUsers[player] = nil
+		end,
+		onPlayerDeath = function(player)
+			player.zombiesDied = zombieUsers[player] == true
+			return player.zombiesDied
+		end,
+	}
+	local profiles = {
+		get = function(player) return if player:GetAttribute("ProfileStatus") == "Ready" then {} else nil end,
+		getOperator = function() return nil end,
+		getLoadout = function(_, classId) return Arsenal.getPreset(classId) end,
+		awardMatch = function(player, id, reward)
+			assert(player:GetAttribute("ProfileStatus") == "Ready", "reward given without ready profile")
+			table.insert(awards, { player = player, id = id, reward = reward })
+			return true, { playerXP = 100 }
+		end,
+	}
+	local shared = { WaitForChild = function(_, key) return key end }
+	local services = {
+		HttpService = { GenerateGUID = function() return "mock-match" end },
+		Players = service,
+		ReplicatedStorage = { WaitForChild = function() return shared end },
+	}
+	local moduleMocks = {
+		Arsenal = Arsenal,
+		MatchRules = rules,
+		QueueRules = queueRules,
+		PartyService = localParty,
+		MapService = maps,
+		ProfileService = profiles,
+		RangeService = range,
+		OperatorService = { Apply = function() end },
+		CampaignService = campaign,
+		ZombiesService = zombies,
+		ZombiesCatalog = catalog,
+	}
+	local impl = assert(loadstring(serviceSource))
+	setfenv(impl, setmetatable({
+		getfenv = getfenv,
+		game = { GetService = function(_, name) return assert(services[name], name) end },
+		script = { Parent = { WaitForChild = function(_, name) return name end } },
+		workspace = { GetServerTimeNow = function() return time end },
+		require = function(name) return assert(moduleMocks[name], name) end,
+		Random = { new = function() return { NextInteger = function(_, start) return start end } end },
+		Vector3 = { zero = {} },
+		warn = function() end,
+		task = {
+			spawn = spawn,
+			defer = spawn,
+			wait = function(seconds) return coroutine.yield(seconds or 0.01) end,
+			delay = function(seconds, callback, ...)
+				schedule(time + seconds, coroutine.create(callback), table.pack(...))
+			end,
+		},
+	}, { __index = getfenv() }))
+
+	local state = attributes({})
+	local remote = { OnServerEvent = event() }
+	local config = table.clone(Config)
+	config.VoteSeconds = 0.5
+	config.LoadSeconds = 3
+	config.CountdownSeconds = 0.5
+	config.ResultsSeconds = 1
+	config.ReconnectSeconds = 2
+	config.EmptyTeamSeconds = 3
+	config.MatchSeconds = 20
+	config.KillLimit = 5
+	config.BackfillTimeCutoff = 2
+	config.BackfillScoreCutoff = 4
+	local first = { Name = "Rookwell" }
+	local second = { Name = "Harrow" }
+	local runtime = impl().create(config, state, remote, first, second)
+	spawn(runtime.Start)
+	advance(time)
+
+	local fixture = { state = state, runtime = runtime, players = players, awards = awards }
+	function fixture.add(id, profileStatus)
+		local player = attributes({ UserId = id, DisplayName = "Player " .. id, Parent = service, spawns = {} })
+		player:SetAttribute("ProfileStatus", profileStatus or "Ready")
+		function player:LoadCharacterAsync()
+			local humanoid = { Health = 100, MaxHealth = 100, Died = event() }
+			local root = { Position = { inArena = false } }
+			local character = attributes({ humanoid = humanoid, root = root })
+			function character:FindFirstChild(name)
+				return if name == "HumanoidRootPart" then root else nil
+			end
+			function character:FindFirstChildOfClass(name)
+				return if name == "Humanoid" then humanoid else nil
+			end
+			function character:PivotTo(target)
+				root.Position = target.Position
+			end
+			player.Character = character
+			table.insert(player.spawns, time)
+		end
+		function player:RequestStreamAroundAsync() end
+		table.insert(players, player)
+		service.PlayerAdded:emit(player)
+		advance(time)
+		return player
+	end
+	function fixture.remove(player)
+		table.remove(players, table.find(players, player))
+		player.Parent = nil
+		service.PlayerRemoving:emit(player)
+		advance(time)
+	end
+	function fixture.group(group)
+		for _, player in ipairs(group) do
+			parties[player] = group
+		end
+	end
+	function fixture.action(player, ...)
+		remote.OnServerEvent:emit(player, ...)
+		advance(time)
+	end
+	function fixture.wait(duration)
+		advance(time + duration)
+	end
+	function fixture.acknowledge(excluded)
+		for _, player in ipairs(players) do
+			local character = player.Character
+			if player ~= excluded and character and character:GetAttribute("LoadGeneration") then
+				fixture.action(player, "Ready", character:GetAttribute("LoadGeneration"))
+			end
+		end
+	end
+	function fixture.die(player)
+		local humanoid = player.Character.humanoid
+		humanoid.Health = 0
+		humanoid.Died:emit()
+		advance(time)
+	end
+	function fixture.phase(expected)
+		assert(state:GetAttribute("Phase") == expected, "Expected phase " .. expected .. ", saw " .. tostring(state:GetAttribute("Phase")))
+	end
+	function fixture.await(expected, attempts)
+		for _ = 1, attempts do
+			if state:GetAttribute("Phase") == expected then
+				return
+			end
+			fixture.wait(0.1)
+		end
+		fixture.phase(expected)
+	end
+	return fixture
+end
+
+local scenario = newRuntime()
+for id = 1, 9 do
+	scenario.add(id)
+end
+local roster = table.clone(scenario.players)
+scenario.group({ roster[1], roster[2], roster[3] })
+scenario.group({ roster[4], roster[5] })
+scenario.group({ roster[6], roster[7], roster[8], roster[9] })
+scenario.action(roster[2], "Queue", "Standard")
+assert(scenario.state:GetAttribute("QueueStandard") == 0, "nonleader queued a party")
+scenario.wait(0.2)
+scenario.action(roster[1], "Queue", "Standard")
+scenario.action(roster[4], "Queue", "Standard")
+scenario.action(roster[6], "Queue", "Standard")
+scenario.wait(1)
+scenario.phase("Waiting")
+assert(scenario.state:GetAttribute("QueueStandard") == 9, "party missing from queue")
+roster[10] = scenario.add(10)
+scenario.action(roster[10], "Queue", "Standard")
+scenario.wait(0.3)
+scenario.phase("MapVote")
+local byTeam = {}
+for _, player in ipairs(roster) do
+	byTeam[player.Team] = (byTeam[player.Team] or 0) + 1
+end
+assert(byTeam[roster[1].Team] == 5 and byTeam[roster[6].Team] == 5 and roster[1].Team ~= roster[6].Team)
+assert(roster[1].Team == roster[2].Team and roster[2].Team == roster[3].Team)
+assert(roster[4].Team == roster[5].Team and roster[6].Team == roster[9].Team)
+scenario.await("Loading", 7)
+scenario.acknowledge(roster[10])
+scenario.action(roster[10], "Ready", -1)
+scenario.wait(0.4)
+scenario.phase("Loading")
+assert(scenario.state:GetAttribute("ReadyCount") == 9, "wrong-generation client acknowledgement accepted")
+scenario.action(roster[10], "Ready", roster[10].Character:GetAttribute("LoadGeneration"))
+scenario.await("Active", 12)
+
+local returningTeam = roster[3].Team
+scenario.remove(roster[3])
+roster[3] = scenario.add(3, "Loading")
+assert(not scenario.runtime.IsActive(roster[3]), "unloaded player skipped reconnect profile check")
+roster[3]:SetAttribute("ProfileStatus", "Ready")
+scenario.wait(0.05)
+assert(scenario.runtime.IsActive(roster[3]) and roster[3].Team == returningTeam, "reserved reconnect did not restore team")
+
+local backfilledTeam = roster[8].Team
+scenario.remove(roster[8])
+scenario.remove(roster[9])
+local backfillA, backfillB = scenario.add(11), scenario.add(12)
+scenario.group({ backfillA, backfillB })
+scenario.action(backfillA, "Queue", "Standard")
+scenario.wait(1)
+assert(not scenario.runtime.IsActive(backfillA), "backfilled into reserved slot")
+scenario.wait(1.25)
+assert(scenario.runtime.IsActive(backfillA) and scenario.runtime.IsActive(backfillB) and backfillA.Team == backfilledTeam
+	and backfillB.Team == backfilledTeam, "same-server party backfill failed")
+assert(scenario.state:GetAttribute("QueueStandard") == 0)
+
+local attacker, victim = roster[1], roster[6]
+local beforeDeath = #victim.spawns
+scenario.die(victim)
+assert(victim:GetAttribute("RespawnAt") > 0 and victim:GetAttribute("Deaths") == 1, "active death did not schedule respawn")
+scenario.wait(2.9)
+assert(#victim.spawns == beforeDeath, "respawn happened before three seconds")
+scenario.wait(0.15)
+assert(#victim.spawns == beforeDeath + 1 and victim.Character.humanoid.Health == 100, "respawn did not restore Standard health")
+
+for _ = 1, 6 do
+	scenario.runtime.OnElimination(attacker, victim, "weapon.ar.01")
+end
+assert(scenario.state:GetAttribute(attacker.Team.Name) == 5, "score exceeded the kill limit")
+scenario.wait(0.25)
+scenario.phase("Results")
+assert(#scenario.awards == 10 and attacker:GetAttribute("LastMatchRewardStatus") == "Awarded")
+scenario.wait(1.2)
+scenario.phase("Waiting")
+for _, player in ipairs(scenario.players) do
+	assert(player.Team == nil and not player:GetAttribute("InMatch"), "results did not restore lobby")
+end
+
+local packing = newRuntime()
+local packed = {}
+for id = 1, 10 do
+	packed[id] = packing.add(id)
+end
+packing.group({ packed[1], packed[2], packed[3], packed[4] })
+packing.group({ packed[5], packed[6], packed[7], packed[8] })
+packing.group({ packed[9], packed[10] })
+for _, id in ipairs({ 1, 5, 9 }) do
+	packing.action(packed[id], "Queue", "Standard")
+end
+packing.wait(0.3)
+packing.phase("Waiting")
+assert(packing.state:GetAttribute("QueueStandard") == 10, "ten players with split required were assigned")
+packed[11], packed[12] = packing.add(11), packing.add(12)
+packing.action(packed[11], "Queue", "Standard")
+packing.action(packed[12], "Queue", "Standard")
+packing.await("MapVote", 5)
+assert(packing.state:GetAttribute("QueueStandard") == 2 and not packed[9]:GetAttribute("InMatch"), "incompatible party was allocated")
+packing.remove(packed[11])
+packing.await("Waiting", 5)
+assert(packing.state:GetAttribute("QueueStandard") == 11, "vote cancellation lost queued players")
+
+local timeout = newRuntime()
+local timedOut = {}
+for id = 1, 10 do
+	timedOut[id] = timeout.add(id)
+end
+timeout.group({ timedOut[1], timedOut[2] })
+for id, participant in ipairs(timedOut) do
+	if id ~= 2 then
+		timeout.action(participant, "Queue", "Standard")
+	end
+end
+timeout.await("Loading", 10)
+timeout.acknowledge(timedOut[2])
+timeout.await("Waiting", 35)
+assert(timeout.state:GetAttribute("QueueStandard") == 8, "loading failure did not requeue the ready players")
+assert(timedOut[1]:GetAttribute("QueueMode") == "" and timedOut[2]:GetAttribute("QueueMode") == "",
+	"loading failure split the party or immediately retried its failed client")
+assert(timedOut[1]:GetAttribute("QueueNotice") and timedOut[2]:GetAttribute("QueueNotice"))
+
+local hardcore = newRuntime()
+for id = 1, 10 do
+	hardcore.action(hardcore.add(id), "Queue", "Hardcore")
+end
+hardcore.await("Loading", 10)
+hardcore.acknowledge()
+hardcore.await("Active", 10)
+local checkedPlayer = hardcore.players[1]
+assert(checkedPlayer.Character.humanoid.Health == 30 and hardcore.runtime.GetMode(checkedPlayer) == "Hardcore")
+local teammate
+for _, candidate in ipairs(hardcore.players) do
+	if candidate ~= checkedPlayer and candidate.Team == checkedPlayer.Team then
+		teammate = candidate
+		break
+	end
+end
+assert(teammate and not hardcore.runtime.CanDamage(checkedPlayer, teammate), "spawn protection missing")
+hardcore.wait(1.1)
+assert(hardcore.runtime.CanDamage(checkedPlayer, teammate), "Hardcore friendly fire is disabled")
+hardcore.wait(19.1)
+hardcore.phase("Results")
+assert(hardcore.state:GetAttribute("Winner") == "Draw" and #hardcore.awards == 10, "timeout did not record a draw")
+
+local side = newRuntime()
+local player = side.add(21)
+side.action(player, "Queue", "Hardcore")
+side.wait(0.2)
+side.action(player, "Range")
+assert(player:GetAttribute("InRange") and side.state:GetAttribute("QueueHardcore") == 0 and player.Character.root.Position.range)
+side.wait(0.2)
+side.action(player, "ExitRange")
+assert(not player:GetAttribute("InRange") and not player.Character.root.Position.range)
+side.wait(0.2)
+side.action(player, "CampaignStart", "M01", "Operator")
+assert(side.runtime.GetMode(player) == "Campaign" and player.Character.root.Position.campaign)
+side.wait(0.2)
+side.action(player, "ZombiesStart", "quarantine_zero")
+assert(side.runtime.GetMode(player) == "Campaign", "Zombies replaced an active Campaign")
+side.die(player)
+side.wait(3.05)
+assert(player.campaignRetries == 1 and player.Character.root.Position.campaign, "Campaign death did not restore checkpoint")
+side.action(player, "CampaignLeave")
+assert(side.runtime.GetMode(player) == "Standard" and not player.Character.root.Position.campaign)
+side.wait(0.2)
+side.action(player, "ZombiesStart", "quarantine_zero")
+assert(side.runtime.GetMode(player) == "Zombies" and player.Character.root.Position.zombies)
+local zombieSpawnCount = #player.spawns
+side.die(player)
+side.wait(3.05)
+assert(player.zombiesDied and #player.spawns == zombieSpawnCount, "multiplayer death timer overrode Zombies lifecycle")
+side.action(player, "ZombiesLeave")
+assert(side.runtime.GetMode(player) == "Standard" and not player.Character.root.Position.zombies)
+
+print("Passed Hostile Orders Match.create lifecycle scenarios in a mocked Roblox server")

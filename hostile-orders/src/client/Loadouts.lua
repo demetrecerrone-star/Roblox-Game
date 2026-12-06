@@ -369,7 +369,8 @@ function Loadouts.open(page, context)
 					elseif (record.level or 1) < required then
 						labelText ..= "   •   Weapon level " .. required
 					else
-						labelText ..= string.format("   •   +%d %s / −%d %s", attachment.improvementPoints, attachment.improvement, attachment.tradeOffPoints, attachment.tradeOff)
+						local boost = attachment.capacityBonus > 0 and (math.round(attachment.capacityBonus * 100) .. "%") or attachment.improvementPoints
+						labelText ..= string.format("   •   +%s %s / −%d %s", tostring(boost), attachment.improvement, attachment.tradeOffPoints, attachment.tradeOff)
 					end
 					Presentation.listButton(list, "Attachment" .. index, labelText, function()
 						if context.canEdit and not context.canEdit() then
@@ -436,9 +437,13 @@ function Loadouts.open(page, context)
 			end, index)
 			challengeButton.TextSize = 13
 		end
+		button("Operators", "OPERATORS", 0, 184, 250, 46, function()
+			screen = "Operators"
+			render()
+		end)
 		local prestigeButton
 		if profile.playerRank >= progression.MaximumRank and profile.prestige < progression.MaximumPrestige then
-			prestigeButton = button("Prestige", "PRESTIGE…", 0, 193, 250, 48, function()
+			prestigeButton = button("Prestige", "PRESTIGE…", 261, 184, 140, 46, function()
 				screen = "Prestige"
 				render()
 			end)
@@ -447,6 +452,30 @@ function Loadouts.open(page, context)
 			request("get")
 		end)
 		return prestigeButton or refresh
+	end
+
+	local function drawOperators()
+		local selected = profile.selectedOperatorsByFaction or {}
+		local factions = {
+			{ id = "faction.rookwell", name = "ROOKWELL DEFENSE GROUP", members = { "Mason", "Vega", "Bishop", "Hale", "Cross" } },
+			{ id = "faction.harrow", name = "HARROW STRATEGIC SERVICES", members = { "Graves", "Sable", "Slate", "Nyx", "Flint" } },
+		}
+		local first
+		for factionIndex, faction in ipairs(factions) do
+			local x = (factionIndex - 1) * 421
+			label(faction.name, x, 0, 398, 24, 14, Color.Muted, true)
+			for index, name in ipairs(faction.members) do
+				local id = "operator." .. string.lower(name)
+				local title = name .. (selected[faction.id] == id and "   •   Selected" or "")
+				local item = button("Operator" .. name, title, x, 31 + (index - 1) * 48, 403, 42, function()
+					request("selectOperator", faction.id, id, function()
+						setStatus("Operator selected for future spawns.")
+					end)
+				end)
+				first = first or item
+			end
+		end
+		return first
 	end
 
 	local function drawConfirmation()
@@ -490,6 +519,8 @@ function Loadouts.open(page, context)
 		local first
 		if screen == "Home" then
 			first = page == "Barracks" and drawBarracks() or drawHome()
+		elseif screen == "Operators" then
+			first = drawOperators()
 		elseif screen == "Edit" then
 			first = drawEdit()
 		elseif screen == "Pick" then
@@ -521,7 +552,7 @@ function Loadouts.open(page, context)
 			return
 		elseif screen == "AttachmentCategory" then
 			screen = "Gunsmith"
-		elseif screen == "Edit" or screen == "Prestige" then
+		elseif screen == "Edit" or screen == "Prestige" or screen == "Operators" then
 			screen = "Home"
 		elseif screen == "CopyConfirm" then
 			screen = "Copy"

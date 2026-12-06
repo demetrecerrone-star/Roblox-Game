@@ -1,0 +1,134 @@
+local fixture = require('./geometry_fixture')
+local roblox = require('@lune/roblox')
+local Vector3 = setmetatable({
+	xAxis = roblox.Vector3.new(1, 0, 0),
+	yAxis = roblox.Vector3.new(0, 1, 0),
+	zAxis = roblox.Vector3.new(0, 0, 1),
+}, {__index = roblox.Vector3})
+local workspace = fixture.newInstance('Workspace')
+workspace.Now = 100
+
+local loadModule = fixture.serverModuleLoader(workspace, {
+	Vector3 = Vector3,
+	Instance = {new = fixture.newInstance},
+	Random = {new = function()
+		return {NextNumber = function(_, low, high) return (low + high) / 2 end}
+	end},
+	RaycastParams = {new = function() return {} end},
+	OverlapParams = {new = function() return {} end},
+})
+local service = loadModule('MapService')
+local layouts = loadModule('MapLayouts')
+local directionOffsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+
+local function cellKey(x, z)
+	return x * 1000 + z
+end
+
+local function covered(bounds, x, z)
+	for _, extent in bounds do
+		if x >= extent[1] and x <= extent[2] and z >= extent[3] and z <= extent[4] then
+			return true
+		end
+	end
+	return false
+end
+
+local function reachGround(map, width, depth, spawnPoints)
+	local groundParts, bodyParts = {}, {}
+	for _, part in fixture.parts(map) do
+		if not part.CanCollide then
+			continue
+		end
+		local frame, half = part.CFrame, part.Size / 2
+		local x, y, z = frame.Position.X, frame.Position.Y, frame.Position.Z
+		local dx = fixture.projection(frame, half, 'X')
+		local dy = fixture.projection(frame, half, 'Y')
+		local dz = fixture.projection(frame, half, 'Z')
+		if y + dy >= -0.1 and y + dy <= 0.35 then
+			table.insert(groundParts, {x - dx, x + dx, z - dz, z + dz})
+		end
+		if y + dy > 0.35 and y - dy < 5.65 then
+			table.insert(bodyParts, {x - dx - 1.5, x + dx + 1.5, z - dz - 1.5, z + dz + 1.5})
+		end
+	end
+	local walkable = {}
+	local step = 4
+	for column = math.ceil((-width / 2 + 3) / step), math.floor((width / 2 - 3) / step) do
+		for row = math.ceil((-depth / 2 + 3) / step), math.floor((depth / 2 - 3) / step) do
+			local x, z = column * step, row * step
+			if covered(groundParts, x, z) and not covered(bodyParts, x, z) then
+				walkable[cellKey(column, row)] = true
+			end
+		end
+	end
+	local start = spawnPoints[1]
+	local queue = {{math.round(start.X / step), math.round(start.Z / step)}}
+	local startKey = cellKey(queue[1][1], queue[1][2])
+	assert(walkable[startKey], 'Starting spawn has no ground-level approach')
+	local reached = {[startKey] = true}
+	local nextIndex = 1
+	while nextIndex <= #queue do
+		local point = queue[nextIndex]
+		nextIndex += 1
+		for _, offset in directionOffsets do
+			local x, z = point[1] + offset[1], point[2] + offset[2]
+			local key = cellKey(x, z)
+			if walkable[key] and not reached[key] then
+				reached[key] = true
+				table.insert(queue, {x, z})
+			end
+		end
+	end
+	for _, point in spawnPoints do
+		assert(reached[cellKey(math.round(point.X / step), math.round(point.Z / step))],
+			string.format('%s isolated spawn at %s', map.Attributes.DisplayName, tostring(point)))
+	end
+	return #queue
+end
+
+assert(#service.Catalog == 5)
+assert(service.GetSpawn({}, {}) == nil)
+assert(service.Build('invalid') == nil)
+local lobby = service.BuildLobby()
+assert(lobby == service.BuildLobby())
+local lobbySpawns, lobbyPlayers = {}, {}
+for index = 1, 24 do
+	local player = {Parent = workspace}
+	lobbyPlayers[index] = player
+	local position = service.GetLobbySpawn(player).Position
+	assert(position.Z >= 650 and position.Z < 690)
+	assert(not service.IsInBounds(position))
+	assert(not lobbySpawns[tostring(position)], 'Repeated lobby slot with room remaining')
+	lobbySpawns[tostring(position)] = true
+end
+for index, record in service.Catalog do
+	local map = assert(service.Build(record.Id), record.Id)
+	assert(map.Attributes.SpawnCandidateCount == 24 and map.Attributes.ZoneCount == 6)
+	assert(map == service.Build(record.Id))
+	local layout = layouts.All[index]
+	assert(not service.IsInBounds(Vector3.new(layout.Width, 0, 0)))
+	assert(service.IsInBounds(Vector3.new(0, 3, 0)))
+	assert(service.IsInBounds(Vector3.new(0, -12, 85)) == (record.Id == 'whiteout'))
+	local locations, spawnPoints = {}, {}
+	for _ = 1, 24 do
+		local point = service.GetSpawn({}, {}).Position
+		assert(not locations[tostring(point)], 'Repeated map spawn with unused slots available')
+		locations[tostring(point)] = true
+		table.insert(spawnPoints, point)
+	end
+	local parts = fixture.parts(map)
+	local wallRuns = 0
+	for _, part in parts do
+		if part.Attributes.HostileOrdersWallRun then
+			wallRuns += 1
+		end
+	end
+	assert(wallRuns > 0, 'Map has no wall-run surfaces')
+	local reachableCellCount = reachGround(map, layout.Width, layout.Depth, spawnPoints)
+	print(string.format('%s: %d parts, %d clear connected spawns, %d reachable ground cells',
+		record.Name, #parts, #spawnPoints, reachableCellCount))
+	service.Destroy()
+	assert(map.Destroyed and not lobby.Destroyed)
+	workspace.Now += 20
+end

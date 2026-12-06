@@ -2,6 +2,7 @@ name: Hostile Orders private playtest
 
 on:
   push:
+    branches: [hostile-orders]
     tags:
       - 'hostile-orders-save-*'
       - 'hostile-orders-playtest-*'
@@ -15,7 +16,10 @@ concurrency:
 
 jobs:
   destination:
-    if: github.repository == 'demetrecerrone-star/Roblox-Game' && !github.event.deleted
+    if: >-
+      github.repository == 'demetrecerrone-star/Roblox-Game' && !github.event.deleted &&
+      (github.ref_type == 'tag' || github.event.head_commit.message == 'Save a private Hostile Orders revision' ||
+      github.event.head_commit.message == 'Publish the private Hostile Orders playtest')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -28,9 +32,19 @@ jobs:
       - name: Check the tagged commit and select the requested release mode
         id: tag
         shell: bash
+        env:
+          DEPLOY_REQUEST: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
           git merge-base --is-ancestor HEAD refs/remotes/origin/hostile-orders
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            case "$DEPLOY_REQUEST" in
+              'Save a private Hostile Orders revision') echo 'mode=save' >> "$GITHUB_OUTPUT" ;;
+              'Publish the private Hostile Orders playtest') echo 'mode=publish' >> "$GITHUB_OUTPUT" ;;
+              *) exit 1 ;;
+            esac
+            exit 0
+          fi
           case "$GITHUB_REF_NAME" in
             hostile-orders-save-?*) echo 'mode=save' >> "$GITHUB_OUTPUT" ;;
             hostile-orders-playtest-?*) echo 'mode=publish' >> "$GITHUB_OUTPUT" ;;

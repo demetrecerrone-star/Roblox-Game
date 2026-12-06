@@ -53,6 +53,12 @@ local function finish(session, result)
 	session.revives = {}
 end
 
+function Session.abandon(session)
+	if session.phase ~= "Ended" then
+		finish(session, "Defeat")
+	end
+end
+
 local function prepare(session, time)
 	session.phase = "Preparation"
 	session.phaseEndsAt = time + Catalog.PreparationSeconds

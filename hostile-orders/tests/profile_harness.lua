@@ -37,7 +37,7 @@ local game = {
 	BindToClose = function() end,
 }
 local function server()
-	local chunk = assert(loadstring(profileModule))
+	local chunk = assert(loadstring(serviceSource))
 	local deferred = {}
 	local env = {
 		game = game,

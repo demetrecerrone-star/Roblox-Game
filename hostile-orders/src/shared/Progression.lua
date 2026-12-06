@@ -355,11 +355,15 @@ function Progression.awardMatch(profile, matchId, awards, now)
 
 	local weaponXP = {}
 	if type(awards.weapons) == "table" then
-		for id, weaponEvents in pairs(awards.weapons) do
-			local weapon = Arsenal.getWeapon(id)
-			if weapon and type(weaponEvents) == "table" then
-				local kills = count(weaponEvents.kills, totals.kills)
-				local assists = count(weaponEvents.assists, totals.assists)
+		local killsRemaining, assistsRemaining = totals.kills, totals.assists
+		for _, weapon in ipairs(Arsenal.Weapons) do
+			local id = weapon.id
+			local weaponEvents = awards.weapons[id]
+			if type(weaponEvents) == "table" then
+				local kills = count(weaponEvents.kills, killsRemaining)
+				local assists = count(weaponEvents.assists, assistsRemaining)
+				killsRemaining -= kills
+				assistsRemaining -= assists
 				local used = weaponEvents.used or kills + assists > 0
 				local xp = kills * 100 + assists * 50 + (completed and used and 100 or 0)
 				if xp > 0 then

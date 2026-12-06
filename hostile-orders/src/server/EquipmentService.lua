@@ -252,9 +252,13 @@ function EquipmentService.Create(context, damage, getActor)
 						if not sourceActive(actor) or not haze.Parent then
 							break
 						end
+						local at = Workspace:GetServerTimeNow()
 						targets(actor, position, 9, function(target)
-							if pulse < 6 or not target.character:GetAttribute("perk.resilience") then
-								damage(actor, target, 12.5, id)
+							local duration = target.character:GetAttribute("perk.resilience") and 2.25 or 3
+							local exposure = math.clamp(duration - (pulse - 1) * 0.5, 0, 0.5)
+							if exposure > 0 and at - (target.lastIncendiaryAt or -math.huge) >= 0.48 then
+								target.lastIncendiaryAt = at
+								damage(actor, target, 25 * exposure, id)
 							end
 						end)
 						task.wait(0.5)

@@ -85,7 +85,11 @@ local function updateState(state, now)
 	local movement = state.traversal
 	local speed = 16
 	local offset = 0
-	if movement == "Slide" then
+	if state.player:GetAttribute("ZombiesState") == "Downed" then
+		movement = "Downed"
+		speed = 5
+		offset = -1.15
+	elseif movement == "Slide" then
 		speed = 0
 		offset = -0.65
 	elseif movement == "WallRun" or movement == "Vault" or movement == "Mantle" then
@@ -265,6 +269,7 @@ function MovementService.Start(context)
 			attachment.Name = "MovementAttachment"
 			attachment.Parent = root
 			local state = {
+				player = player,
 				character = character,
 				humanoid = humanoid,
 				root = root,

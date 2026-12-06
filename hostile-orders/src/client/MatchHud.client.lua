@@ -7,6 +7,9 @@ local UserInputService = game:GetService("UserInputService")
 local Presentation = require(script.Parent.Presentation)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
+local SideModes = require(script.Parent.SideModes)
+local PartyPanel = require(script.Parent.PartyPanel)
+local MapPreview = require(script.Parent.MapPreview)
 local Color = Presentation.Color
 
 local player = Players.LocalPlayer
@@ -41,6 +44,7 @@ gui.Parent = playerGui
 
 local full = Presentation.frame(gui, "Screen", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
 local matchHud = Presentation.frame(full, "MatchHud", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
+local updateSideHud, sidePrimary = SideModes.mountHud(matchHud, player, lobby)
 local touchLayer = Presentation.frame(matchHud, "TouchActions", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
 touchLayer.Visible = false
 
@@ -96,6 +100,30 @@ respawnTitle.TextXAlignment = Enum.TextXAlignment.Center
 local respawnDetail = Presentation.label(respawn, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 25), 14, Color.Muted)
 respawnDetail.TextXAlignment = Enum.TextXAlignment.Center
 
+local recentEliminations = {}
+local feed = {}
+for index = 1, 3 do
+	local row = Presentation.label(matchHud, "", UDim2.new(1, -254, 0, 61 + (index - 1) * 18), UDim2.fromOffset(240, 18), 12, Color.Muted, true)
+	row.TextXAlignment = Enum.TextXAlignment.Right
+	row.Visible = false
+	feed[index] = row
+end
+state:GetAttributeChangedSignal("FeedSequence"):Connect(function()
+	task.defer(function()
+		if player:GetAttribute("InMatch") ~= true or state:GetAttribute("Phase") ~= "Active" or state:GetAttribute("Mode") == "Hardcore" then
+			return
+		end
+		local attacker = state:GetAttribute("FeedAttacker")
+		local victim = state:GetAttribute("FeedVictim")
+		if type(attacker) == "string" and attacker ~= "" and type(victim) == "string" and victim ~= "" then
+			table.insert(recentEliminations, 1, { label = attacker .. "  ›  " .. victim, untilAt = os.clock() + 4.5 })
+			if #recentEliminations > #feed then
+				table.remove(recentEliminations)
+			end
+		end
+	end)
+end)
+
 local matchNotice = Presentation.label(matchHud, "", UDim2.new(0.5, -200, 0, 63), UDim2.fromOffset(400, 22), 13, Color.Text, true)
 matchNotice.TextXAlignment = Enum.TextXAlignment.Center
 local flash = Presentation.frame(matchHud, "FlashEffect", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Text, 0.8)
@@ -118,6 +146,8 @@ local overlay
 local previousPhase
 local previousInMatch
 local previousInRange
+local previousActivity
+local previousInterlude
 local renderedPage
 local preferredButton
 local updatePanel
@@ -228,7 +258,7 @@ local function buildLobby()
 	local rank = label("", 640, 30, 208, 30, 15, Color.Accent, true)
 	rank.TextXAlignment = Enum.TextXAlignment.Right
 	local queueStatus = label("", 24, 319, 824, 25, 16, Color.Accent, true)
-	local selectedClass = label("", 24, 346, 568, 25, 14, Color.Muted)
+	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
 	local joinButtons = {}
 	local playlists = {
 		{ "Standard", "100 health, regeneration, full HUD", "Friendly fire off" },
@@ -248,12 +278,18 @@ local function buildLobby()
 			if player:GetAttribute("QueueMode") == mode then
 				lobby:FireServer("Leave")
 			else
-				lobby:FireServer("Queue", mode)
+				local leader = player:GetAttribute("PartyLeader") or 0
+				if leader == 0 or leader == player.UserId then
+					lobby:FireServer("Queue", mode)
+				end
 			end
 		end)
 	end
 	preferredButton = joinButtons[1]
 
+	local partyButton = menuButton("Party", "PARTY", 472, 340, 165, 40, function()
+		navigate("Party")
+	end)
 	local rangeButton = menuButton("FiringRange", "FIRING RANGE", 648, 340, 200, 40, function()
 		lobby:FireServer("Range")
 	end)
@@ -282,22 +318,45 @@ local function buildLobby()
 		local queued = queue and queue ~= ""
 		queueStatus.Text = queued and (queue .. " queue  •  Waiting for a full 5v5 match") or "Select a playlist to queue"
 		rangeButton.Visible = not queued
+		local leader = player:GetAttribute("PartyLeader") or 0
+		local isPartyMember = leader ~= 0 and leader ~= player.UserId
+		local partySize = player:GetAttribute("PartySize") or 1
+		partyButton.Text = (player:GetAttribute("PartyInviteFrom") or 0) ~= 0 and "PARTY INVITE" or ("PARTY  " .. partySize .. "/5")
+		for _, attribute in ipairs({ "QueueNotice", "LobbyNotice", "PartyNotice" }) do
+			local notice = player:GetAttribute(attribute)
+			if type(notice) == "string" and notice ~= "" then
+				queueStatus.Text = notice
+				break
+			end
+		end
 		for index, playlist in ipairs(playlists) do
 			local mode = playlist[1]
 			local count = state:GetAttribute("Queue" .. mode) or 0
 			joinButtons[index].Text = queue == mode and ("CANCEL QUEUE  •  " .. count .. " WAITING")
-				or ("QUEUE " .. string.upper(mode) .. "  •  " .. count .. " WAITING")
+				or (isPartyMember and "PARTY LEADER QUEUES" or ("QUEUE " .. string.upper(mode) .. "  •  " .. count .. " WAITING"))
 		end
 	end
+end
+
+local function buildParty()
+	header("PARTY", "Queue together with up to four other players.", function()
+		navigate(nil)
+	end)
+	preferredButton, updatePanel = PartyPanel.open(panelBody, player, lobby)
+	preferredButton = preferredButton or panelBody:FindFirstChild("Back")
 end
 
 local function buildVote()
 	header("VOTE FOR A MAP", "")
 	local detail = label("", 24, 59, 706, 27, 16, Color.Muted)
 	local options = {}
+	local thumbnails = {}
 	for index = 1, 3 do
 		local x = 24 + (index - 1) * 280
-		local option = menuButton("Map" .. index, "", x, 130, 264, 132, function()
+		local thumbnail = Presentation.frame(panelBody, "Thumbnail" .. index, UDim2.fromOffset(x, 118), UDim2.fromOffset(264, 131), Color.Surface)
+		Presentation.stroke(thumbnail)
+		thumbnails[index] = thumbnail
+		local option = menuButton("Map" .. index, "", x, 253, 264, 83, function()
 			local id = state:GetAttribute("Vote" .. index)
 			if mapNames[id] then
 				lobby:FireServer("Vote", id)
@@ -317,12 +376,26 @@ local function buildVote()
 		for index, option in ipairs(options) do
 			local mapId = state:GetAttribute("Vote" .. index)
 			option.Visible = mapNames[mapId] ~= nil
+			thumbnails[index].Visible = option.Visible
+			MapPreview.mount(thumbnails[index], mapId)
 			if option.Visible then
 				local votes = state:GetAttribute("VoteCount" .. index) or 0
 				local suffix = voteMap == mapId and " • Selected" or ""
 				option.Text = string.format("%s\n%d %s%s", mapNames[mapId], votes, votes == 1 and "vote" or "votes", suffix)
 			end
 		end
+	end
+end
+
+local function buildLoading()
+	header("LOADING MAP", "")
+	local map = label("", 24, 124, 824, 70, 46, Color.Text, true)
+	local readiness = label("", 24, 222, 824, 36, 21, Color.Accent, true)
+	local timer = label("", 24, 270, 824, 30, 16, Color.Muted)
+	updatePanel = function()
+		map.Text = state:GetAttribute("Map") or "Multiplayer"
+		readiness.Text = string.format("%d / 10 players ready", state:GetAttribute("ReadyCount") or 0)
+		timer.Text = "Loading time remaining  •  " .. timeText(state:GetAttribute("Remaining"))
 	end
 end
 
@@ -433,21 +506,28 @@ end
 
 local function buildPause()
 	local practicing = inRange()
-	header(practicing and "FIRING RANGE" or "MATCH MENU", practicing and "Practice sessions award no XP." or "The match continues while this menu is open.", function()
+	local activity = SideModes.active(player)
+	local title = practicing and "FIRING RANGE" or (activity and string.upper(activity) or "MATCH MENU")
+	local detail = practicing and "Practice sessions award no XP." or "The session continues while this menu is open."
+	header(title, detail, function()
 		navigate(nil)
 	end)
 	preferredButton = menuButton("Resume", "RESUME", 24, 128, 332, 56, function()
 		navigate(nil)
 	end)
-	menuButton("ChangeClass", "CHANGE CLASS", 24, 197, 332, 56, function()
-		navigate("Loadouts")
-	end)
+	if not activity then
+		menuButton("ChangeClass", "CHANGE CLASS", 24, 197, 332, 56, function()
+			navigate("Loadouts")
+		end)
+	end
 	menuButton("MatchSettings", "SETTINGS", 24, 266, 332, 56, function()
 		navigate("Settings")
 	end)
-	menuButton(practicing and "ExitRange" or "Scoreboard", practicing and "EXIT FIRING RANGE" or "SCOREBOARD", 24, 335, 332, 56, function()
-		if practicing then
-			lobby:FireServer("ExitRange")
+	local exitAction = practicing and "ExitRange" or (activity and activity .. "Leave")
+	local caption = practicing and "EXIT FIRING RANGE" or (activity and "RETURN TO LOBBY" or "SCOREBOARD")
+	menuButton(exitAction or "Scoreboard", caption, 24, 335, 332, 56, function()
+		if exitAction then
+			lobby:FireServer(exitAction)
 		else
 			navigate("Scoreboard")
 		end
@@ -456,7 +536,7 @@ end
 
 local function buildSettings()
 	header("SETTINGS", "These settings apply for this session.", function()
-		navigate((inMatch() or inRange()) and "Pause" or nil)
+		navigate((inMatch() or inRange() or SideModes.active(player)) and "Pause" or nil)
 	end)
 	label("Field of view", 24, 128, 330, 48, 20, Color.Text, true)
 	label("Menu text size", 24, 207, 330, 48, 20, Color.Text, true)
@@ -486,14 +566,64 @@ local function buildSettings()
 end
 
 local function buildModes()
-	header("GAME MODES", "Multiplayer is available in this build.", function()
+	header("GAME MODES", "", function()
 		navigate(nil)
 	end)
-	label("Zombies", 24, 127, 440, 42, 24, Color.Text, true)
-	label("In development", 24, 172, 680, 25, 15, Color.Muted)
-	label("Campaign", 24, 233, 440, 42, 24, Color.Text, true)
-	label("In development", 24, 278, 680, 25, 15, Color.Muted)
 	preferredButton = panelBody:FindFirstChild("Back")
+	local modeButtons = {}
+	local descriptions = {}
+	for index, mode in ipairs({ "Zombies", "Campaign" }) do
+		local y = 120 + (index - 1) * 135
+		label(mode, 24, y, 400, 42, 24, Color.Text, true)
+		descriptions[index] = label("", 24, y + 46, 485, 30, 15, Color.Muted)
+		modeButtons[index] = menuButton(mode .. "Menu", "OPEN PREVIEW", 566, y + 13, 261, 52, function()
+			if state:GetAttribute(mode .. "Available") == true then
+				navigate(mode .. "Menu")
+			end
+		end)
+	end
+	updatePanel = function()
+		local queued = (player:GetAttribute("QueueMode") or "") ~= ""
+		for index, mode in ipairs({ "Zombies", "Campaign" }) do
+			local available = state:GetAttribute(mode .. "Available") == true
+			descriptions[index].Text = available and (queued and "Leave your multiplayer queue to open this preview." or "Solo graybox preview") or "In development"
+			modeButtons[index].Visible = available and not queued
+		end
+	end
+end
+
+local function sideContext()
+	return { panel = panelBody, shared = shared, player = player, lobby = lobby, navigate = navigate }
+end
+
+local function buildZombies()
+	header("ZOMBIES", "SOLO SURVIVAL PREVIEW", function()
+		navigate("Modes")
+	end)
+	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
+end
+
+local function buildCampaign()
+	header("CAMPAIGN", "SOLO STORY PREVIEW", function()
+		navigate("Modes")
+	end)
+	preferredButton, updatePanel = SideModes.campaignMenu(sideContext(), player:GetAttribute("CampaignDifficulty"))
+end
+
+local function buildEvidence()
+	header("EVIDENCE ARCHIVE", "CAMPAIGN", function()
+		navigate("CampaignMenu")
+	end)
+	preferredButton = SideModes.evidenceMenu(sideContext())
+end
+
+local function buildInterlude(activity, interlude)
+	local title = interlude
+	if activity == "Campaign" then
+		title = player:GetAttribute("CampaignTitle") or "Campaign"
+	end
+	header(title, activity == "Zombies" and "ZOMBIES SURVIVAL" or "CAMPAIGN")
+	preferredButton, updatePanel = SideModes.buildInterlude(sideContext(), activity, interlude)
 end
 
 local function buildCredits()
@@ -507,8 +637,12 @@ end
 local function panelAction(action)
 	if action == "Back" then
 		if overlay then
-			if overlay == "Settings" and (inMatch() or inRange()) then
+			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
+			elseif overlay == "Evidence" then
+				navigate("CampaignMenu")
+			elseif overlay == "ZombiesMenu" or overlay == "CampaignMenu" then
+				navigate("Modes")
 			elseif loadoutEditor and loadoutEditor.back and (overlay == "Loadouts" or overlay == "Barracks") then
 				loadoutEditor.back()
 			else
@@ -518,14 +652,18 @@ local function panelAction(action)
 		end
 		return false
 	end
-	if inRange() then
-		if action == "Pause" then
+	local activity = SideModes.active(player)
+	if activity and action == "Primary" and not overlay then
+		return sidePrimary()
+	end
+	if inRange() or activity then
+		if action == "Pause" and not SideModes.interlude(player, activity) then
 			navigate(if overlay == "Pause" then nil else "Pause")
 			return true
 		end
 		return false
 	end
-	if not inMatch() then
+	if not inMatch() or action == "Primary" then
 		return false
 	end
 	local phase = state:GetAttribute("Phase")
@@ -557,13 +695,18 @@ pauseButton.TextSize = 12
 local builders = {
 	Title = buildTitle,
 	Lobby = buildLobby,
+	Party = buildParty,
 	MapVote = buildVote,
+	Loading = buildLoading,
 	Countdown = buildCountdown,
 	Results = buildResults,
 	Scoreboard = buildScoreboard,
 	Pause = buildPause,
 	Settings = buildSettings,
 	Modes = buildModes,
+	ZombiesMenu = buildZombies,
+	CampaignMenu = buildCampaign,
+	Evidence = buildEvidence,
 	Credits = buildCredits,
 }
 
@@ -597,14 +740,17 @@ local function buildLoadouts(page)
 	updatePanel = editor.refresh
 end
 
-local function phasePage(phase, joined)
+local function phasePage(phase, joined, activity, interlude)
+	if activity and interlude then
+		return "SideInterlude"
+	end
 	if overlay then
 		return overlay
 	end
-	if joined and (phase == "MapVote" or phase == "Countdown" or phase == "Results") then
+	if joined and (phase == "MapVote" or phase == "Loading" or phase == "Countdown" or phase == "Results") then
 		return phase
 	end
-	if inRange() or (joined and phase == "Active") then
+	if activity or inRange() or (joined and phase == "Active") then
 		return nil
 	end
 	return opened and "Lobby" or "Title"
@@ -651,20 +797,24 @@ local function updateMinimap(show)
 	end
 end
 
-local function updateMatchHud(phase, joined, modalPage)
+local function updateMatchHud(phase, joined, modalPage, activity)
 	local practicing = inRange()
-	matchHud.Visible = (practicing or (joined and phase == "Active")) and modalPage == nil
-	if gui:GetAttribute("GameplayVisible") ~= matchHud.Visible then
-		gui:SetAttribute("GameplayVisible", matchHud.Visible)
+	matchHud.Visible = (activity ~= nil or practicing or (joined and phase == "Active")) and modalPage == nil
+	local showCombatHud = matchHud.Visible and (not activity or SideModes.canControl(player))
+	if gui:GetAttribute("GameplayVisible") ~= showCombatHud then
+		gui:SetAttribute("GameplayVisible", showCombatHud)
 	end
-	aimOverlay.Enabled = matchHud.Visible
+	aimOverlay.Enabled = showCombatHud
 	if not matchHud.Visible then
+		if not joined or phase ~= "Active" then
+			table.clear(recentEliminations)
+		end
 		return
 	end
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local alive = humanoid and humanoid.Health > 0
-	local hardcore = not practicing and state:GetAttribute("Mode") == "Hardcore"
+	local hardcore = not activity and not practicing and state:GetAttribute("Mode") == "Hardcore"
 	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
 	if character ~= lastCharacter then
 		lastCharacter = character
@@ -673,18 +823,46 @@ local function updateMatchHud(phase, joined, modalPage)
 		characterDeathAt = nil
 	end
 
-	score.Text = practicing and "FIRING RANGE   •   NO XP" or string.format("RW  %02d      %s      %02d  HS", state:GetAttribute("Rookwell") or 0, timeText(state:GetAttribute("Remaining")), state:GetAttribute("Harrow") or 0)
-	local status = player:GetAttribute("MatchNotice")
-	matchNotice.Text = type(status) == "string" and status or ""
+	if activity == "Zombies" then
+		score.Text = string.format("ROUND %d   •   %d CREDITS", player:GetAttribute("ZombiesRound") or 1, player:GetAttribute("ZombiesCredits") or 0)
+	elseif activity == "Campaign" then
+		score.Text = player:GetAttribute("CampaignTitle") or "CAMPAIGN"
+	elseif practicing then
+		score.Text = "FIRING RANGE   •   NO XP"
+	else
+		score.Text = string.format("RW  %02d      %s      %02d  HS", state:GetAttribute("Rookwell") or 0, timeText(state:GetAttribute("Remaining")), state:GetAttribute("Harrow") or 0)
+	end
+	updateSideHud(activity)
+	local status = not activity and player:GetAttribute("MatchNotice")
+	local time = workspace:GetServerTimeNow()
+	if character and (character:GetAttribute("FlashUntil") or 0) > time then
+		matchNotice.Text = "Disoriented"
+	elseif character and (character:GetAttribute("StunnedUntil") or 0) > time then
+		matchNotice.Text = "Stunned"
+	elseif character and (character:GetAttribute("EquipmentWarningUntil") or 0) > time then
+		matchNotice.Text = "Equipment nearby"
+	elseif type(status) == "string" and status ~= "" then
+		matchNotice.Text = status
+	elseif not practicing and not activity then
+		local faction = player.Team and player.Team.Name
+		matchNotice.Text = faction == "Rookwell" and "Rookwell Defense Group" or (faction == "Harrow" and "Harrow Strategic Services" or "")
+	else
+		matchNotice.Text = ""
+	end
+	for index, row in ipairs(feed) do
+		local entry = recentEliminations[index]
+		row.Visible = joined and not hardcore and entry ~= nil and os.clock() < entry.untilAt
+		row.Text = entry and entry.label or ""
+	end
 	pauseButton.Visible = touch
-	pauseButton.Position = UDim2.new(1, practicing and -79 or -151, 0, 8)
-	updateMinimap(not practicing and not hardcore and alive == true)
+	pauseButton.Position = UDim2.new(1, (practicing or activity) and -79 or -151, 0, 8)
+	updateMinimap(not activity and not practicing and not hardcore and alive == true)
 	health.Position = touch and UDim2.fromOffset(15, mapPanel.Visible and 121 or 68) or UDim2.new(0, 16, 1, -66)
-	scoreboardButton.Visible = touch and not practicing
-	reticle.Visible = alive and not hardcore and not character:GetAttribute("Aiming")
-	health.Visible = alive and not hardcore
-	ammo.Visible = alive and not hardcore
-	respawn.Visible = not alive
+	scoreboardButton.Visible = touch and not practicing and not activity
+	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")
+	health.Visible = showCombatHud and alive and not hardcore
+	ammo.Visible = showCombatHud and alive and not hardcore
+	respawn.Visible = showCombatHud and not alive and not activity
 	if alive then
 		characterDeathAt = nil
 		healthLabel.Text = string.format("HEALTH  %d", math.ceil(humanoid.Health))
@@ -701,7 +879,8 @@ local function updateMatchHud(phase, joined, modalPage)
 		end
 	else
 		characterDeathAt = characterDeathAt or workspace:GetServerTimeNow()
-		local respawnAt = player:GetAttribute("RespawnAt") or characterDeathAt + 3
+		local replicated = player:GetAttribute("RespawnAt")
+		local respawnAt = type(replicated) == "number" and replicated > 0 and replicated or characterDeathAt + 3
 		local remaining = math.max(0, math.ceil(respawnAt - workspace:GetServerTimeNow()))
 		respawnTitle.Text = remaining > 0 and ("Redeploying in " .. remaining) or "Redeploying"
 		local attacker = player:GetAttribute("LastAttacker")
@@ -716,14 +895,19 @@ render = function()
 	local phase = state:GetAttribute("Phase") or "Waiting"
 	local joined = inMatch()
 	local practicing = inRange()
-	if joined ~= previousInMatch or practicing ~= previousInRange or (phase ~= previousPhase and joined and phase ~= "MapVote") then
+	local activity = SideModes.active(player)
+	local interlude = SideModes.interlude(player, activity)
+	local activityChanged = activity ~= previousActivity or interlude ~= previousInterlude
+	if joined ~= previousInMatch or practicing ~= previousInRange or activityChanged or (phase ~= previousPhase and joined and phase ~= "MapVote") then
 		overlay = nil
 	end
 	previousInMatch = joined
 	previousInRange = practicing
 	previousPhase = phase
-	local page = phasePage(phase, joined)
-	if page ~= renderedPage then
+	previousActivity = activity
+	previousInterlude = interlude
+	local page = phasePage(phase, joined, activity, interlude)
+	if page ~= renderedPage or (page == "SideInterlude" and activityChanged) then
 		if loadoutEditor and loadoutEditor.close then
 			loadoutEditor.close()
 		end
@@ -732,10 +916,13 @@ render = function()
 		preferredButton = nil
 		renderedPage = page
 		panelShade.Visible = page ~= nil
+		gui:SetAttribute("MenuVisible", page ~= nil)
 		Presentation.clear(panelBody)
 		if page then
 			if page == "Loadouts" or page == "Barracks" then
 				buildLoadouts(page)
+			elseif page == "SideInterlude" then
+				buildInterlude(activity, interlude)
 			else
 				builders[page]()
 			end
@@ -752,7 +939,10 @@ render = function()
 	if updatePanel then
 		updatePanel()
 	end
-	updateMatchHud(phase, joined, page)
+	if page and UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		focusMenu()
+	end
+	updateMatchHud(phase, joined, page, activity)
 end
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
@@ -786,6 +976,6 @@ end)
 render()
 task.spawn(function()
 	Controls.start(player, remotes, touchLayer, Presentation.touchButton, function()
-		return (inRange() or (inMatch() and state:GetAttribute("Phase") == "Active")) and renderedPage == nil
+		return (SideModes.canControl(player) or inRange() or (inMatch() and state:GetAttribute("Phase") == "Active")) and renderedPage == nil
 	end, panelAction)
 end)

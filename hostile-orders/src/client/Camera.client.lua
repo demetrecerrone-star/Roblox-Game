@@ -11,13 +11,19 @@ playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
 
 local function updateCameraMode()
 	local phase = matchState:GetAttribute("Phase")
-	local playing = player:GetAttribute("InRange") == true
+	local playing = player:GetAttribute("InRange") == true or player:GetAttribute("ZombiesActive") == true
+		or player:GetAttribute("InCampaign") == true or player:GetAttribute("CampaignActive") == true
 		or (player:GetAttribute("InMatch") == true and (phase == "Countdown" or phase == "Active"))
+	playing = playing and hud:GetAttribute("MenuVisible") ~= true
 	player.CameraMode = playing and Enum.CameraMode.LockFirstPerson or Enum.CameraMode.Classic
 end
 
 player:GetAttributeChangedSignal("InMatch"):Connect(updateCameraMode)
 player:GetAttributeChangedSignal("InRange"):Connect(updateCameraMode)
+player:GetAttributeChangedSignal("ZombiesActive"):Connect(updateCameraMode)
+player:GetAttributeChangedSignal("InCampaign"):Connect(updateCameraMode)
+player:GetAttributeChangedSignal("CampaignActive"):Connect(updateCameraMode)
+hud:GetAttributeChangedSignal("MenuVisible"):Connect(updateCameraMode)
 matchState:GetAttributeChangedSignal("Phase"):Connect(updateCameraMode)
 updateCameraMode()
 

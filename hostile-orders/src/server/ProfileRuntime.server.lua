@@ -18,6 +18,11 @@ request.OnServerInvoke = function(player, action, argument, payload)
 	if action == "get" then
 		return ProfileService.snapshot(player)
 	end
+	local match = shared:FindFirstChild("MatchState")
+	local activeMatch = player:GetAttribute("InMatch") and match and match:GetAttribute("Phase") == "Active"
+	if activeMatch and (action == "setLoadout" or action == "resetLoadout" or action == "prestige") then
+		return nil, "Class and Prestige changes are available between matches."
+	end
 	local ok, reason
 	if action == "setLoadout" then
 		ok, reason = ProfileService.setCustomLoadout(player, argument, payload)

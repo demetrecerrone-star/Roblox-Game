@@ -101,6 +101,13 @@ check(record.lifetimeStats.deaths == 3 and record.lifetimeStats.wins == 1, "inco
 check(not Progression.awardMatch(record, "match-a", award, now), "duplicate match credited")
 award.finishedAt = now - 86401
 check(not Progression.awardMatch(record, "match-b", award, now), "expired match credited")
+local secondary = Arsenal.getWeapon("weapon.pistol.01")
+local budgetOK, budget = Progression.awardMatch(record, "shared-kill-budget", {
+	outcome = "loss",
+	kills = 1,
+	weapons = { [primary.id] = { kills = 1 }, [secondary.id] = { kills = 1, used = true } },
+}, now)
+check(budgetOK and budget.weaponXP[primary.id] + budget.weaponXP[secondary.id] == 300, "a kill was credited to two weapons")
 
 local mastery = Progression.reconcile(nil)
 for index = 1, 5 do

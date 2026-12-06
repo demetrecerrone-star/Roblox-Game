@@ -1,0 +1,425 @@
+-- The mock services verify UI routing and input contracts without a Roblox engine or display.
+local fs = require("@lune/fs")
+assert(fs.isDir("src/client"), "Run this test from hostile-orders/")
+local roblox = require("@lune/roblox")
+local service = {}
+local modules = {}
+local buttonActions = {}
+
+local function signal()
+	local callbacks = {}
+	return {
+		Connect = function(_, callback)
+			table.insert(callbacks, callback)
+			return { Disconnect = function() end }
+		end,
+		Fire = function(_, ...)
+			for _, callback in table.clone(callbacks) do
+				callback(...)
+			end
+		end,
+	}
+end
+
+local classes = {
+	Frame = true, TextLabel = true, TextButton = true, TextBox = true, ScrollingFrame = true,
+}
+local functions = {}
+local fakeInstance = {}
+function fakeInstance.new(class)
+	return setmetatable({
+		ClassName = class, Name = class, Children = {}, Attributes = {}, Events = {},
+		Visible = true, AbsoluteSize = roblox.Vector2.new(932, 409),
+	}, {
+		__index = function(self, key)
+			if key == "Parent" then
+				return rawget(self, "ParentNode")
+			end
+			if functions[key] then
+				return functions[key]
+			end
+			local child = functions.FindFirstChild(self, key)
+			if child then
+				return child
+			end
+			local eventNames = {
+				Activated = true, SelectionGained = true, SelectionLost = true, MouseEnter = true, MouseLeave = true,
+				InputBegan = true, InputEnded = true, JumpRequest = true, WindowFocusReleased = true,
+				MenuOpened = true, CharacterRemoving = true, Heartbeat = true, PromptShown = true,
+				PromptHidden = true, FocusLost = true,
+			}
+			if eventNames[key] then
+				self.Events[key] = self.Events[key] or signal()
+				return self.Events[key]
+			end
+			return nil
+		end,
+		__newindex = function(self, key, value)
+			if key == "Parent" then
+				local previous = rawget(self, "ParentNode")
+				if previous then
+					table.remove(previous.Children, table.find(previous.Children, self))
+				end
+				rawset(self, "ParentNode", value)
+				if value then
+					table.insert(value.Children, self)
+				end
+			else
+				rawset(self, key, value)
+			end
+		end,
+	})
+end
+
+function functions:FindFirstChild(name)
+	for _, child in self.Children do
+		if child.Name == name then
+			return child
+		end
+	end
+end
+
+function functions:WaitForChild(name)
+	return self:FindFirstChild(name)
+end
+
+function functions:FindFirstChildOfClass(class)
+	for _, child in self.Children do
+		if child.ClassName == class then
+			return child
+		end
+	end
+end
+
+function functions:GetChildren()
+	return table.clone(self.Children)
+end
+
+function functions:GetDescendants()
+	local result = {}
+	local function visit(node)
+		for _, child in node.Children do
+			table.insert(result, child)
+			visit(child)
+		end
+	end
+	visit(self)
+	return result
+end
+
+function functions:IsA(class)
+	return self.ClassName == class
+		or (class == "GuiObject" and classes[self.ClassName])
+		or (class == "GuiButton" and self.ClassName == "TextButton")
+end
+
+function functions:IsDescendantOf(parent)
+	local node = self.Parent
+	while node do
+		if node == parent then
+			return true
+		end
+		node = node.Parent
+	end
+	return false
+end
+
+function functions:Destroy()
+	for _, child in self:GetChildren() do
+		child:Destroy()
+	end
+	self.Parent = nil
+end
+
+function functions:GetAttribute(name)
+	return self.Attributes[name]
+end
+
+function functions:SetAttribute(name, value)
+	self.Attributes[name] = value
+	if self.Events["attr:" .. name] then
+		self.Events["attr:" .. name]:Fire()
+	end
+end
+
+function functions:GetAttributeChangedSignal(name)
+	local key = "attr:" .. name
+	self.Events[key] = self.Events[key] or signal()
+	return self.Events[key]
+end
+
+function functions:GetPropertyChangedSignal(name)
+	local key = "prop:" .. name
+	self.Events[key] = self.Events[key] or signal()
+	return self.Events[key]
+end
+
+function functions:FireServer(...)
+	self.LastAction = table.pack(...)
+end
+
+function functions:BindActionAtPriority(name, callback)
+	buttonActions[name] = callback
+end
+
+local function create(class, name, parent)
+	local node = fakeInstance.new(class)
+	node.Name = name or class
+	node.Parent = parent
+	return node
+end
+
+for _, name in ipairs({
+	"Players", "GuiService", "ReplicatedStorage", "RunService", "UserInputService",
+	"ContextActionService", "ProximityPromptService",
+}) do
+	service[name] = create(name)
+end
+
+local time = 300
+local world = create("Workspace")
+function world:GetServerTimeNow()
+	return time
+end
+world.CurrentCamera = { CFrame = roblox.CFrame.identity }
+
+local player = create("Player", "SampleUser", service.Players)
+player.UserId = 12
+player.DisplayName = "Sample User"
+local partner = create("Player", "SecondUser", service.Players)
+partner.UserId = 34
+partner.DisplayName = "Second User"
+service.Players.LocalPlayer = player
+function service.Players:GetPlayers()
+	return { player, partner }
+end
+function service.Players:GetPlayerByUserId(id)
+	return id == player.UserId and player or (id == partner.UserId and partner or nil)
+end
+local playerGui = create("PlayerGui", "PlayerGui", player)
+create("Folder", "PlayerScripts", player)
+player.Character = create("Model", "Character", world)
+local humanoid = create("Humanoid", "Humanoid", player.Character)
+humanoid.Health = 100
+humanoid.MaxHealth = 100
+local rootPart = create("Part", "HumanoidRootPart", player.Character)
+rootPart.Position = roblox.Vector3.zero
+player.Character:SetAttribute("Ammo", 30)
+player.Character:SetAttribute("Reserve", 90)
+player.Character:SetAttribute("WeaponName", "RDX-4 Sentinel")
+player.Character:SetAttribute("FireInterval", 0.20)
+player.Character:SetAttribute("MovementState", "Stand")
+
+local shared = create("Folder", "HostileOrders", service.ReplicatedStorage)
+local state = create("Folder", "MatchState", shared)
+state:SetAttribute("Phase", "Waiting")
+local remotes = create("Folder", "Remotes", shared)
+local lobby = create("RemoteEvent", "LobbyAction", remotes)
+local combat = create("RemoteEvent", "CombatAction", remotes)
+create("RemoteEvent", "MovementAction", remotes)
+local profile = create("RemoteFunction", "ProfileRequest", shared)
+local kinds = {
+	"Arsenal", "Progression", "CampaignCatalog", "ZombiesCatalog",
+}
+for _, kind in ipairs(kinds) do
+	local item = create("ModuleScript", kind, shared)
+	item.FilePath = "./src/shared/" .. kind .. ".lua"
+end
+local client = create("Folder", "Client")
+for _, name in ipairs({
+	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
+}) do
+	local item = create("ModuleScript", name, client)
+	item.FilePath = "./src/client/" .. name .. ".lua"
+end
+
+local workspaceTask = {spawn = function(callback, ...) callback(...) end, defer = function(callback, ...) callback(...) end}
+local function runModule(descriptor)
+	if modules[descriptor] then
+		return modules[descriptor]
+	end
+	local chunk = assert(loadstring(fs.readFile(descriptor.FilePath), descriptor.FilePath))
+	setfenv(chunk, setmetatable({
+		game = { GetService = function(_, name) return assert(service[name], name) end },
+		workspace = world,
+		Instance = fakeInstance,
+		require = runModule,
+		task = workspaceTask,
+		script = descriptor,
+	}, {
+		__index = function(_, key)
+			return roblox[key] or getfenv()[key]
+		end,
+	}))
+	local result = chunk()
+	modules[descriptor] = result
+	return result
+end
+
+function profile:InvokeServer(action, slot, supplied)
+	local arsenal = runModule(shared.Arsenal)
+	local progression = runModule(shared.Progression)
+	if not self.State then
+		self.State = progression.newProfile()
+		self.State.playerRank = 5
+		self.State.unlockedIds["feature.custom-classes"] = true
+		self.State.weaponProgressById[arsenal.Presets[1].primaryId] = { level = 30, xp = 0 }
+		self.State.rankXPRequired = 700
+	end
+	if action == "setLoadout" then
+		self.State.customLoadouts[tostring(slot)] = supplied
+		self.State.savePending = true
+	end
+	return self.State
+end
+
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+runModule(client["MatchHud.client"])
+local screen = playerGui:FindFirstChild("HostileOrdersHUD")
+local cover = playerGui:FindFirstChild("HostileOrdersAimOverlay")
+
+local function find(name)
+	for _, item in screen:GetDescendants() do
+		if item.Name == name then
+			return item
+		end
+	end
+	return nil
+end
+local function click(name)
+	local item = assert(find(name), "Missing button " .. name)
+	assert(item:IsA("GuiButton"), name)
+	item.Activated:Fire()
+end
+local function frame()
+	time += 0.1
+	service.RunService.Heartbeat:Fire(0.1)
+end
+local function action(name, ...)
+	local event = lobby.LastAction
+	assert(event and event[1] == name, "Expected " .. name .. ", got " .. tostring(event and event[1]))
+	for i, expected in ipairs({ ... }) do
+		assert(event[i + 1] == expected, name .. " argument " .. i)
+	end
+end
+local function input(name)
+	buttonActions["HostileOrders" .. name](name, roblox.Enum.UserInputState.Begin)
+end
+
+assert(service.GuiService.SelectedObject.Name == "Continue")
+click("Continue")
+click("JoinStandard")
+action("Queue", "Standard")
+player:SetAttribute("InMatch", true)
+state:SetAttribute("Phase", "MapVote")
+state:SetAttribute("Vote1", "black_harbor")
+state:SetAttribute("Vote2", "whiteout")
+state:SetAttribute("Vote3", "ironworks")
+frame()
+assert(find("MapArtwork"), "Map vote artwork did not mount")
+click("Map1")
+action("Vote", "black_harbor")
+state:SetAttribute("Phase", "Loading")
+state:SetAttribute("Map", "Black Harbor")
+state:SetAttribute("ReadyCount", 8)
+frame()
+local loading = false
+for _, item in screen:GetDescendants() do
+	if item:IsA("TextLabel") and item.Text == "8 / 10 players ready" then
+		loading = true
+	end
+end
+assert(loading, "Loading UI did not reflect the replicated readiness count.")
+
+local team = create("Team", "Rookwell")
+player.Team = team
+state:SetAttribute("Phase", "Active")
+state:SetAttribute("Mode", "Standard")
+local map = create("Model", "HostileOrdersMap", world)
+map:SetAttribute("Width", 420)
+map:SetAttribute("Depth", 340)
+frame()
+assert(cover.Enabled and cover.Reticle.Visible)
+assert(find("TeamMinimap").Visible and find("Friendly"))
+input("Fire")
+assert(combat.LastAction[1] == "Fire" and combat.LastAction[2] == roblox.CFrame.identity.LookVector)
+input("Scoreboard")
+assert(find("Rows"))
+click("Back")
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+frame()
+assert(find("TouchActions").Visible and find("TouchFIRE").Text == "FIRE")
+click("Scoreboard")
+assert(find("Rows"))
+click("Back")
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+state:SetAttribute("Mode", "Hardcore")
+frame()
+assert(not cover.Reticle.Visible and not find("TeamMinimap").Visible and not find("Ammo").Visible)
+
+player:SetAttribute("InMatch", false)
+state:SetAttribute("Phase", "Waiting")
+frame()
+click("Party")
+click("Invite34")
+action("PartyInvite", 34)
+click("Back")
+click("Loadouts")
+click("Custom1")
+click("Gunsmith1")
+click("Category1")
+click("Attachment1")
+click("Back")
+click("Back")
+click("SaveClass")
+assert(#profile.State.customLoadouts["1"].attachments["weapon.ar.01"] == 1)
+click("SelectCustom")
+action("Class", "class.custom.1")
+click("Back")
+click("Back")
+click("FiringRange")
+action("Range")
+player:SetAttribute("InRange", true)
+frame()
+input("Pause")
+click("ExitRange")
+action("ExitRange")
+player:SetAttribute("InRange", false)
+state:SetAttribute("ZombiesAvailable", true)
+state:SetAttribute("CampaignAvailable", true)
+frame()
+click("ComingSoon")
+click("ZombiesMenu")
+click("Play2")
+action("ZombiesStart", "dead_freight")
+player:SetAttribute("ZombiesActive", true)
+player:SetAttribute("ZombiesPhase", "Preparation")
+frame()
+input("ActivityPrimary")
+action("ZombiesReady")
+player:SetAttribute("ZombiesPhase", "ExtractionVote")
+frame()
+click("ActivityPrimary")
+action("ZombiesExtraction", true)
+player:SetAttribute("ZombiesActive", false)
+frame()
+click("ComingSoon")
+click("CampaignMenu")
+click("ContinueCampaign")
+action("CampaignStart", 1, "Operator")
+player:SetAttribute("InCampaign", true)
+player:SetAttribute("CampaignPhase", "Opening")
+frame()
+click("ActivityPrimary")
+action("CampaignSkip")
+player:SetAttribute("CampaignPhase", "Gameplay")
+frame()
+assert(cover.Enabled and cover.Reticle.Visible)
+player:SetAttribute("CampaignPhase", "Debrief")
+player:SetAttribute("CampaignNextMission", 2)
+frame()
+click("ActivityPrimary")
+action("CampaignStart", 2, "Operator")
+print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, attachment loadout, range, Zombies decisions, and Campaign start/skip/next.")

@@ -4,11 +4,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local Rule = require(shared:WaitForChild("MatchRules"))
+local QueueRules = require(shared:WaitForChild("QueueRules"))
+local Parties = require(script.Parent:WaitForChild("PartyService"))
 local Arsenal = require(shared:WaitForChild("Arsenal"))
 local Maps = require(script.Parent:WaitForChild("MapService"))
 local Profiles = require(script.Parent:WaitForChild("ProfileService"))
 local Range = require(script.Parent:WaitForChild("RangeService"))
 local Operators = require(script.Parent:WaitForChild("OperatorService"))
+local Campaign = require(script.Parent:WaitForChild("CampaignService"))
+local Zombies = require(script.Parent:WaitForChild("ZombiesService"))
+local ZombieCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 
 local Match = {}
 
@@ -35,6 +40,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	local entries = {}
 	local spawnGeneration = {}
 	local spawnBusy = {}
+	local clientReady = {}
 	local recentActions = {}
 	local lastMapId
 	local current
@@ -66,7 +72,82 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			end)
 		end
 		player:SetAttribute("QueueMode", mode)
+		player:SetAttribute("QueueNotice", "")
 		queueCounts()
+	end
+
+	local function unassigned(player)
+		return player.Parent == Players and not entries[player] and not Range.isAssigned(player)
+			and not Zombies.isActive(player) and not Campaign.isActive(player)
+	end
+
+	local function isQueued(player)
+		return modes[player:GetAttribute("QueueMode") or ""] ~= nil
+	end
+
+	local function leaveQueue(player)
+		for _, member in Parties.getMembers(player) do
+			removeFromQueue(member)
+		end
+	end
+
+	local function partyAction(player, action, argument)
+		local function canManage(member)
+			return unassigned(member) and not isQueued(member)
+		end
+		local function reply(ok, reason)
+			player:SetAttribute("PartyNotice", if ok then "" else reason)
+		end
+		if not canManage(player) then
+			reply(false, "Return to the lobby and leave the queue first.")
+		elseif action == "PartyLeave" then
+			if #Parties.getMembers(player) == 1 then
+				reply(Parties.leave(player))
+			else
+				for _, member in Parties.getMembers(player) do
+					if not canManage(member) then
+						reply(false, "Wait for your party to finish its current activity.")
+						return
+					end
+				end
+				reply(Parties.leave(player))
+			end
+		elseif action == "PartyAccept" then
+			local inviterId = player:GetAttribute("PartyInviteFrom") or 0
+			local inviter = if inviterId ~= 0 then Players:GetPlayerByUserId(inviterId) else nil
+			if inviter and canManage(inviter) then
+				reply(Parties.accept(player))
+			else
+				reply(false, "The invitation is unavailable.")
+			end
+		elseif action == "PartyInvite" and type(argument) == "number"
+			and argument % 1 == 0 and math.abs(argument) <= 9007199254740991 then
+			local target = Players:GetPlayerByUserId(argument)
+			if target and canManage(target) then
+				local ok, reason = Parties.invite(player, argument)
+				player:SetAttribute("PartyNotice", if ok then "Invitation sent." else reason)
+			else
+				reply(false, "That player is unavailable.")
+			end
+		end
+	end
+
+	local function queueParty(player, mode)
+		if not Parties.isLeader(player) or player:GetAttribute("QueueMode") == mode then
+			return
+		end
+		local members = Parties.getMembers(player)
+		for _, member in members do
+			if not unassigned(member) or member:GetAttribute("ProfileStatus") ~= "Ready" then
+				player:SetAttribute("PartyNotice", "Your party is still loading or one of its members is in a session.")
+				return
+			end
+		end
+		player:SetAttribute("PartyNotice", "")
+		local queuedAt = now()
+		for _, member in members do
+			enqueue(member, mode, queuedAt)
+		end
 	end
 
 	local function recordWeapon(record, weaponId)
@@ -89,7 +170,48 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	end
 
 	local function getMode(player)
+		if player and Zombies.isActive(player) then
+			return "Zombies"
+		elseif player and Campaign.isActive(player) then
+			return "Campaign"
+		end
 		return if current and (not player or entries[player]) then current.mode else "Standard"
+	end
+
+	local function isPvEPlayer(player)
+		return Zombies.isPlaying(player) or Campaign.isPlaying(player)
+	end
+
+	local function canDamageTarget(player, model)
+		return Range.canDamage(player, model) or Zombies.canDamageTarget(player, model) or Campaign.canDamageTarget(player, model)
+	end
+
+	local function damageTarget(player, model, amount, weaponId)
+		if Zombies.isActive(player) then
+			return Zombies.damageTarget(player, model, amount, weaponId)
+		elseif Campaign.isActive(player) then
+			return Campaign.damageTarget(player, model, amount, weaponId)
+		elseif Range.canDamage(player, model) then
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health > 0 then
+				local previous = humanoid.Health
+				humanoid:TakeDamage(amount)
+				return humanoid.Health < previous, humanoid.Health <= 0
+			end
+		end
+		return false, false
+	end
+
+	local function getVitalStats(player)
+		local mode = getMode(player)
+		if mode == "Zombies" then
+			return player:GetAttribute("ZombiesMaxHealth") or ZombieCatalog.PlayerHealth, math.huge, 0
+		elseif mode == "Campaign" then
+			return config.StandardHealth, math.huge, 0
+		elseif mode == "Hardcore" then
+			return config.HardcoreHealth, math.huge, 0
+		end
+		return config.StandardHealth, config.RegenDelay, config.RegenPerSecond
 	end
 
 	local function modeId(player)
@@ -131,26 +253,39 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			local entry = entries[player]
 			local match = current
 			local inArena = entry and match and match.mapId
-			local target = if inArena then Maps.GetSpawn(player, activePlayers()) else Range.getSpawn(player)
+			local target = if inArena then Maps.GetSpawn(player, activePlayers()) else
+				Campaign.getSpawn(player) or Zombies.getSpawn(player) or Range.getSpawn(player)
 			target = target or Maps.GetLobbySpawn(player)
 			if target then
 				character:PivotTo(target)
-				if inArena and match.phase == "Loading" then
-					task.spawn(function()
-						pcall(player.RequestStreamAroundAsync, player, target.Position, 3)
-					end)
+				if inArena and (match.phase == "Loading" or match.phase == "Countdown") then
+					character:SetAttribute("LoadGeneration", generation)
 				end
+				task.spawn(function()
+					pcall(player.RequestStreamAroundAsync, player, target.Position, 3)
+				end)
 			end
-			local faction = if entry then entry.team else "Rookwell"
+			local campaignFaction = player:GetAttribute("CampaignFaction")
+			local faction = if entry then entry.team else campaignFaction or "Rookwell"
 			local factionId = "faction." .. string.lower(faction)
-			Operators.Apply(player, character, faction, Profiles.getOperator(player, factionId))
-			humanoid.MaxHealth = if inArena and match.mode == "Hardcore" then config.HardcoreHealth else config.StandardHealth
+			local operatorId = if campaignFaction then
+				(if campaignFaction == "Harrow" then "sable" else "mason")
+				else Profiles.getOperator(player, factionId)
+			Operators.Apply(player, character, faction, operatorId)
+			humanoid.MaxHealth = getVitalStats(player)
 			humanoid.Health = humanoid.MaxHealth
 			humanoid.WalkSpeed = config.WalkSpeed
 			character:SetAttribute("SpawnProtectedUntil", now() + config.SpawnProtectionSeconds)
+			Zombies.bindCharacter(player, character)
 			setAttributes(player, { RespawnAt = 0, LastAttacker = "" })
 			humanoid.Died:Once(function()
 				if player.Parent ~= Players or spawnGeneration[player] ~= generation then
+					return
+				end
+				if Zombies.onPlayerDeath(player) then
+					return
+				end
+				if Campaign.isActive(player) and not Campaign.retry(player) then
 					return
 				end
 				local liveEntry = entries[player]
@@ -182,6 +317,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Kills = record.kills,
 			Deaths = record.deaths,
 			Assists = record.assists,
+			ReadyGeneration = 0,
 			FriendlyEliminations = record.friendlyEliminations or 0,
 			VoteMap = record.vote or "",
 			LastAttacker = "",
@@ -237,7 +373,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			return false
 		end
 		local record = match.roster[player.UserId]
-		if not record or record.player or not record.disconnectedAt or now() - record.disconnectedAt >= config.ReconnectSeconds then
+		if not Profiles.get(player) or not record or record.player or not record.disconnectedAt
+			or now() - record.disconnectedAt >= config.ReconnectSeconds then
 			return false
 		end
 		markEntry(player, record)
@@ -252,30 +389,66 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		end
 
 		local count = countTeams(match, true)
-		for _, choice in table.clone(modes[match.mode]) do
+		local waiting = table.clone(modes[match.mode])
+		local waitingByPlayer = {}
+		local tried = {}
+		for _, choice in ipairs(waiting) do
+			waitingByPlayer[choice.player] = choice
+		end
+		for _, choice in ipairs(waiting) do
 			if math.min(count.Rookwell, count.Harrow) >= config.TeamSize then
 				break
 			end
 			local player = choice.player
-			if player.Parent == Players and not match.roster[player.UserId] then
+			if not tried[player] then
 				local team = if count.Rookwell <= count.Harrow then "Rookwell" else "Harrow"
-				local record = newRecord(player, team, choice.queuedAt)
-				match.roster[player.UserId] = record
-				count[team] += 1
-				markEntry(player, record)
-				spawnCharacter(player)
+				local members = Parties.getMembers(player)
+				local canJoin = count[team] + #members <= config.TeamSize
+				for _, member in members do
+					tried[member] = true
+					canJoin = canJoin and waitingByPlayer[member] ~= nil
+						and unassigned(member) and Profiles.get(member) ~= nil and not match.roster[member.UserId]
+				end
+				if canJoin then
+					for _, member in members do
+						local record = newRecord(member, team, waitingByPlayer[member].queuedAt)
+						match.roster[member.UserId] = record
+						count[team] += 1
+						markEntry(member, record)
+						spawnCharacter(member)
+					end
+				end
 			end
 		end
 	end
 
-	local function restoreLobby(match, requeue)
+	local function avatarReady(player)
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		return root and humanoid and humanoid.Health > 0 and not spawnBusy[player]
+			and clientReady[player] == spawnGeneration[player] and Profiles.get(player) and Maps.IsInBounds(root.Position)
+	end
+
+	local function restoreLobby(match, requeue, loadingFailure)
+		local blockedParties = {}
+		if loadingFailure then
+			for player in entries do
+				if not avatarReady(player) then
+					blockedParties[Parties.getId(player) or player] = true
+				end
+			end
+		end
 		for _, record in match.roster do
 			local player = record.player
 			if player and player.Parent == Players then
 				entries[player] = nil
+				clientReady[player] = nil
 				sendToLobby(player)
-				if requeue then
+				if requeue and not blockedParties[Parties.getId(player) or player] then
 					enqueue(player, match.mode, record.queuedAt)
+				elseif loadingFailure then
+					player:SetAttribute("QueueNotice", "The arena did not finish loading for your party. Queue again to retry.")
 				end
 				spawnCharacter(player)
 			end
@@ -314,7 +487,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		return not condition or condition()
 	end
 
-	local function runMatch(mode)
+	local function runMatch(mode, firstTeam, secondTeam)
 		local match = {
 			id = HttpService:GenerateGUID(false),
 			mode = mode,
@@ -325,19 +498,15 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		}
 		current = match
 
-		local selected = {}
-		for index = 1, config.TeamSize * 2 do
-			selected[index] = modes[mode][index]
+		if random:NextInteger(1, 2) == 2 then
+			firstTeam, secondTeam = secondTeam, firstTeam
 		end
-		for index = #selected, 2, -1 do
-			local other = random:NextInteger(1, index)
-			selected[index], selected[other] = selected[other], selected[index]
-		end
-		for index, choice in selected do
-			local team = if index % 2 == 1 then "Rookwell" else "Harrow"
-			local record = newRecord(choice.player, team, choice.queuedAt)
-			match.roster[record.userId] = record
-			markEntry(choice.player, record)
+		for team, choices in { Rookwell = firstTeam, Harrow = secondTeam } do
+			for _, choice in choices do
+				local record = newRecord(choice.player, team, choice.queuedAt)
+				match.roster[record.userId] = record
+				markEntry(choice.player, record)
+			end
 		end
 
 		local pool = {}
@@ -386,30 +555,33 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		end
 		local loadDeadline = now() + config.LoadSeconds
 		local ready = false
-		repeat
+		local function readyToStart()
 			local readyCount = 0
 			for player in entries do
-				local character = player.Character
-				local root = character and character:FindFirstChild("HumanoidRootPart")
-				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-				if root and humanoid and humanoid.Health > 0 and not spawnBusy[player] and Maps.IsInBounds(root.Position) then
+				if avatarReady(player) then
 					readyCount += 1
 				end
 			end
-			ready = Rule.ready(config.TeamSize * 2, readyCount, config.TeamSize) and stillFull()
+			state:SetAttribute("ReadyCount", readyCount)
+			return Rule.ready(config.TeamSize * 2, readyCount, config.TeamSize) and stillFull()
+		end
+		repeat
+			ready = readyToStart()
 			state:SetAttribute("Remaining", math.max(0, math.ceil(loadDeadline - now())))
 			if not ready then
 				task.wait(0.2)
 			end
 		until ready or not stillFull() or now() >= loadDeadline
 		if not ready then
-			restoreLobby(match, true)
+			restoreLobby(match, true, true)
+			task.wait(2)
 			return
 		end
 
 		setPhase(match, "Countdown", config.CountdownSeconds)
-		if not waitPhase(match, config.CountdownSeconds, stillFull) then
-			restoreLobby(match, true)
+		if not waitPhase(match, config.CountdownSeconds, stillFull) or not readyToStart() then
+			restoreLobby(match, true, true)
+			task.wait(2)
 			return
 		end
 
@@ -490,7 +662,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			return
 		end
 		local team = attackerEntry.team
-		if now() >= current.deadline or math.max(current.scores.Rookwell, current.scores.Harrow) >= config.KillLimit then
+		if math.max(current.scores.Rookwell, current.scores.Harrow) >= config.KillLimit then
 			return
 		end
 		attackerEntry.kills += 1
@@ -519,8 +691,13 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		end
 	end
 
+	local function scoringOpen()
+		return current and current.phase == "Active" and now() < current.deadline
+			and math.max(current.scores.Rookwell, current.scores.Harrow) < config.KillLimit
+	end
+
 	local function onWeaponUsed(player, weaponId)
-		if isActive(player) then
+		if isActive(player) and scoringOpen() then
 			local weapon = recordWeapon(entries[player], weaponId)
 			if weapon then
 				weapon.used = true
@@ -530,7 +707,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 
 	local function canDamage(attacker, victim)
 		return attacker ~= victim and isActive(attacker) and isActive(victim)
-			and now() < current.deadline and math.max(current.scores.Rookwell, current.scores.Harrow) < config.KillLimit
+			and scoringOpen()
 			and (current.mode == "Hardcore" or entries[attacker].team ~= entries[victim].team)
 			and victim.Character ~= nil and (victim.Character:GetAttribute("SpawnProtectedUntil") or 0) <= now()
 	end
@@ -546,11 +723,29 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		})
 		if not tryReconnect(player) then
 			spawnCharacter(player)
+			local record = current and current.roster[player.UserId]
+			if record and record.disconnectedAt and now() - record.disconnectedAt < config.ReconnectSeconds then
+				local connection
+				local function checkProfile()
+					if Profiles.get(player) or player.Parent ~= Players then
+						connection:Disconnect()
+						tryReconnect(player)
+					end
+				end
+				connection = player:GetAttributeChangedSignal("ProfileStatus"):Connect(checkProfile)
+				checkProfile()
+				task.delay(config.ReconnectSeconds, function()
+					connection:Disconnect()
+				end)
+			end
 		end
 	end
 
 	local function onRemove(player)
+		Parties.remove(player)
 		Range.remove(player)
+		Campaign.stop(player)
+		Zombies.stop(player)
 		removeFromQueue(player)
 		local record = entries[player]
 		if record then
@@ -562,21 +757,28 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			end
 		end
 		spawnGeneration[player] = nil
+		clientReady[player] = nil
 		recentActions[player] = nil
 	end
 
-	local function onLobbyAction(player, action, argument)
+	local function onLobbyAction(player, action, argument, secondary)
 		if type(action) ~= "string" or (recentActions[player] or 0) > now() then
 			return
 		end
 		recentActions[player] = now() + 0.15
-		if action == "Queue" and player:GetAttribute("ProfileStatus") == "Ready"
-			and type(argument) == "string" and modes[argument] and not entries[player] and not Range.isAssigned(player) then
-			if player:GetAttribute("QueueMode") ~= argument then
-				enqueue(player, argument)
+		if action == "Queue" and type(argument) == "string" and modes[argument] and unassigned(player) then
+			queueParty(player, argument)
+		elseif action == "Leave" and unassigned(player) then
+			leaveQueue(player)
+		elseif action == "PartyInvite" or action == "PartyAccept" or action == "PartyLeave" then
+			partyAction(player, action, argument)
+		elseif action == "Ready" and entries[player] and current and (current.phase == "Loading" or current.phase == "Countdown") then
+			local character = player.Character
+			if character and type(argument) == "number" and argument == spawnGeneration[player]
+				and character:GetAttribute("LoadGeneration") == argument then
+				clientReady[player] = argument
+				player:SetAttribute("ReadyGeneration", argument)
 			end
-		elseif action == "Leave" and not entries[player] then
-			removeFromQueue(player)
 		elseif action == "Vote" and current and current.phase == "MapVote" and entries[player]
 			and type(argument) == "string" and table.find(current.candidates, argument) then
 			entries[player].vote = argument
@@ -584,8 +786,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			updateVotes(current)
 		elseif action == "Class" and type(argument) == "string" and Profiles.getLoadout(player, argument, modeId(player)) then
 			player:SetAttribute("ClassId", argument)
-		elseif action == "Range" and not entries[player] and not Range.isAssigned(player) then
-			removeFromQueue(player)
+		elseif action == "Range" and unassigned(player) then
+			leaveQueue(player)
 			Range.assign(player)
 			player:SetAttribute("InRange", true)
 			spawnCharacter(player)
@@ -593,6 +795,44 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Range.remove(player)
 			player:SetAttribute("InRange", false)
 			spawnCharacter(player)
+		elseif action == "ZombiesStart" and unassigned(player) and type(argument) == "string" and ZombieCatalog.MapById[argument] then
+			if not Profiles.get(player) then
+				player:SetAttribute("ZombiesNotice", "Progress is still loading. Try again in a moment.")
+				return
+			end
+			leaveQueue(player)
+			if Zombies.start(player, argument) then
+				player:SetAttribute("ZombiesNotice", "")
+				spawnCharacter(player)
+			else
+				player:SetAttribute("ZombiesNotice", "Could not start the Zombies session.")
+			end
+		elseif action == "ZombiesLeave" and Zombies.isActive(player) then
+			Zombies.stop(player)
+			spawnCharacter(player)
+		elseif action == "ZombiesReady" then
+			Zombies.ready(player)
+		elseif action == "ZombiesSelfRevive" then
+			Zombies.selfRevive(player)
+		elseif action == "ZombiesExtraction" then
+			Zombies.voteExtraction(player, argument)
+		elseif action == "CampaignStart" and (unassigned(player) or player:GetAttribute("CampaignPhase") == "Debrief")
+			and (type(argument) == "string" or type(argument) == "number") then
+			leaveQueue(player)
+			local started, reason = Campaign.start(player, argument, secondary, spawnCharacter)
+			player:SetAttribute("CampaignNotice", if started then "" else reason or "Could not start the campaign.")
+			if started then
+				spawnCharacter(player)
+			end
+		elseif action == "CampaignLeave" and Campaign.isActive(player) then
+			Campaign.stop(player)
+			spawnCharacter(player)
+		elseif action == "CampaignSkip" then
+			Campaign.skip(player)
+		elseif action == "CampaignRetry" and Campaign.isActive(player) then
+			if Campaign.retry(player) then
+				spawnCharacter(player)
+			end
 		end
 	end
 
@@ -601,17 +841,31 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		IsActive = isActive,
 		CanDamage = canDamage,
 		IsRangePlayer = Range.isAssigned,
-		CanDamageTarget = Range.canDamage,
+		IsPvEPlayer = isPvEPlayer,
+		CanDamageTarget = canDamageTarget,
+		DamageTarget = damageTarget,
+		UsePvEEquipment = Zombies.useEquipment,
+		GetVitalStats = getVitalStats,
 		OnElimination = onElimination,
 		OnAssist = onAssist,
 		OnWeaponUsed = onWeaponUsed,
 		GetLoadout = function(player)
-			return Profiles.getLoadout(player, player:GetAttribute("ClassId"), modeId(player))
+			if Campaign.isActive(player) then
+				return Arsenal.getPreset("class.assault")
+			end
+			return Zombies.getLoadout(player) or Profiles.getLoadout(player, player:GetAttribute("ClassId"), modeId(player))
 				or Arsenal.getPreset("class.assault")
 		end,
 		Start = function()
 			Maps.BuildLobby()
-			setAttributes(state, { Phase = "Waiting", Remaining = 0, Rookwell = 0, Harrow = 0 })
+			setAttributes(state, {
+				Phase = "Waiting",
+				Remaining = 0,
+				Rookwell = 0,
+				Harrow = 0,
+				ZombiesAvailable = true,
+				CampaignAvailable = true,
+			})
 			queueCounts()
 			Players.PlayerAdded:Connect(onPlayer)
 			Players.PlayerRemoving:Connect(onRemove)
@@ -620,16 +874,22 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				task.spawn(onPlayer, player)
 			end
 			while true do
-				local mode
+				local mode, firstTeam, secondTeam
 				local oldest = math.huge
 				for name, queue in modes do
-					if #queue >= config.TeamSize * 2 and queue[1].queuedAt < oldest then
-						mode = name
-						oldest = queue[1].queuedAt
+					if #queue >= config.TeamSize * 2 then
+						local first, second = QueueRules.select(queue, Parties.getId)
+						if first then
+							local candidate = math.min(first[1].queuedAt, second[1].queuedAt)
+							if candidate < oldest then
+								mode, firstTeam, secondTeam = name, first, second
+								oldest = candidate
+							end
+						end
 					end
 				end
 				if mode then
-					runMatch(mode)
+					runMatch(mode, firstTeam, secondTeam)
 				else
 					task.wait(0.25)
 				end

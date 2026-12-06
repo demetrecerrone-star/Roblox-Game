@@ -138,7 +138,7 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 	recoil *= math.exp(-delta * 18)
 	local move = not aiming and not reduced and math.min(1, humanoid.MoveDirection.Magnitude) or 0
 	local bob = math.sin(os.clock() * 11) * 0.037 * move
-	local interpolation = character:GetAttribute("perk.ready-up") and 16.5 or 15
+	local interpolation = (character:GetAttribute("perk.ready-up") and 16.5 or 15) * (character:GetAttribute("AimScale") or 1)
 	position = position:Lerp(target, 1 - math.exp(-delta * interpolation))
 	model:PivotTo(camera.CFrame * position * CFrame.new(0, bob, recoil))
 end)

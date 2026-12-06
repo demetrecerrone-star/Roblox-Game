@@ -1,6 +1,7 @@
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
 local Controls = {}
@@ -23,6 +24,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local nextShot = 0
 	local touchInputs = {}
 	local previousPlayable = false
+	local activePrompts = {}
 
 	local function playable()
 		return canPlay() and not GuiService.MenuIsOpen
@@ -120,7 +122,9 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		local character = liveCharacter()
 		if character then
 			local slot = character:GetAttribute("WeaponSlot")
-			combat:FireServer("Slot", slot == 1 and 2 or 1)
+			if slot ~= 1 or character:GetAttribute("SecondaryAvailable") ~= false then
+				combat:FireServer("Slot", slot == 1 and 2 or 1)
+			end
 		end
 	end
 
@@ -218,9 +222,26 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 
 	bind("Fire", { Enum.KeyCode.ButtonR2, Enum.UserInputType.MouseButton1 }, hold(setFire))
 	bind("Aim", { Enum.KeyCode.ButtonL2, Enum.UserInputType.MouseButton2 }, hold(setAim))
-	bind("Reload", { Enum.KeyCode.ButtonX, Enum.KeyCode.R }, press(function()
-		combat:FireServer("Reload")
-	end))
+	ProximityPromptService.PromptShown:Connect(function(prompt)
+		activePrompts[prompt] = true
+	end)
+	ProximityPromptService.PromptHidden:Connect(function(prompt)
+		activePrompts[prompt] = nil
+	end)
+	bind("Reload", { Enum.KeyCode.ButtonX, Enum.KeyCode.R }, function(_, inputState, input)
+		if not playable() then
+			return Enum.ContextActionResult.Pass
+		end
+		for prompt in pairs(activePrompts) do
+			if prompt.Parent and (input.KeyCode == prompt.GamepadKeyCode or input.KeyCode == prompt.KeyboardKeyCode) then
+				return Enum.ContextActionResult.Pass
+			end
+		end
+		if inputState == Enum.UserInputState.Begin then
+			combat:FireServer("Reload")
+		end
+		return Enum.ContextActionResult.Sink
+	end)
 	bind("Swap", { Enum.KeyCode.ButtonY, Enum.KeyCode.Q }, press(swap))
 	bind("Sprint", { Enum.KeyCode.ButtonL3, Enum.KeyCode.LeftShift }, press(toggleSprint))
 	bind("Stance", { Enum.KeyCode.ButtonB, Enum.KeyCode.C }, hold(crouchPress))
@@ -241,6 +262,12 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	bind("Pause", { Enum.KeyCode.ButtonStart, Enum.KeyCode.DPadUp, Enum.KeyCode.P }, function(_, inputState)
 		if inputState == Enum.UserInputState.Begin and not GuiService.MenuIsOpen then
 			return onPanelAction("Pause") and Enum.ContextActionResult.Sink or Enum.ContextActionResult.Pass
+		end
+		return Enum.ContextActionResult.Pass
+	end)
+	bind("ActivityPrimary", { Enum.KeyCode.DPadRight, Enum.KeyCode.J }, function(_, inputState)
+		if inputState == Enum.UserInputState.Begin and not GuiService.MenuIsOpen and onPanelAction("Primary") then
+			return Enum.ContextActionResult.Sink
 		end
 		return Enum.ContextActionResult.Pass
 	end)

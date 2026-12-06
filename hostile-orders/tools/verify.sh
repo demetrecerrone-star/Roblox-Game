@@ -9,6 +9,9 @@ for test_file in tests/*.luau; do
   luau "$test_file"
 done
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
+for suite in client_ui combat map_geometry operators weapon_presentations zombies_geometry zombies_runtime; do
+  lune run "tests/roblox_offline/$suite.luau"
+done
 rojo build default.project.json -o "$output"
 python3 - "$output" <<'PY'
 import sys
@@ -18,11 +21,12 @@ root = tree.parse(sys.argv[1]).getroot()
 assert root.tag == "roblox"
 items = {(item.get("class"), item.findtext('./Properties/string[@name="Name"]')) for item in root.iter("Item")}
 assert ("Script", "Foundation") in items
-assert {("LocalScript", name) for name in ("Camera", "MatchHud")} <= items
+assert {("LocalScript", name) for name in ("ArenaReady", "Camera", "MatchHud", "WeaponView")} <= items
 assert {
     ("ModuleScript", name)
     for name in ("Config", "Match", "MatchRules", "Arsenal", "ProfileService", "Progression", "MapService",
-                 "CombatService", "MovementService", "RangeService")
+                 "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
+                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview")
 } <= items
 print("Place XML contains the expected scripts and modules.")
 PY

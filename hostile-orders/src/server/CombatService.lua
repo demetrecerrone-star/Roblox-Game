@@ -219,6 +219,74 @@ function CombatService.Start(context)
 		return 100, math.huge, 0
 	end
 
+	local function loadoutWeapons(player)
+		local loadout = context.GetLoadout and context.GetLoadout(player) or {}
+		local attachments = loadout.attachments or {}
+		local primary = getWeapon(loadout.primaryId, attachments, STARTER_PRIMARY)
+		local secondary
+		if context.GetMode(player) == "Zombies" and not loadout.secondaryId then
+			secondary = false
+		else
+			secondary = getWeapon(loadout.secondaryId, attachments, STARTER_SECONDARY)
+		end
+		local melee = if secondary and secondary.category == "melee" then secondary else getWeapon(loadout.meleeId, attachments, STARTER_MELEE)
+		return { primary, secondary, melee }, loadout
+	end
+
+	function CombatService.GetEquippedSlot(player)
+		local actor = actors[player]
+		return if characterAlive(actor) then actor.slot else nil
+	end
+
+	function CombatService.RefreshLoadout(player, changedSlot)
+		local actor = actors[player]
+		if not active(actor) or (changedSlot ~= nil and (changedSlot ~= 1 and changedSlot ~= 2 and changedSlot ~= 3)) then
+			return false
+		end
+		local weapons = loadoutWeapons(player)
+		local selectedSlot = actor.slot
+		for index, weapon in ipairs(weapons) do
+			if changedSlot and index ~= changedSlot then
+				continue
+			end
+			local current = actor.slots[index]
+			if not weapon then
+				actor.slots[index] = false
+			elseif current and current.weapon.id == weapon.id then
+				current.weapon = weapon
+				current.ammo = math.min(current.ammo, weapon.capacity)
+				current.reserve = math.min(current.reserve, weapon.reserve)
+			else
+				actor.slots[index] = slot(weapon)
+			end
+		end
+		actor.character:SetAttribute("SecondaryAvailable", actor.slots[2] ~= false)
+		if not actor.slots[selectedSlot] then
+			equip(actor, 1)
+		elseif not changedSlot or selectedSlot == changedSlot then
+			equip(actor, selectedSlot)
+		end
+		return true
+	end
+
+	function CombatService.Restock(player, index)
+		local actor = actors[player]
+		if not active(actor) or (index ~= nil and (index ~= 1 and index ~= 2 and index ~= 3)) then
+			return false
+		end
+		local refilled = false
+		for slotIndex, current in ipairs(actor.slots) do
+			if current and (index == nil or index == slotIndex) and current.reserve < current.weapon.reserve then
+				current.reserve = current.weapon.reserve
+				refilled = true
+			end
+		end
+		if refilled then
+			publishAmmo(actor)
+		end
+		return refilled
+	end
+
 	local function damage(attacker, victim, amount, weaponId)
 		if not characterAlive(attacker) or not characterAlive(victim) or attacker == victim or amount <= 0
 			or not context.IsActive(attacker.player) or not context.IsActive(victim.player)
@@ -301,7 +369,7 @@ function CombatService.Start(context)
 			if not hit then
 				continue
 			end
-			if equipment.HitProp(hit.Instance) then
+			if context.IsActive(actor.player) and equipment.HitProp(hit.Instance) then
 				continue
 			end
 			if weapon.category == "launcher" and context.IsActive(actor.player) then
@@ -364,11 +432,7 @@ function CombatService.Start(context)
 			if old then
 				equipment.RemoveActor(old)
 			end
-			local loadout = context.GetLoadout and context.GetLoadout(player) or {}
-			local attachments = loadout.attachments or {}
-			local primary = getWeapon(loadout.primaryId, attachments, STARTER_PRIMARY)
-			local secondary = getWeapon(loadout.secondaryId, attachments, STARTER_SECONDARY)
-			local melee = if secondary.category == "melee" then secondary else getWeapon(loadout.meleeId, attachments, STARTER_MELEE)
+			local weapons, loadout = loadoutWeapons(player)
 			local mode = context.GetMode(player)
 			local isPvE = mode == "Zombies" or mode == "Campaign"
 			local pvpEquipment = not isPvE and not (context.IsRangePlayer and context.IsRangePlayer(player))
@@ -382,7 +446,7 @@ function CombatService.Start(context)
 				root = root,
 				head = head,
 				ray = query,
-				slots = { slot(primary), slot(secondary), slot(melee) },
+				slots = { slot(weapons[1]), weapons[2] and slot(weapons[2]), slot(weapons[3]) },
 				sequence = 0,
 				reloadToken = 0,
 				nextFireAt = now,
@@ -403,8 +467,11 @@ function CombatService.Start(context)
 			local tactical = Arsenal.getEquipment(actor.tacticalId)
 			character:SetAttribute("LethalName", lethal and lethal.displayName or "Lethal")
 			character:SetAttribute("TacticalName", tactical and tactical.displayName or "Tactical")
-			character:SetAttribute("LethalReady", actor.lethalReady)
-			character:SetAttribute("TacticalReady", actor.tacticalReady)
+			if not isPvE then
+				character:SetAttribute("LethalReady", actor.lethalReady)
+				character:SetAttribute("TacticalReady", actor.tacticalReady)
+			end
+			character:SetAttribute("SecondaryAvailable", actor.slots[2] ~= false)
 			for _, perkId in loadout.perkIds or {} do
 				character:SetAttribute(perkId, true)
 			end
@@ -510,7 +577,9 @@ function CombatService.Start(context)
 				end
 			end)
 		elseif action == "Slot" then
-			if type(value) ~= "number" or value % 1 ~= 0 or value < 1 or value > #actor.slots or value == actor.slot then
+			if type(value) ~= "number" or value % 1 ~= 0 or value < 1 or value > #actor.slots
+				or value == actor.slot or not actor.slots[value]
+			then
 				return
 			end
 			local swapDuration = if actor.character:GetAttribute("perk.quick-hands") then 0.22 / 1.15 else 0.22
@@ -528,6 +597,14 @@ function CombatService.Start(context)
 			fireShot(actor, melee, look)
 		elseif action == "Lethal" or action == "Tactical" then
 			if not context.IsActive(player) then
+				local look = unitAim(value)
+				if look and context.UsePvEEquipment and context.IsPvEPlayer and context.IsPvEPlayer(player)
+					and context.UsePvEEquipment(player, action, look)
+				then
+					actor.nextActionAt = now + 0.28
+					actor.sequence += 1
+					offensiveAction(actor)
+				end
 				return
 			end
 			local isLethal = action == "Lethal"
