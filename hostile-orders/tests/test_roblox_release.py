@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,12 @@ PRIVATE_UNIVERSE = {
     "privacyType": "Private",
     "audiences": [1, 2],
 }
+PLACE_SCOPE = {
+    "name": "universe-places",
+    "operations": ["write"],
+    "universeIds": [str(release.UNIVERSE_ID)],
+}
+PRIVATE_KEY = {"enabled": True, "expired": False, "scopes": [PLACE_SCOPE]}
 
 
 class RobloxReleaseTests(unittest.TestCase):
@@ -45,68 +52,76 @@ class RobloxReleaseTests(unittest.TestCase):
             {"name": "Skyline Circuit"},
         ):
             with self.subTest(override=override):
-                metadata = {**PRIVATE_UNIVERSE, **override}
-                with patch.object(release, "request_json", return_value=metadata):
+                with patch.object(release, "request_json", return_value={**PRIVATE_UNIVERSE, **override}):
                     with self.assertRaises(release.ReleaseError):
                         release.verify_private_audience()
 
-    def test_private_gate_blocks_the_upload(self):
+    def test_private_gate_blocks_both_upload_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             place_file = Path(directory) / "HostileOrders.rbxlx"
             place_file.write_bytes(b"<roblox/>")
+            for mode in ("save", "publish"):
+                with (
+                    self.subTest(mode=mode),
+                    patch.object(sys, "argv", ["roblox_release.py", mode, str(place_file)]),
+                    patch.dict(release.os.environ, {"ROBLOX_API_KEY": "mock-key"}),
+                    patch.object(release, "verify_destination"),
+                    patch.object(release, "verify_key"),
+                    patch.object(release, "request_json", return_value={**PRIVATE_UNIVERSE, "privacyType": "Public"}),
+                    patch.object(release, "upload_place") as upload,
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    with self.assertRaises(SystemExit) as result:
+                        release.main()
+                    self.assertEqual(result.exception.code, 1)
+                    upload.assert_not_called()
+
+    def test_key_introspection_sends_key_only_in_first_party_json_body(self):
+        log = io.StringIO()
+        with patch.object(release, "request_json", return_value=PRIVATE_KEY) as request, contextlib.redirect_stdout(log):
+            release.verify_key("mock-key")
+        self.assertNotIn("mock-key", log.getvalue())
+        self.assertEqual(request.call_args.args[0], release.INTROSPECTION_URL)
+        self.assertEqual(json.loads(request.call_args.kwargs["body"]), {"apiKey": "mock-key"})
+        self.assertNotIn("key", request.call_args.kwargs)
+
+    def test_key_introspection_rejects_inactive_or_wider_scopes(self):
+        for metadata in (
+            {**PRIVATE_KEY, "enabled": False},
+            {**PRIVATE_KEY, "expired": True},
+            {**PRIVATE_KEY, "expired": None},
+            {**PRIVATE_KEY, "scopes": [PLACE_SCOPE, {"name": "asset", "operations": ["write"]}]},
+            {**PRIVATE_KEY, "scopes": [{**PLACE_SCOPE, "operations": ["read", "write"]}]},
+            {**PRIVATE_KEY, "scopes": [{**PLACE_SCOPE, "universeIds": ["*"]}]},
+            {**PRIVATE_KEY, "scopes": [{**PLACE_SCOPE, "universeIds": [str(release.UNIVERSE_ID), "1"]}]},
+            {**PRIVATE_KEY, "scopes": [{**PLACE_SCOPE, "universeIds": ["1"]}]},
+        ):
+            with self.subTest(metadata=metadata):
+                with patch.object(release, "request_json", return_value=metadata):
+                    with self.assertRaises(release.ReleaseError):
+                        release.verify_key("mock-key")
+
+    def test_upload_uses_pinned_place_and_explicit_version_type(self):
+        for publish, version_type in [(False, "Saved"), (True, "Published")]:
             with (
-                patch.object(sys, "argv", ["roblox_release.py", "publish", str(place_file)]),
-                patch.dict(release.os.environ, {"ROBLOX_API_KEY": "mock-key"}),
-                patch.object(release, "verify_destination"),
-                patch.object(release, "previous_published_revision", return_value=8),
-                patch.object(release, "request_json", return_value={**PRIVATE_UNIVERSE, "privacyType": "Public"}),
-                patch.object(release, "upload_place") as upload,
-                contextlib.redirect_stdout(io.StringIO()),
-                contextlib.redirect_stderr(io.StringIO()),
+                self.subTest(publish=publish),
+                patch.object(release, "request_json", return_value={"versionNumber": 9}) as request,
             ):
-                with self.assertRaises(SystemExit) as result:
-                    release.main()
-                self.assertEqual(result.exception.code, 1)
-                upload.assert_not_called()
+                self.assertEqual(release.upload_place("mock-key", b"<roblox/>", publish), 9)
+            url = f"{release.VERSIONS_URL}?versionType={version_type}"
+            request.assert_called_once_with(
+                url, "Place upload", method="POST", key="mock-key", body=b"<roblox/>", content_type="application/xml"
+            )
 
-    def test_backup_revision_excludes_unpublished_saves(self):
-        versions = [
-            {"path": f"{release.ASSET_PATH}/versions/9", "published": False},
-            {"path": f"{release.ASSET_PATH}/versions/8", "published": True},
-            {"path": f"{release.ASSET_PATH}/versions/7", "published": True},
-        ]
-        with patch.object(release, "request_json", return_value=versions):
-            self.assertEqual(release.previous_published_revision("mock-key"), 8)
-
-    def test_save_waits_for_unpublished_revision_confirmation(self):
-        initial_operation = {"path": "operations/test-transaction"}
-        completed_operation = {
-            "done": True,
-            "response": {"path": release.ASSET_PATH, "revisionId": "9", "isPublished": False},
-        }
-        with (
-            patch.object(release, "request_json", side_effect=[initial_operation, completed_operation]) as request,
-            patch.object(release.time, "sleep"),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(release.upload_place("mock-key", b"<roblox/>", False), "9")
-            upload, poll = request.call_args_list
-            self.assertIn(b'"published": false', upload.kwargs["body"])
-            self.assertIn(b"<roblox/>", upload.kwargs["body"])
-            self.assertTrue(poll.args[0].endswith(initial_operation["path"]))
-
-    def test_operation_with_wrong_publication_state_fails(self):
-        response = {
-            "path": "operations/example",
-            "done": True,
-            "response": {"path": release.ASSET_PATH, "revisionId": "9", "isPublished": False},
-        }
-        with (
-            patch.object(release, "request_json", return_value=response),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            with self.assertRaisesRegex(release.ReleaseError, "did not confirm"):
-                release.upload_place("mock-key", b"<roblox/>", True)
+    def test_upload_requires_valid_platform_version_number(self):
+        for version in (None, False, -1, "9"):
+            with (
+                self.subTest(version=version),
+                patch.object(release, "request_json", return_value={"versionNumber": version}),
+            ):
+                with self.assertRaisesRegex(release.ReleaseError, "did not return a valid version"):
+                    release.upload_place("mock-key", b"<roblox/>", True)
 
 
 if __name__ == "__main__":
