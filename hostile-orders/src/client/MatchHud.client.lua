@@ -16,6 +16,7 @@ local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
 local ZombiesLore = require(script.Parent.ZombiesLore)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
+local TeamMinimap = require(script.Parent.TeamMinimap)
 local RangePanel = require(script.Parent.RangePanel)
 local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
@@ -92,12 +93,7 @@ local hit = Presentation.label(aimOverlay, "×", UDim2.new(0.5, -12, 0.5, -13), 
 hit.TextXAlignment = Enum.TextXAlignment.Center
 hit.Visible = false
 
-local mapPanel = Presentation.frame(matchHud, "TeamMinimap", UDim2.fromOffset(15, 8), UDim2.fromOffset(104, 104), Color.Background, 0.16)
-Presentation.stroke(mapPanel)
-Presentation.frame(mapPanel, "EastWest", UDim2.new(0, 5, 0.5, 0), UDim2.new(1, -10, 0, 1), Color.Border, 0.25)
-Presentation.frame(mapPanel, "NorthSouth", UDim2.new(0.5, 0, 0, 5), UDim2.new(0, 1, 1, -10), Color.Border, 0.25)
-Presentation.label(mapPanel, "N", UDim2.new(0.5, 5, 0, 2), UDim2.fromOffset(13, 13), 10, Color.Muted, true)
-local mapMarkers = {}
+local mapPanel, updateMinimap = TeamMinimap.mount(matchHud, player, state)
 
 local health = Presentation.frame(matchHud, "Health", UDim2.new(0, 16, 1, -66), UDim2.fromOffset(118, 49), Color.Background, 0.16)
 Presentation.stroke(health)
@@ -114,6 +110,20 @@ ammoLabel.TextXAlignment = Enum.TextXAlignment.Right
 local reloadTrack = Presentation.frame(ammo, "ReloadTrack", UDim2.fromOffset(0, 46), UDim2.new(1, 0, 0, 3), Color.Border)
 local reloadFill = Presentation.frame(reloadTrack, "ReloadProgress", UDim2.fromOffset(0, 0), UDim2.fromScale(0, 1), Color.Accent)
 reloadTrack.Visible = false
+local equipmentReadout = Presentation.frame(ammo, "EquipmentReadout", UDim2.fromOffset(8, 49), UDim2.new(1, -16, 0, 27), nil, 1)
+equipmentReadout.Visible = false
+Presentation.frame(equipmentReadout, "Divider", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 1), Color.Border)
+local equipmentSlots = { { category = "Lethal", button = "RB" }, { category = "Tactical", button = "LB" } }
+for index, slot in ipairs(equipmentSlots) do
+	local y = 1 + (index - 1) * 13
+	slot.hint = Presentation.label(equipmentReadout, slot.button, UDim2.fromOffset(0, y), UDim2.fromOffset(22, 13), 10, Color.Muted, true)
+	slot.hint.Name = slot.category .. "Hint"
+	slot.name = Presentation.label(equipmentReadout, "", UDim2.fromOffset(0, y), UDim2.new(1, -15, 0, 13), 11, Color.Text)
+	slot.name.Name = slot.category .. "Name"
+	slot.count = Presentation.label(equipmentReadout, "", UDim2.new(1, -13, 0, y), UDim2.fromOffset(13, 13), 11, Color.Accent, true)
+	slot.count.Name = slot.category .. "Count"
+	slot.count.TextXAlignment = Enum.TextXAlignment.Right
+end
 
 local respawn = Presentation.frame(matchHud, "Respawn", UDim2.new(0.5, -154, 0.5, -41), UDim2.fromOffset(308, 82), Color.Background, 0.1)
 Presentation.stroke(respawn)
@@ -128,6 +138,7 @@ local recentEliminations = {}
 local feed = {}
 for index = 1, 3 do
 	local row = Presentation.label(matchHud, "", UDim2.new(1, -254, 0, 61 + (index - 1) * 18), UDim2.fromOffset(240, 18), 12, Color.Muted, true)
+	row.Name = "EliminationFeed" .. index
 	row.TextXAlignment = Enum.TextXAlignment.Right
 	row.Visible = false
 	feed[index] = row
@@ -1059,47 +1070,6 @@ local function phasePage(phase, joined, activity, interlude)
 	return opened and "Lobby" or "Title"
 end
 
-local function updateMinimap(show)
-	local arena = workspace:FindFirstChild("HostileOrdersMap")
-	local width = arena and arena:GetAttribute("Width")
-	local depth = arena and arena:GetAttribute("Depth")
-	mapPanel.Visible = show and type(width) == "number" and width > 0 and type(depth) == "number" and depth > 0
-	if not mapPanel.Visible then
-		return
-	end
-	local liveMarkers = {}
-	for _, member in ipairs(Players:GetPlayers()) do
-		if member.Team == player.Team and member:GetAttribute("InMatch") == true then
-			local character = member.Character
-			local status = character and character:FindFirstChildOfClass("Humanoid")
-			local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-			if rootPart and status and status.Health > 0 then
-				local x = 0.5 + rootPart.Position.X / width
-				local y = 0.5 + rootPart.Position.Z / depth
-				if x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-					liveMarkers[member] = true
-					local marker = mapMarkers[member]
-					if not marker then
-						local own = member == player
-						local size = own and 8 or 5
-						marker = Presentation.frame(mapPanel, "Friendly", UDim2.fromScale(x, y), UDim2.fromOffset(size, size), own and Color.Accent or Color.Text)
-						marker.AnchorPoint = Vector2.new(0.5, 0.5)
-						marker.Rotation = own and 45 or 0
-						mapMarkers[member] = marker
-					end
-					marker.Position = UDim2.fromScale(0.05 + x * 0.90, 0.05 + y * 0.90)
-				end
-			end
-		end
-	end
-	for member, marker in pairs(mapMarkers) do
-		if not liveMarkers[member] then
-			marker:Destroy()
-			mapMarkers[member] = nil
-		end
-	end
-end
-
 local function updateMatchHud(phase, joined, modalPage, activity)
 	local practicing = inRange()
 	matchHud.Visible = (activity ~= nil or practicing or (joined and phase == "Active")) and modalPage == nil
@@ -1119,7 +1089,8 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local alive = humanoid and humanoid.Health > 0
 	local hardcore = not activity and not practicing and state:GetAttribute("Mode") == "Hardcore"
-	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	local preferredInput = UserInputService.PreferredInput
+	local touch = preferredInput == Enum.PreferredInput.Touch
 	if character ~= lastCharacter then
 		lastCharacter = character
 		lastHitPulse = character and character:GetAttribute("HitPulse")
@@ -1137,6 +1108,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		score.Text = string.format("RW  %02d      %s      %02d  HS", state:GetAttribute("Rookwell") or 0, timeText(state:GetAttribute("Remaining")), state:GetAttribute("Harrow") or 0)
 	end
 	updateSideHud(activity)
+	local zone = updateMinimap(joined and not activity and not practicing and not hardcore and alive == true)
 	local status = if practicing then player:GetAttribute("RangeNotice") elseif not activity then player:GetAttribute("MatchNotice") else nil
 	local time = workspace:GetServerTimeNow()
 	if character and (character:GetAttribute("FlashUntil") or 0) > time then
@@ -1153,7 +1125,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 			else RangePanel.hitText(player)
 	elseif not practicing and not activity then
 		local faction = player.Team and player.Team.Name
-		matchNotice.Text = faction == "Rookwell" and "Rookwell Defense Group" or (faction == "Harrow" and "Harrow Strategic Services" or "")
+		matchNotice.Text = zone or (faction == "Rookwell" and "Rookwell Defense Group" or (faction == "Harrow" and "Harrow Strategic Services" or ""))
 	else
 		matchNotice.Text = ""
 	end
@@ -1164,23 +1136,36 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	end
 	pauseButton.Visible = touch
 	scoreboardButton.Visible = touch and not practicing and not activity
-	updateMinimap(not activity and not practicing and not hardcore and alive == true)
 	local viewport = full.AbsoluteSize
-	local leftHanded = touch and playerSettings.get().touchLeftHanded
-	local layout = ResponsiveLayout.hud(viewport, touch, mapPanel.Visible, scoreboardButton.Visible, leftHanded, activity ~= nil)
+	local touchSettings = touch and playerSettings.get()
+	local leftHanded = touchSettings and touchSettings.touchLeftHanded
+	equipmentReadout.Visible = showCombatHud and alive == true and joined and phase == "Active" and not hardcore and not practicing and not activity
+		and type(character:GetAttribute("LethalReady")) == "boolean" and type(character:GetAttribute("TacticalReady")) == "boolean"
+	local layout = ResponsiveLayout.hud(viewport, touch, mapPanel.Visible, scoreboardButton.Visible, leftHanded, activity ~= nil, equipmentReadout.Visible, touchSettings)
 	local size = UDim2.fromOffset(layout.actionWidth, 42)
 	pauseButton.Position, pauseButton.Size = UDim2.fromOffset(layout.pauseX, 8), size
 	scoreboardButton.Position, scoreboardButton.Size = UDim2.fromOffset(layout.scoreX, 8), size
 	scoreCard.Position, scoreCard.Size = UDim2.fromOffset(layout.clockX, 8), UDim2.fromOffset(layout.clockWidth, 48)
 	mapPanel.Position, mapPanel.Size = UDim2.fromOffset(layout.pad, 8), UDim2.fromOffset(layout.mapSize, layout.mapSize)
 	health.Position, health.Size = UDim2.fromOffset(layout.healthX, layout.healthY), UDim2.fromOffset(layout.healthWidth, 49)
-	ammo.Position, ammo.Size = UDim2.fromOffset(layout.ammoX, layout.ammoY), UDim2.fromOffset(layout.ammoWidth, 49)
+	ammo.Position, ammo.Size = UDim2.fromOffset(layout.ammoX, layout.ammoY), UDim2.fromOffset(layout.ammoWidth, layout.ammoHeight)
 	respawnClass.Visible = showCombatHud and joined and phase == "Active" and not alive and not activity
-	local preferredInput = UserInputService.PreferredInput
 	respawnClass.Text = if preferredInput == Enum.PreferredInput.Gamepad then "D-PAD LEFT  CHANGE CLASS"
 		elseif preferredInput == Enum.PreferredInput.KeyboardAndMouse then "K  CHANGE CLASS" else "CHANGE CLASS"
 	respawn.Size = UDim2.fromOffset(math.max(1, math.min(308, viewport.X - 22)), respawnClass.Visible and 124 or 82)
-	matchNotice.Position, matchNotice.Size = UDim2.fromOffset(layout.noticeX, activity and 155 or 61), UDim2.fromOffset(layout.noticeWidth, 22)
+	local noticeX, noticeWidth = layout.noticeX, layout.noticeWidth
+	if joined and not hardcore and not activity and not practicing then
+		local feedWidth = math.max(1, math.min(240, math.floor(viewport.X * 0.30)))
+		local feedX = math.max(0, viewport.X - layout.pad - feedWidth)
+		for index, row in ipairs(feed) do
+			row.Position, row.Size = UDim2.fromOffset(feedX, 61 + (index - 1) * 18), UDim2.fromOffset(feedWidth, 18)
+		end
+		if feed[1].Visible then
+			local leftEdge = mapPanel.Visible and (layout.pad + layout.mapSize + 6) or layout.pad
+			noticeX, noticeWidth = ResponsiveLayout.centered(viewport.X, 330, leftEdge, feedX - 6)
+		end
+	end
+	matchNotice.Position, matchNotice.Size = UDim2.fromOffset(noticeX, activity and 155 or 61), UDim2.fromOffset(noticeWidth, 22)
 	matchNotice.Visible = matchNotice.Text ~= ""
 	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")
 	health.Visible = showCombatHud and alive and not hardcore
@@ -1196,6 +1181,21 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		local loading = character:GetAttribute("Reloading") == true
 		ammoLabel.Text = if loading then "RELOADING" elseif practicing then string.format("%02d  /  ∞", magazine)
 			else string.format("%02d  /  %d", magazine, reserve)
+		if equipmentReadout.Visible then
+			local showHint = preferredInput == Enum.PreferredInput.Gamepad
+			local inset = showHint and 24 or 0
+			for index, slot in ipairs(equipmentSlots) do
+				local ready = character:GetAttribute(slot.category .. "Ready")
+				local name = character:GetAttribute(slot.category .. "Name")
+				slot.hint.Visible = showHint
+				slot.name.Position = UDim2.fromOffset(inset, 1 + (index - 1) * 13)
+				slot.name.Size = UDim2.new(1, -15 - inset, 0, 13)
+				slot.name.Text = if type(name) == "string" and name ~= "" then name else slot.category
+				slot.name.TextColor3 = if ready then Color.Text else Color.Muted
+				slot.count.Text = if ready then "1" else "0"
+				slot.count.TextColor3 = if ready then Color.Accent else Color.Muted
+			end
+		end
 		local reloadStart = character:GetAttribute("ReloadStartAt") or 0
 		local reloadFinish = character:GetAttribute("ReloadFinishAt") or 0
 		reloadTrack.Visible = loading and reloadStart > 0 and reloadFinish > reloadStart

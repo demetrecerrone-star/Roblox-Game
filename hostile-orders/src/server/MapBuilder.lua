@@ -5,7 +5,14 @@ local white = Color3.fromRGB(235, 236, 228)
 local railSize = 0.4
 
 function MapBuilder.new(parent, palette)
-	return setmetatable({Parent = parent, Palette = palette}, MapBuilder)
+	return setmetatable({Parent = parent, Palette = palette, ChartCount = 0}, MapBuilder)
+end
+
+function MapBuilder:ChartFootprint(x, z, width, depth, kind)
+	self.ChartCount += 1
+	self.Parent:SetAttribute("ChartCenter" .. self.ChartCount, Vector3.new(x, 0, z))
+	self.Parent:SetAttribute("ChartSize" .. self.ChartCount, Vector3.new(width, 0, depth))
+	self.Parent:SetAttribute("ChartKind" .. self.ChartCount, kind or "Structure")
 end
 
 function MapBuilder:Part(name, size, position, role, options)
@@ -210,6 +217,7 @@ end
 
 function MapBuilder:Building(name, x, z, width, depth, layout)
 	layout = layout or {}
+	self:ChartFootprint(x, z, width, depth)
 	local levelCount = layout.Levels or 1
 	local floorHeight = layout.Height or 14
 	local openWidth = layout.Wide and 18 or 12

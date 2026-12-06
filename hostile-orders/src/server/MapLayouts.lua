@@ -77,6 +77,7 @@ local function loadingMarks(builder, x, z, width, depth)
 end
 
 local function container(builder, x, z, height, depth, color)
+	builder:ChartFootprint(x, z, 10, depth)
 	builder:Part("Cargo Container", Vector3.new(10, height, depth), Vector3.new(x, height / 2, z), "Cover", {
 		Color = color,
 		WallRun = true,
@@ -113,6 +114,7 @@ local function highVent(builder, x, y, z, length)
 end
 
 local function underground(builder, x, z)
+	builder:ChartFootprint(x, z, 76, 80, "Underground")
 	builder:Deck("Underground Operations Floor", x, z, 76, 80, -14, "Floor")
 	builder:Deck("Underground Entrance Link", x, z, 30, 20, 0, "Floor")
 	builder:Stairs("North Bunker Entrance", x, z - 10, -14, 14, 30, -1, 8)
@@ -202,6 +204,7 @@ local layouts = {
 		Zones = {"Civic Plaza", "Office Building", "Retail Block", "Parking Structure", "Courtyard", "Service Streets"},
 		Build = function(b, c)
 			local plaza = c[1]
+			b:ChartFootprint(plaza.X, plaza.Z, 59, 57, "Landmark")
 			b:Deck("Civic Plaza Paving", plaza.X, plaza.Z, 59, 57, 0.3, "Floor")
 			b:Crate(plaza.X, plaza.Z, 18, 3, 18, "Trim")
 			for _, side in {-1, 1} do
@@ -250,6 +253,7 @@ local layouts = {
 			b:Pipe("Relay Mast", tower + Vector3.new(0, 50, 0), tower + Vector3.new(0, 64, 0), 1.3, "Trim")
 			b:Detail("Relay Beacon", Vector3.new(1, 1, 1), tower + Vector3.new(0, 64, 0), "Lamp",
 				{Color = Color3.fromRGB(238, 109, 67), Shape = Enum.PartType.Ball})
+			b:ChartFootprint(tower.X, tower.Z, 24, 23, "Landmark")
 			b:Crate(tower.X, tower.Z, 24, 5, 23, "Cover")
 			b:Crate(c[1].X + 26, c[1].Z + 19, 18, 4, 10, "Cover")
 			b:Building("Barracks", c[2].X, c[2].Z, 79, 61, {Rooms = true, Style = "Barracks"})
@@ -286,6 +290,7 @@ local layouts = {
 			b:Building("Production Hall", c[1].X, c[1].Z, 84, 98, {Height = 28, Wide = true, Style = "Industrial"})
 			platform(b, "Inspection Catwalk", c[1].X + 22, c[1].Z, 14, 11, 28, 28)
 			local furnace = c[1] + Vector3.new(-17, 0, -2)
+			b:ChartFootprint(furnace.X, furnace.Z, 24, 27, "Landmark")
 			b:Crate(furnace.X, furnace.Z, 24, 5, 27, "Trim")
 			b:Part("Cold Furnace", Vector3.new(17, 13, 13), CFrame.new(furnace + Vector3.new(0, 13, 0))
 				* CFrame.Angles(0, 0, math.pi / 2), "Cover", {Shape = Enum.PartType.Cylinder})
@@ -330,6 +335,7 @@ local layouts = {
 			b:Building("Barracks", c[3].X, c[3].Z, 79, 66, {Rooms = true, Style = "Barracks"})
 			b:Building("Vehicle Shelter", c[4].X, c[4].Z, 77, 76, {Open = true, Wide = true, Style = "Shelter"})
 			underground(b, c[5].X, c[5].Z)
+			b:ChartFootprint(c[6].X, c[6].Z, 18, 30, "Landmark")
 			platform(b, "Observation Platform", c[6].X, c[6].Z, 10, 18, 30, 24)
 			loadingMarks(b, c[4].X, c[4].Z, 23, 97)
 			b:Mark("Radar Access Road", c[2].X, c[2].Z + 48, 22, 19, {Role = "Paving"})

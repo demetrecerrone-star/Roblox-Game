@@ -30,7 +30,7 @@ assert {
     ("ModuleScript", name)
     for name in ("Config", "Match", "MatchRules", "Arsenal", "ProfileService", "Progression", "MapService",
                  "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
-                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "CampaignLayouts",
+                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "TeamMinimap", "CampaignLayouts",
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "SettingsRules", "CamouflageCatalog",
                  "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "ZombiesCrossRules", "ZombiesCrossService",

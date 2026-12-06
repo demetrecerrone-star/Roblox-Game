@@ -116,6 +116,24 @@ for index, record in service.Catalog do
 	assert(map.Attributes.SpawnCandidateCount == 24 and map.Attributes.ZoneCount == 6)
 	assert(map == service.Build(record.Id))
 	local layout = layouts.All[index]
+	local count = map.Attributes.ChartCount
+	assert(count >= 4 and count <= 8, record.Id .. ' should have a bounded set of real map footprints')
+	local hasUnderground = false
+	for footprint = 1, count do
+		local center = map.Attributes['ChartCenter' .. footprint]
+		local size = map.Attributes['ChartSize' .. footprint]
+		assert(size.X > 0 and size.Z > 0)
+		assert(math.abs(center.X) + size.X / 2 <= layout.Width / 2)
+		assert(math.abs(center.Z) + size.Z / 2 <= layout.Depth / 2)
+		if map.Attributes['ChartKind' .. footprint] == 'Underground' then
+			hasUnderground = true
+			assert(center == Vector3.new(0, 0, 90) and size == Vector3.new(76, 0, 80))
+		end
+	end
+	assert(hasUnderground == (record.Id == 'whiteout'))
+	for zone, name in ipairs(layout.Zones) do
+		assert(map.Attributes['ChartZone' .. zone] == name)
+	end
 	assert(not service.IsInBounds(Vector3.new(layout.Width, 0, 0)))
 	assert(service.IsInBounds(Vector3.new(0, 3, 0)))
 	assert(service.IsInBounds(Vector3.new(0, -12, 85)) == (record.Id == 'whiteout'))

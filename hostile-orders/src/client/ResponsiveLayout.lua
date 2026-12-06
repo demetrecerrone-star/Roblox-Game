@@ -1,6 +1,9 @@
+local TouchLayout = require(script.Parent.TouchLayout)
+
 local ResponsiveLayout = {}
 
 local panelWidth, panelHeight = 872, 438
+local lastTouchSettings, lastTouchViewport, lastTouchAmmoX
 ResponsiveLayout.PanelWidth = panelWidth
 ResponsiveLayout.PanelHeight = panelHeight
 
@@ -30,7 +33,37 @@ function ResponsiveLayout.centered(viewportWidth, requestedWidth, leftEdge, righ
 	return x, width
 end
 
-function ResponsiveLayout.hud(viewport, touch, minimap, scoreboard, leftHanded, sideMode)
+local function placeTouchAmmo(viewport, settings, y, width, height, pad, gap)
+	local blocked = {}
+	for _, action in ipairs(TouchLayout.actions) do
+		local x, centerY, size = TouchLayout.bounds(action.key, viewport, settings)
+		x, centerY = x * viewport.X, centerY * viewport.Y
+		local radius = size * 0.5 + gap
+		if centerY + radius > y and centerY - radius < y + height then
+			table.insert(blocked, { left = x - radius, right = x + radius })
+		end
+	end
+	table.sort(blocked, function(a, b)
+		return a.left < b.left
+	end)
+	local right = viewport.X - pad
+	table.insert(blocked, { left = right, right = right })
+	local ideal = math.floor((viewport.X - width) * 0.5)
+	local start, closest, distance = pad, ideal, math.huge
+	for _, interval in ipairs(blocked) do
+		local finish = math.min(right, math.floor(interval.left))
+		if finish - start >= width then
+			local candidate = math.clamp(ideal, start, finish - width)
+			if math.abs(candidate - ideal) < distance then
+				closest, distance = candidate, math.abs(candidate - ideal)
+			end
+		end
+		start = math.max(start, math.ceil(interval.right))
+	end
+	return closest
+end
+
+function ResponsiveLayout.hud(viewport, touch, minimap, scoreboard, leftHanded, sideMode, equipment, touchSettings)
 	local width, height = math.max(1, viewport.X), math.max(1, viewport.Y)
 	local compact = width < 620 or height < 265
 	local mapSize = compact and 78 or 104
@@ -53,7 +86,17 @@ function ResponsiveLayout.hud(viewport, touch, minimap, scoreboard, leftHanded, 
 	local healthY = touch and (minimap and not leftHanded and mapSize + 15 or 61) or height - 66
 	local ammoX = width - pad - ammoWidth
 	local ammoY = height - 62
-	if cornerAmmo then
+	local ammoHeight = equipment and 78 or 49
+	if equipment then
+		ammoY = math.max(0, height - pad - ammoHeight)
+		if touch then
+			if touchSettings ~= lastTouchSettings or viewport ~= lastTouchViewport then
+				lastTouchAmmoX = placeTouchAmmo(viewport, touchSettings, ammoY, ammoWidth, ammoHeight, pad, gap)
+				lastTouchSettings, lastTouchViewport = touchSettings, viewport
+			end
+			ammoX = lastTouchAmmoX
+		end
+	elseif cornerAmmo then
 		ammoX, ammoY = pad, 8
 	elseif touch and not leftHanded then
 		if compact then
@@ -67,7 +110,7 @@ function ResponsiveLayout.hud(viewport, touch, minimap, scoreboard, leftHanded, 
 		mapSize = mapSize, pad = pad, actionWidth = actionWidth, scoreX = scoreX, pauseX = pauseX,
 		clockX = clockX, clockWidth = clockWidth, noticeX = noticeX, noticeWidth = noticeWidth,
 		healthX = healthX, healthY = math.max(0, healthY), healthWidth = healthWidth,
-		ammoX = ammoX, ammoY = math.max(0, ammoY), ammoWidth = ammoWidth,
+		ammoX = ammoX, ammoY = math.max(0, ammoY), ammoWidth = ammoWidth, ammoHeight = ammoHeight,
 	}
 end
 

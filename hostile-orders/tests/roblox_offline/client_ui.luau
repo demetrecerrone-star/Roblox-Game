@@ -281,7 +281,7 @@ for _, kind in ipairs(kinds) do
 end
 local client = create("Folder", "Client")
 for _, name in ipairs({
-	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
+	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
 	"MatchResults", "TouchHudEditor", "DeploymentClasses",
@@ -441,16 +441,24 @@ end
 
 do
 	local touch = runModule(client.TouchLayout)
+	local layout = runModule(client.ResponsiveLayout)
 	for _, dimensions in ipairs(compactSizes) do
 		local viewport = roblox.Vector2.new(table.unpack(dimensions))
 		for _, leftHanded in ipairs({ false, true }) do
 			for _, scale in ipairs({ 0.75, 1, 1.35 }) do
 				local prior = {}
+				local options = { touchScale = scale, touchLeftHanded = leftHanded, touchOffsets = {} }
+				local hud = layout.hud(viewport, true, true, true, leftHanded, false, true, options)
+				assert(hud.ammoY > viewport.Y * 0.5 + 12, "The equipment card must clear the center of aim.")
+				assert(hud.ammoX >= 0 and hud.ammoX + hud.ammoWidth <= viewport.X and hud.ammoY + hud.ammoHeight <= viewport.Y,
+					"The equipment card stays inside the safe viewport.")
 				for _, control in ipairs(touch.actions) do
-					local options = { touchScale = scale, touchLeftHanded = leftHanded, touchOffsets = {} }
 					local fractionX, fractionY, pixels = touch.bounds(control.key, viewport, options)
 					local x, y, radius = fractionX * viewport.X, fractionY * viewport.Y, pixels * 0.5
 					assert(x >= radius and y >= radius and x + radius <= viewport.X and y + radius <= viewport.Y)
+					assert(x + radius <= hud.ammoX or x - radius >= hud.ammoX + hud.ammoWidth
+						or y + radius <= hud.ammoY or y - radius >= hud.ammoY + hud.ammoHeight,
+						"The equipment card must leave room for the touch " .. control.key .. " action.")
 					for _, bounds in ipairs(prior) do
 						assert(math.abs(bounds[1] - x) >= bounds[3] + radius or math.abs(bounds[2] - y) >= bounds[3] + radius,
 							"Default touch buttons overlap at compact viewport: " .. control.key)
@@ -660,12 +668,65 @@ local team = create("Team", "Rookwell")
 player.Team = team
 state:SetAttribute("Phase", "Active")
 state:SetAttribute("Mode", "Standard")
+state:SetAttribute("MapId", "black_harbor")
 local map = create("Model", "HostileOrdersMap", world)
+map:SetAttribute("MapId", "black_harbor")
 map:SetAttribute("Width", 420)
 map:SetAttribute("Depth", 340)
+map:SetAttribute("ChartCount", 1)
+map:SetAttribute("ChartCenter1", roblox.Vector3.new(0, 0, -85))
+map:SetAttribute("ChartSize1", roblox.Vector3.new(86, 0, 88))
+map:SetAttribute("ChartKind1", "Structure")
+map:SetAttribute("ChartZone2", "Warehouse A")
+map:SetAttribute("ChartZone5", "Customs Office")
 frame()
 assert(cover.Enabled and cover.Reticle.Visible)
-assert(find("TeamMinimap").Visible and find("Friendly"))
+do
+	local minimap = find("TeamMinimap")
+	local chart = minimap.Chart
+	local outline = chart.Footprints.Structure
+	local heading = chart.TeamMarkers.OwnHeading
+	assert(minimap.Visible and heading.Rotation == 0)
+	assert(math.abs(chart.Size.X.Scale / chart.Size.Y.Scale - 420 / 340) < 0.001)
+	assert(math.abs(outline.Position.Y.Scale - 0.25) < 0.001 and math.abs(outline.Size.X.Scale - 86 / 420) < 0.001)
+	assert(find("MatchNotice").Text == "Customs Office")
+	local originalCamera = world.CurrentCamera.CFrame
+	world.CurrentCamera.CFrame = roblox.CFrame.lookAt(roblox.Vector3.zero, roblox.Vector3.new(1, 0, 0))
+	rootPart.Position = roblox.Vector3.new(0, 0, -85)
+	local npcTeam = create("Team", "Harrow")
+	partner.Team = team
+	partner:SetAttribute("InMatch", true)
+	local allyCharacter = create("Model", "AllyCharacter", world)
+	partner.Character = allyCharacter
+	local allyHumanoid = create("Humanoid", "Humanoid", allyCharacter)
+	allyHumanoid.Health = 100
+	local allyRoot = create("Part", "HumanoidRootPart", allyCharacter)
+	allyRoot.Position = roblox.Vector3.new(21, 14, -85)
+	frame()
+	assert(math.abs(heading.Rotation - 90) < 0.001 and find("MatchNotice").Text == "Warehouse A")
+	local ally = assert(chart.TeamMarkers.Friendly)
+	assert(ally.Elevation.Text == "▲" and math.abs(ally.Position.X.Scale - 0.55) < 0.001)
+	allyRoot.Position = roblox.Vector3.new(21, -14, -85)
+	frame()
+	assert(ally.Elevation.Text == "▼")
+	allyHumanoid.Health = 0
+	frame()
+	assert(not chart.TeamMarkers.Friendly, "Eliminated teammates must disappear from the map.")
+	allyHumanoid.Health = 100
+	partner.Team = npcTeam
+	frame()
+	assert(not chart.TeamMarkers.Friendly, "Opponent positions must never appear in the minimap.")
+	state:SetAttribute("MapId", "whiteout")
+	frame()
+	assert(not minimap.Visible, "A stale streamed map must not appear during a map change.")
+	state:SetAttribute("MapId", "black_harbor")
+	partner.Team, partner.Character = nil, nil
+	partner:SetAttribute("InMatch", false)
+	allyCharacter:Destroy()
+	rootPart.Position = roblox.Vector3.zero
+	world.CurrentCamera.CFrame = originalCamera
+	frame()
+end
 local beforeInspect = combat.LastAction
 input("Inspect")
 assert(player.Character:GetAttribute("LocalInspectPulse") == 1 and combat.LastAction == beforeInspect)
@@ -685,10 +746,23 @@ input("Scoreboard")
 assert(find("Rows"))
 auditMenu("Scoreboard")
 click("Back")
+assert(not find("EquipmentReadout").Visible, "The HUD must wait for the active character's equipment to replicate.")
+player.Character:SetAttribute("LethalName", "Frag Grenade")
+player.Character:SetAttribute("TacticalName", "Flashbang")
+player.Character:SetAttribute("LethalReady", true)
+player.Character:SetAttribute("TacticalReady", true)
+frame()
+assert(find("EquipmentReadout").Visible and find("LethalName").Text == "Frag Grenade" and find("TacticalName").Text == "Flashbang")
+assert(find("LethalHint").Visible and find("LethalHint").Text == "RB" and find("TacticalHint").Visible and find("TacticalHint").Text == "LB")
+assert(find("LethalCount").Text == "1" and find("TacticalCount").Text == "1")
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
 service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 frame()
 assert(find("TouchActions").Visible and find("TouchFIRE").Text == "FIRE")
+assert(find("EquipmentReadout").Visible and not find("LethalHint").Visible and not find("TacticalHint").Visible)
+player.Character:SetAttribute("LethalReady", false)
+frame()
+assert(find("LethalCount").Text == "0" and find("TacticalCount").Text == "1" and find("TouchFIRE").Visible)
 do
 	local roster = runModule(shared.Arsenal)
 	local assault, nextClass = roster.Presets[1], roster.Presets[2]
@@ -768,6 +842,9 @@ end
 do
 	local safe = find("Screen")
 	local original = safe.AbsoluteSize
+	state:SetAttribute("FeedAttacker", "First Player")
+	state:SetAttribute("FeedVictim", "Second Player")
+	state:SetAttribute("FeedSequence", (state:GetAttribute("FeedSequence") or 0) + 1)
 	for _, dimensions in ipairs(compactSizes) do
 		safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
 		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
@@ -776,6 +853,9 @@ do
 		local minimap = find("TeamMinimap")
 		assert(clock.Position.X.Offset + clock.Size.X.Offset < pause.Position.X.Offset, "Score does not overlap pause.")
 		assert(minimap.Position.X.Offset + minimap.Size.X.Offset < clock.Position.X.Offset, "Minimap does not overlap score.")
+		local notice, elimination = find("MatchNotice"), find("EliminationFeed1")
+		assert(elimination.Visible and notice.Position.X.Offset + notice.Size.X.Offset < elimination.Position.X.Offset,
+			"The current area and kill feed must have separate space.")
 	end
 	safe.AbsoluteSize = original
 	safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
@@ -796,6 +876,7 @@ service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 state:SetAttribute("Mode", "Hardcore")
 frame()
 assert(not cover.Reticle.Visible and not find("TeamMinimap").Visible and not find("Ammo").Visible)
+assert(not find("EquipmentReadout").Visible, "Hardcore keeps the equipment readout hidden.")
 local veil = assert(cover:FindFirstChild("FlashEffect"))
 player.Character:SetAttribute("FlashUntil", time + 0.35)
 frame()

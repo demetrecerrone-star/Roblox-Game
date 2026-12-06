@@ -113,12 +113,16 @@ function MapService.Build(mapId)
 	model:SetAttribute("Width", layout.Width)
 	model:SetAttribute("Depth", layout.Depth)
 	model:SetAttribute("ZoneCount", #layout.Zones)
+	for index, name in ipairs(layout.Zones) do
+		model:SetAttribute("ChartZone" .. index, name)
+	end
 	local success, candidates, floorRay = pcall(function()
 		local builder = MapBuilder.new(model, layout.Palette)
 		local centers = getCenters(layout)
 		builder:Deck("Map Ground", 0, 0, layout.Width, layout.Depth, 0, "Ground", layout.GroundGap)
 		buildBoundary(builder, layout)
 		layout.Build(builder, centers)
+		model:SetAttribute("ChartCount", builder.ChartCount)
 		model.Parent = Workspace
 		return collectSpawns(model, layout, centers)
 	end)
