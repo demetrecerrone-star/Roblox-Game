@@ -10,13 +10,21 @@ local events = function()
 	return {
 		Connect = function(_, handler)
 			table.insert(listeners, handler)
-			return { Disconnect = function() end }
+			local index = #listeners
+			return { Disconnect = function() listeners[index] = false end }
 		end,
-		Once = function(_, handler)
-			table.insert(listeners, handler)
+		Once = function(self, handler)
+			local connection
+			connection = self:Connect(function(...)
+				connection:Disconnect()
+				handler(...)
+			end)
+			return connection
 		end,
 		Fire = function(_, ...)
-			for _, handler in listeners do handler(...) end
+			for _, handler in listeners do
+				if handler then handler(...) end
+			end
 		end,
 	}
 end
@@ -42,6 +50,7 @@ local function object(kind)
 end
 local function model(name)
 	local attrs = {}
+	local signals = {}
 	local body = object(name)
 	body.Parent = true
 	local head = object('Head')
@@ -61,7 +70,19 @@ local function model(name)
 	function body:WaitForChild(name) return self:FindFirstChild(name) end
 	function body:FindFirstChildOfClass(name) return self:FindFirstChild(name) end
 	function body:GetAttribute(name) return attrs[name] end
-	function body:SetAttribute(name, value) attrs[name] = value end
+	function body:GetAttributeChangedSignal(name)
+		signals[name] = signals[name] or events()
+		return signals[name]
+	end
+	function body:SetAttribute(name, value)
+		if attrs[name] == value then
+			return
+		end
+		attrs[name] = value
+		if signals[name] then
+			signals[name]:Fire()
+		end
+	end
 	return body
 end
 local players = { PlayerAdded = events(), PlayerRemoving = events(), roster = {} }
@@ -88,7 +109,11 @@ function workspaceMock:GetServerTimeNow() return seconds end
 function workspaceMock:Raycast(_, vector)
 	if self.hit then return { Instance = self.hit, Position = vector.Unit * 8, Normal = Vector3.zAxis } end
 end
-local weaponPresentation = { Build = function()
+local thirdPersonCamo
+local weaponPresentation = { Build = function(_, _, _, camouflage)
+	if camouflage then
+		thirdPersonCamo = camouflage
+	end
 	local view = object('Weapon')
 	view.PrimaryPart = object('WeaponRoot')
 	view.PivotTo = function() end
@@ -105,11 +130,22 @@ end }
 local arsenal = luau.load(fs.readFile(base .. 'shared/Arsenal.lua'))()
 local assets = { Arsenal = arsenal, WeaponPresentation = weaponPresentation }
 function assets:WaitForChild(name) return self[name] end
+local poseUpdates = 0
 local services = {
 	Debris = { AddItem = function() end },
 	Players = players,
 	ReplicatedStorage = { WaitForChild = function() return assets end },
 	RunService = { Heartbeat = heartbeat },
+	TweenService = { Create = function(_, joint, _, goal)
+		return {
+			Cancel = function() end,
+			Play = function()
+				assert(joint.Name == 'WeaponMount')
+				joint.C0 = goal.C0
+				poseUpdates += 1
+			end,
+		}
+	end },
 	Workspace = workspaceMock,
 }
 local env = setmetatable({
@@ -125,6 +161,7 @@ local env = setmetatable({
 		return { NextNumber = function(_, a, b) return if a then (a + b)/2 else 0.25 end }
 	end },
 	RaycastParams = { new = function() return {} end },
+	TweenInfo = { new = function() return {} end },
 	Vector3 = Vector3,
 	CFrame = roblox.CFrame,
 	Color3 = roblox.Color3,
@@ -149,6 +186,9 @@ combat.Start({
 	CanDamage = function(source, target) return source.mode == 'Hardcore' or source.Team ~= target.Team end,
 	GetMode = function(p) return p.mode end,
 	GetLoadout = function(p) return testLoadouts[p] end,
+	GetWeaponCamouflage = function(p, id)
+		return if p == attacker and id == 'weapon.ar.01' then 'camouflage.blackout' else nil
+	end,
 	OnElimination = function() scored += 1 end,
 	OnAssist = function() assisted += 1 end,
 	OnWeaponUsed = function() used += 1 end,
@@ -167,10 +207,13 @@ local function fire(p, aim)
 end
 local function ammo(p) return p.Character:GetAttribute('Ammo') end
 assert(ammo(attacker) == 30)
+assert(thirdPersonCamo == 'camouflage.blackout' and attacker.Character:GetAttribute('WeaponCamouflage') == thirdPersonCamo)
+assert(enemy.Character:GetAttribute('WeaponCamouflage') == '')
 fire(attacker, Vector3.new(0 / 0, 0, 0))
 assert(ammo(attacker) == 30 and enemy.Character.contents.Humanoid.Health == 100)
 fire(attacker)
 assert(ammo(attacker) == 29 and enemy.Character.contents.Humanoid.Health < 100)
+assert(enemy.Character:GetAttribute('DamagePulse') == 1)
 fire(attacker)
 assert(ammo(attacker) == 29, 'Accepted a shot before cadence elapsed')
 advance(0.4)
@@ -185,8 +228,12 @@ fire(attacker)
 assert(enemy.Character.contents.Humanoid.Health == damaged, 'Damaged protected spawn')
 remote.OnServerEvent:Fire(attacker, 'Reload')
 assert(attacker.Character:GetAttribute('Reloading') == true)
+assert(attacker.Character:GetAttribute('ReloadStartAt') == seconds)
+assert(attacker.Character:GetAttribute('ReloadFinishAt') > seconds)
+assert(poseUpdates == 1)
 advance(2.5)
 assert(ammo(attacker) == 30 and attacker.Character:GetAttribute('Reserve') == 87)
+assert(attacker.Character:GetAttribute('ReloadFinishAt') == 0 and poseUpdates == 2)
 fire(ally)
 for _ = 1, 5 do advance(0.4); fire(attacker) end
 assert(scored == 1 and assisted == 1, 'Elimination or assist was duplicated or uncredited')
@@ -196,9 +243,17 @@ advance(0.4)
 local usedBefore = used
 fire(attacker)
 assert(npcHits == 1 and used == usedBefore and scored == 1, 'Range mutated match progression')
+workspaceMock.hit = nil
+advance(0.2)
+local rangeAmmo = ammo(attacker)
+local rangeShot = attacker.Character:GetAttribute('ShotPulse')
+remote.OnServerEvent:Fire(attacker, 'Melee', -Vector3.zAxis)
+assert(attacker.Character:GetAttribute('MeleePulse') == 1 and ammo(attacker) == rangeAmmo)
+assert(attacker.Character:GetAttribute('ShotPulse') == rangeShot)
 attacker.activity = 'pve'
 attacker.mode = 'Zombies'
-advance(0.4)
+workspaceMock.hit = npc.contents.Head
+advance(1)
 fire(attacker)
 assert(npcHits == 2 and used == usedBefore, 'PvE is not routed without match stats')
 workspaceMock.hit = ally.Character.contents.Head
@@ -244,6 +299,7 @@ assert(pveEquipmentUsed == 0)
 remote.OnServerEvent:Fire(zombie, 'Lethal', -Vector3.zAxis * 1.3)
 remote.OnServerEvent:Fire(zombie, 'Lethal', -Vector3.zAxis)
 assert(pveEquipmentUsed == 1, 'PvE equipment did not enforce aim validation and cooldown')
+assert(zombie.Character:GetAttribute('EquipmentPulse') == 1 and zombie.Character:GetAttribute('EquipmentAction') == 'Lethal')
 print('Zombies combat mock passed: starter slot, purchase capacity, ammo carryover, reserve restock and health preservation')
 
 services.CollectionService = { HasTag = function() return false end }
@@ -289,9 +345,9 @@ local wall = { GetAttribute = function(_, field) return field == 'HostileOrdersW
 workspaceMock.hit = nil
 workspaceMock.Raycast = function() return { Instance = wall, Normal = -Vector3.xAxis, Position = Vector3.xAxis * 2 } end
 move('WallRun', 1)
-assert(state() == 'WallRun')
+assert(state() == 'WallRun' and attacker.Character:GetAttribute('WallRunSide') == 1)
 advance(0.7)
-assert(state() == 'Sprint')
+assert(state() == 'Sprint' and attacker.Character:GetAttribute('WallRunSide') == 0)
 move('WallRun', 1)
 assert(state() == 'Sprint', 'Repeated wall run without landing')
 humanoid.FloorMaterial = roblox.Enum.Material.Grass

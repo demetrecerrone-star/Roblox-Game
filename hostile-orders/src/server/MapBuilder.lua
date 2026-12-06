@@ -23,6 +23,8 @@ function MapBuilder:Part(name, size, position, role, options)
 	part.CanQuery = part.CanCollide or options.Query == true
 	part.CastShadow = options.Shadow ~= false
 	part.Shape = options.Shape or Enum.PartType.Block
+	part.Reflectance = options.Reflectance or 0
+	part.Transparency = options.Transparency or 0
 	if options.WallRun then
 		part:SetAttribute("HostileOrdersWallRun", true)
 		part:SetAttribute("WallRunnable", true)
@@ -32,6 +34,31 @@ function MapBuilder:Part(name, size, position, role, options)
 	end
 	part.Parent = self.Parent
 	return part
+end
+
+function MapBuilder:Detail(name, size, position, role, options)
+	local visual = table.clone(options or {})
+	visual.Collide = false
+	visual.Query = false
+	visual.Shadow = visual.Shadow == true
+	local part = self:Part(name, size, position, role, visual)
+	part:SetAttribute("MapDetail", true)
+	return part
+end
+
+function MapBuilder:Pipe(name, from, to, diameter, role)
+	local middle = (from + to) / 2
+	local direction = (to - from).Unit
+	local up = math.abs(direction:Dot(Vector3.yAxis)) > 0.99 and Vector3.xAxis or Vector3.yAxis
+	local frame = CFrame.lookAt(middle, to, up) * CFrame.Angles(0, math.pi / 2, 0)
+	return self:Detail(name, Vector3.new((to - from).Magnitude, diameter, diameter), frame, role,
+		{Shape = Enum.PartType.Cylinder})
+end
+
+function MapBuilder:Mark(name, x, z, width, depth, options)
+	options = options or {}
+	local position = CFrame.new(x, (options.Y or 0) + 0.035, z) * CFrame.Angles(0, options.Angle or 0, 0)
+	return self:Detail(name, Vector3.new(width, 0.06, depth), position, options.Role or "Accent", options)
 end
 
 function MapBuilder:Deck(name, x, z, width, depth, top, role, gap)
@@ -129,14 +156,56 @@ function MapBuilder:Sign(name, position, width, height, face)
 	label.Parent = gui
 end
 
-function MapBuilder:Light(position)
+function MapBuilder:Light(position, brightness, range)
 	local fixture = self:Part("Utility Light", Vector3.new(6, 0.3, 1), position,
 		"Lamp", {Collide = false, Shadow = false})
 	local light = Instance.new("PointLight")
 	light.Color = fixture.Color
-	light.Range = 30
-	light.Brightness = 1.2
+	light.Range = range or 30
+	light.Brightness = brightness or 1.2
 	light.Parent = fixture
+end
+
+function MapBuilder:Facade(name, from, to, outward, height, opening, style, upper)
+	local direction = (to - from).Unit
+	local length = (to - from).Magnitude
+	local function band(label, offset, y, width, tall, role, depth, profile)
+		local position = (from + to) / 2 + direction * offset + Vector3.yAxis * y + outward * (0.78 + depth / 2)
+		local frame = CFrame.lookAt(position, position + direction)
+		self:Detail(name .. " " .. label, Vector3.new(depth, tall, width), frame, role, profile)
+	end
+	band("Fascia", 0, height - 0.55, length + 0.9, 1.08, "Panel", 0.45)
+	if opening then
+		local offset, openingWidth, openingHeight = table.unpack(opening)
+		band("Header", offset, openingHeight + 0.31, openingWidth + 1.1, 0.56, "Accent", 0.16)
+		for _, side in {-1, 1} do
+			band("Door Jamb", offset + (openingWidth / 2 + 0.25) * side, openingHeight / 2,
+				0.46, openingHeight, "Trim", 0.34)
+		end
+	end
+	if style == "Shelter" then
+		return
+	end
+	if style == "Glazed" and not opening then
+		band("Upper Glazing", 0, height * 0.51, length - 9, 4.4, "Glazing", 0.16, {Reflectance = 0.12})
+		band("Transom", 0, height * 0.48, length - 9, 0.3, "Panel", 0.24)
+		return
+	end
+	local inset = opening and (length - opening[2]) / 4 or length / 3
+	local span = math.max(4, inset * 0.72)
+	local windowY = height * (upper and 0.52 or 0.66)
+	for _, side in {-1, 1} do
+		local offset = side * (length / 2 - inset)
+		if style == "Glazed" or style == "Barracks" then
+			band("Glazing", offset, windowY, span, 3.8, "Glazing", 0.18, {Reflectance = 0.1})
+			band("Sill", offset, windowY - 1.85, span + 0.8, 0.36, "Panel", 0.4)
+		elseif style == "Bunker" then
+			band("Glazing Strip", offset, windowY, span, 1.35, "Glazing", 0.21)
+		else
+			band("Vent Plate", offset, windowY, span, 2.3, "Panel", 0.16)
+			band("Vent Opening", offset, windowY, span * 0.88, 0.68, "Glazing", 0.27)
+		end
+	end
 end
 
 function MapBuilder:Building(name, x, z, width, depth, layout)
@@ -148,10 +217,10 @@ function MapBuilder:Building(name, x, z, width, depth, layout)
 	local left, right, front, back = x - width / 2, x + width / 2, z - depth / 2, z + depth / 2
 	local function shell(y, height, exterior)
 		local walls = {
-			{Vector3.new(left, y, front), Vector3.new(right, y, front), 0},
-			{Vector3.new(left, y, back), Vector3.new(right, y, back), 0},
-			{Vector3.new(left, y, front), Vector3.new(left, y, back), -depth / 5},
-			{Vector3.new(right, y, front), Vector3.new(right, y, back), depth / 5},
+			{Vector3.new(left, y, front), Vector3.new(right, y, front), 0, -Vector3.zAxis},
+			{Vector3.new(left, y, back), Vector3.new(right, y, back), 0, Vector3.zAxis},
+			{Vector3.new(left, y, front), Vector3.new(left, y, back), -depth / 5, -Vector3.xAxis},
+			{Vector3.new(right, y, front), Vector3.new(right, y, back), depth / 5, Vector3.xAxis},
 		}
 		for index, wall in walls do
 			local role = layout.Open and "Trim" or "Wall"
@@ -162,6 +231,9 @@ function MapBuilder:Building(name, x, z, width, depth, layout)
 			end
 			local openings = exterior and {{wall[3], widthAtWall, doorHeight}} or {}
 			self:Wall(name .. " Wall", wall[1], wall[2], height, role, openings, exterior)
+			if layout.Style and index <= 2 then
+				self:Facade(name, wall[1], wall[2], wall[4], height, openings[1], layout.Style, not exterior)
+			end
 		end
 	end
 

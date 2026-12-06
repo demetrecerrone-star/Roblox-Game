@@ -2,6 +2,7 @@ local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("HostileOrders")
@@ -17,6 +18,11 @@ local STARTER_MELEE = "weapon.melee.01"
 local ASSIST_WINDOW = 10
 local MAX_AIM_COMPONENT = 2
 local RANDOM = Random.new()
+local WORLD_HIP_POSE = CFrame.new(0.64, -0.37, -0.73)
+local WORLD_AIM_POSE = CFrame.new(0.48, -0.17, -0.81)
+local WORLD_RELOAD_POSE = CFrame.new(0.62, -0.55, -0.59) * CFrame.Angles(-0.32, 0.18, -0.17)
+local WORLD_SPRINT_POSE = CFrame.new(0.63, -0.49, -0.64) * CFrame.Angles(-0.28, 0.15, -0.23)
+local WORLD_TRAVERSE_POSE = CFrame.new(0.62, -0.57, -0.53) * CFrame.Angles(-0.37, 0.13, -0.31)
 
 local function clock()
 	return Workspace:GetServerTimeNow()
@@ -40,8 +46,16 @@ local function characterAlive(actor)
 end
 
 local function getWeapon(id, attachments, fallback)
-	local weapon = if id then Arsenal.getWeaponStats(id, attachments[id]) else nil
-	return weapon or Arsenal.getWeaponStats(fallback, nil)
+	local approved = id and attachments[id]
+	local weapon = if id then Arsenal.getWeaponStats(id, approved) else nil
+	if not weapon then
+		return Arsenal.getWeaponStats(fallback, nil)
+	end
+	if approved and #approved > 0 then
+		weapon = table.clone(weapon)
+		weapon.presentationAttachments = approved
+	end
+	return weapon
 end
 
 local function slot(weapon)
@@ -58,8 +72,11 @@ local function publishAmmo(actor)
 	actor.character:SetAttribute("Reserve", current.reserve)
 end
 
-local function setReload(actor, reloading)
+local function setReload(actor, reloading, duration)
 	actor.reloading = reloading
+	local started = if reloading then clock() else 0
+	actor.character:SetAttribute("ReloadStartAt", started)
+	actor.character:SetAttribute("ReloadFinishAt", if reloading then started + duration else 0)
 	actor.character:SetAttribute("Reloading", reloading)
 end
 
@@ -70,31 +87,78 @@ local function cancelReload(actor)
 	end
 end
 
-local function setThirdPersonWeapon(actor, weapon)
+local function worldPose(character)
+	if character:GetAttribute("Reloading") then
+		return WORLD_RELOAD_POSE
+	end
+	local state = character:GetAttribute("MovementState")
+	if state == "Sprint" or state == "TacticalSprint" or state == "Slide" then
+		return WORLD_SPRINT_POSE
+	elseif state == "Vault" or state == "Mantle" then
+		return WORLD_TRAVERSE_POSE
+	elseif character:GetAttribute("Aiming") then
+		return WORLD_AIM_POSE
+	end
+	return WORLD_HIP_POSE
+end
+
+local function setThirdPersonWeapon(actor, weapon, camouflage)
 	if actor.model then
 		actor.model:Destroy()
 	end
 	local character = actor.character
 	local torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or actor.root
-	local model = WeaponPresentation.Build(weapon.category, weapon.id)
-	model:PivotTo(torso.CFrame * CFrame.new(0.64, -0.37, -0.73))
+	local model = WeaponPresentation.Build(weapon.category, weapon.id, weapon.presentationAttachments, camouflage)
+	local lastPose = worldPose(character)
+	model:PivotTo(torso.CFrame * lastPose)
 	model.Parent = character
-	local mount = Instance.new("WeldConstraint")
+	local mount = Instance.new("Motor6D")
+	mount.Name = "WeaponMount"
+	mount.C0 = lastPose
 	mount.Part0 = torso
 	mount.Part1 = model.PrimaryPart
 	mount.Parent = model.PrimaryPart
 	actor.model = model
+	local transition
+	local function updatePose()
+		if not model.Parent or not mount.Parent then
+			return
+		end
+		local target = worldPose(character)
+		if target == lastPose then
+			return
+		end
+		lastPose = target
+		if transition then
+			transition:Cancel()
+		end
+		transition = TweenService:Create(mount, TweenInfo.new(0.13, Enum.EasingStyle.Quad), { C0 = target })
+		transition:Play()
+	end
+	local poseConnections = {
+		character:GetAttributeChangedSignal("MovementState"):Connect(updatePose),
+		character:GetAttributeChangedSignal("Aiming"):Connect(updatePose),
+		character:GetAttributeChangedSignal("Reloading"):Connect(updatePose),
+	}
+	model.Destroying:Once(function()
+		if transition then
+			transition:Cancel()
+		end
+		for _, connection in ipairs(poseConnections) do
+			connection:Disconnect()
+		end
+	end)
 
 	for _, side in { "Right", "Left" } do
 		local arm = character:FindFirstChild(side .. "UpperArm")
 		local hand = character:FindFirstChild(side .. "Hand")
-		local twoHanded = weapon.category ~= "pistol" and weapon.category ~= "melee"
-		if not (arm and hand and (side == "Right" or twoHanded)) then
+		if not arm or not hand then
 			continue
 		end
-		local target = Instance.new("Attachment")
-		target.Position = if side == "Right" then Vector3.new(0.07, -0.20, 0.24) else Vector3.new(-0.11, -0.08, -0.43)
-		target.Parent = model.PrimaryPart
+		local target = model.PrimaryPart:FindFirstChild("Grip" .. side)
+		if not target then
+			continue
+		end
 		local ik = Instance.new("IKControl")
 		ik.Name = "HostileOrdersGrip" .. side
 		ik.Type = Enum.IKControlType.Position
@@ -115,6 +179,9 @@ local function equip(actor, index)
 	actor.sequence += 1
 	local weapon = actor.slots[index].weapon
 	local character = actor.character
+	local meleeId = actor.slots[3].weapon.id
+	local camouflage = actor.getCamouflage and actor.getCamouflage(actor.player, weapon.id)
+	local meleeCamouflage = actor.getCamouflage and actor.getCamouflage(actor.player, meleeId)
 	character:SetAttribute("WeaponId", weapon.id)
 	character:SetAttribute("WeaponName", weapon.displayName)
 	character:SetAttribute("WeaponSlot", index)
@@ -122,13 +189,18 @@ local function equip(actor, index)
 	character:SetAttribute("FireInterval", weapon.fireInterval)
 	character:SetAttribute("Automatic", weapon.fireMode == "auto")
 	character:SetAttribute("WeaponCategory", weapon.category)
+	character:SetAttribute("WeaponAttachments", table.concat(weapon.presentationAttachments or {}, ","))
+	character:SetAttribute("WeaponCamouflage", camouflage or "")
+	character:SetAttribute("MeleeWeaponId", meleeId)
+	character:SetAttribute("MeleeCamouflage", meleeCamouflage or "")
+	character:SetAttribute("WeaponControl", weapon.ratings.control or 65)
 	local original = Arsenal.getWeapon(weapon.id)
 	local mobilityDelta = weapon.ratings.mobility - original.ratings.mobility
 	local handlingDelta = weapon.ratings.handling - original.ratings.handling
 	character:SetAttribute("MobilityScale", math.clamp(1 + mobilityDelta / 210, 0.94, 1.06))
 	character:SetAttribute("AimScale", math.clamp(1 + handlingDelta / 160, 0.90, 1.10))
 	publishAmmo(actor)
-	setThirdPersonWeapon(actor, weapon)
+	setThirdPersonWeapon(actor, weapon, camouflage)
 end
 
 local function originFor(actor)
@@ -176,6 +248,13 @@ local function offensiveAction(actor)
 	if (character:GetAttribute("SpawnProtectedUntil") or 0) > 0 then
 		character:SetAttribute("SpawnProtectedUntil", 0)
 	end
+end
+
+local function equipmentCue(actor, action, id)
+	local character = actor.character
+	character:SetAttribute("EquipmentAction", action)
+	character:SetAttribute("EquipmentItem", id)
+	character:SetAttribute("EquipmentPulse", (character:GetAttribute("EquipmentPulse") or 0) + 1)
 end
 
 local function weaponSpread(actor, weapon, pellets)
@@ -350,7 +429,8 @@ function CombatService.Start(context)
 			publishAmmo(actor)
 		end
 		offensiveAction(actor)
-		actor.character:SetAttribute("ShotPulse", (actor.character:GetAttribute("ShotPulse") or 0) + 1)
+		local pulse = if melee then "MeleePulse" else "ShotPulse"
+		actor.character:SetAttribute(pulse, (actor.character:GetAttribute(pulse) or 0) + 1)
 		if context.OnWeaponUsed and context.IsActive(actor.player) then
 			context.OnWeaponUsed(actor.player, weapon.id)
 		end
@@ -446,6 +526,7 @@ function CombatService.Start(context)
 				root = root,
 				head = head,
 				ray = query,
+				getCamouflage = context.GetWeaponCamouflage,
 				slots = { slot(weapons[1]), weapons[2] and slot(weapons[2]), slot(weapons[3]) },
 				sequence = 0,
 				reloadToken = 0,
@@ -482,6 +563,7 @@ function CombatService.Start(context)
 			humanoid.HealthChanged:Connect(function(newHealth)
 				if newHealth < lastHealth then
 					actor.lastDamageAt = clock()
+					character:SetAttribute("DamagePulse", (character:GetAttribute("DamagePulse") or 0) + 1)
 				end
 				lastHealth = newHealth
 			end)
@@ -559,12 +641,13 @@ function CombatService.Start(context)
 			if actor.reloading or current.ammo >= weapon.capacity or current.reserve <= 0 then
 				return
 			end
-			setReload(actor, true)
 			actor.reloadToken += 1
 			actor.sequence += 1
 			local token = actor.reloadToken
 			local ratio = if actor.character:GetAttribute("perk.rapid-load") then 1 / 1.15 else 1
-			task.delay(weapon.reloadDuration * ratio, function()
+			local duration = weapon.reloadDuration * ratio
+			setReload(actor, true, duration)
+			task.delay(duration, function()
 				if actor.reloadToken ~= token then
 					return
 				end
@@ -604,6 +687,7 @@ function CombatService.Start(context)
 					actor.nextActionAt = now + 0.28
 					actor.sequence += 1
 					offensiveAction(actor)
+					equipmentCue(actor, action, if action == "Lethal" then actor.lethalId else actor.tacticalId)
 				end
 				return
 			end
@@ -625,6 +709,7 @@ function CombatService.Start(context)
 					actor.tacticalReady = false
 				end
 				actor.character:SetAttribute(action .. "Ready", false)
+				equipmentCue(actor, action, id)
 			end
 		end
 	end)

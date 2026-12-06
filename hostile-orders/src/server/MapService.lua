@@ -38,10 +38,25 @@ local function buildBoundary(builder, layout)
 	local southWest = Vector3.new(-x + 0.75, 0, z - 0.75)
 	local southEast = Vector3.new(x - 0.75, 0, z - 0.75)
 	local boundaryHeight = 12
-	builder:Wall("Perimeter North", northWest, northEast, boundaryHeight, "Trim")
-	builder:Wall("Perimeter East", northEast, southEast, boundaryHeight, "Trim")
-	builder:Wall("Perimeter South", southEast, southWest, boundaryHeight, "Trim")
-	builder:Wall("Perimeter West", southWest, northWest, boundaryHeight, "Trim")
+	local edges = {
+		{"North", northWest, northEast, Vector3.zAxis},
+		{"East", northEast, southEast, -Vector3.xAxis},
+		{"South", southEast, southWest, -Vector3.zAxis},
+		{"West", southWest, northWest, Vector3.xAxis},
+	}
+	for _, edge in edges do
+		local name, from, to, inward = table.unpack(edge)
+		builder:Wall("Perimeter " .. name, from, to, boundaryHeight, "Trim")
+		local direction = (to - from).Unit
+		local center = (from + to) / 2 + inward * 0.83 + Vector3.yAxis * (boundaryHeight - 1.1)
+		builder:Detail("Perimeter Cap Strip", Vector3.new(0.21, 1, (to - from).Magnitude),
+			CFrame.lookAt(center, center + direction), "Panel")
+		for _, fraction in {0.13, 0.37, 0.63, 0.87} do
+			local marker = from:Lerp(to, fraction) + inward * 0.94 + Vector3.yAxis * 7.4
+			builder:Detail("Perimeter Boundary Marker", Vector3.new(0.16, 2.4, 0.43),
+				CFrame.lookAt(marker, marker + direction) * CFrame.Angles(0.37, 0, 0), "Accent")
+		end
+	end
 end
 
 local function collectSpawns(model, layout, centers)

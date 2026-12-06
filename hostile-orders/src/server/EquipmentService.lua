@@ -1,7 +1,9 @@
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local WeaponPresentation = require(ReplicatedStorage:WaitForChild("HostileOrders"):WaitForChild("WeaponPresentation"))
 local EquipmentService = {}
 
 local COLOR_IMPACT = Color3.fromRGB(235, 171, 84)
@@ -29,6 +31,22 @@ local function effectOrb(parent, position, color, size, lifetime, transparency)
 	orb.Transparency = transparency or 0.45
 	Debris:AddItem(orb, lifetime)
 	return orb
+end
+
+local function equipmentProp(parent, id, position)
+	local model = WeaponPresentation.BuildEquipment(id)
+	if not model then
+		return nil
+	end
+	for _, part in model:GetChildren() do
+		if part:IsA("BasePart") then
+			part.Anchored = true
+		end
+	end
+	model:ScaleTo(2.4)
+	model:PivotTo(CFrame.new(position))
+	model.Parent = parent
+	return model
 end
 
 local function extendStatus(character, key, now, duration)
@@ -89,7 +107,7 @@ function EquipmentService.Create(context, damage, getActor)
 		end
 		minesByPart[entry.part] = nil
 		mineByOwner[entry.actor.player] = nil
-		entry.part:Destroy()
+		entry.model:Destroy()
 	end
 
 	function service.HitProp(part)
@@ -128,9 +146,11 @@ function EquipmentService.Create(context, damage, getActor)
 
 	local function addMine(actor, position)
 		clearMine(mineByOwner[actor.player])
-		local part = effectPart(folder, "ProximityMine", position, Vector3.new(1.05, 0.25, 1.05), COLOR_IMPACT)
+		local model = equipmentProp(folder, "equipment.proximity-mine", position)
+		model.Name = "ProximityMine"
+		local part = model.PrimaryPart
 		part.CanQuery = true
-		local entry = { part = part, actor = actor, readyAt = Workspace:GetServerTimeNow() + 0.6 }
+		local entry = { part = part, model = model, actor = actor, readyAt = Workspace:GetServerTimeNow() + 0.6 }
 		minesByPart[part] = entry
 		mineByOwner[actor.player] = entry
 		task.spawn(function()
@@ -138,7 +158,7 @@ function EquipmentService.Create(context, damage, getActor)
 				local now = Workspace:GetServerTimeNow()
 				local triggered = false
 				targets(actor, position + Vector3.yAxis * 0.15, 24, function(target, ratio)
-					if target.character:GetAttribute("perk.field-awareness") then
+					if target.player.Team ~= actor.player.Team and target.character:GetAttribute("perk.field-awareness") then
 						extendStatus(target.character, "EquipmentWarningUntil", now, 0.3)
 					end
 					if ratio < 0.25 and now >= entry.readyAt then
@@ -231,8 +251,12 @@ function EquipmentService.Create(context, damage, getActor)
 		end
 
 		local position = thrownPosition(actor, look, 26, false)
-		local marker = effectOrb(folder, position, COLOR_TACTICAL, 0.65, 1.1, 0.18)
+		local marker = equipmentProp(folder, id, position)
+		if not marker then
+			return false
+		end
 		remember(marker, actor, true)
+		Debris:AddItem(marker, 1.1)
 		task.delay(0.55, function()
 			if not marker.Parent or not sourceActive(actor) then
 				return
@@ -286,13 +310,21 @@ function EquipmentService.Create(context, damage, getActor)
 				remember(smokeSource, actor, true)
 				Debris:AddItem(smokeSource, 7)
 			elseif id == "equipment.decoy" then
-				local source = effectPart(folder, "DecoySource", position, Vector3.one * 0.3, COLOR_TACTICAL)
+				local source = equipmentProp(folder, id, position)
 				remember(source, actor, true)
 				Debris:AddItem(source, 6)
 				task.spawn(function()
+					local duration = 0.36
 					while source.Parent do
-						effectOrb(folder, position + Vector3.yAxis, COLOR_IMPACT, 1.2, 0.15)
-						task.wait(0.55)
+						local center = position + Vector3.yAxis * 0.75
+						local streak = effectPart(folder, "DecoyTrace", center + look * 2.5, Vector3.new(0.045, 0.045, 5),
+							Color3.fromRGB(241, 195, 126))
+						streak.CFrame = CFrame.lookAt(streak.Position, streak.Position + look)
+						streak.Transparency = 0.42
+						Debris:AddItem(streak, 0.09)
+						effectOrb(folder, center, COLOR_IMPACT, 0.66, 0.09, 0.54)
+						task.wait(duration)
+						duration = if duration == 0.36 then 0.71 else 0.36
 					end
 				end)
 			end

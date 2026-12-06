@@ -20,6 +20,15 @@ local loadModule = fixture.serverModuleLoader(workspace, {
 local service = loadModule('MapService')
 local layouts = loadModule('MapLayouts')
 local directionOffsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+local landmarks = {
+	black_harbor = {'Cargo Container', 'Cargo Crane Boom', 'Distant Service Barge'},
+	lockdown = {'Civic Sculpture Crosspiece', 'Skyline Window Ribbon', 'Planting Bed'},
+	dustline = {'Relay Mast', 'Relay Array', 'Sandstone Ridge'},
+	ironworks = {'Cold Furnace', 'Furnace Exhaust', 'Overhead Utility Conduit'},
+	whiteout = {'Radar Dome', 'Radome Service Ring', 'Bunker Bulkhead Header'},
+}
+local mobilePartBudget = 500
+local mobileLightBudget = 12
 
 local function cellKey(x, z)
 	return x * 1000 + z
@@ -118,16 +127,31 @@ for index, record in service.Catalog do
 		table.insert(spawnPoints, point)
 	end
 	local parts = fixture.parts(map)
-	local wallRuns = 0
+	local names = {}
+	local wallRuns, pointLights = 0, 0
 	for _, part in parts do
+		names[part.Name] = true
 		if part.Attributes.HostileOrdersWallRun then
 			wallRuns += 1
 		end
+		if part.Attributes.MapDetail then
+			assert(not part.CanCollide and not part.CanTouch and not part.CanQuery,
+				'Render-only geometry overlaps match physics or combat queries')
+		end
+		for _, child in part.Children do
+			if child.ClassName == 'PointLight' then
+				pointLights += 1
+			end
+		end
 	end
 	assert(wallRuns > 0, 'Map has no wall-run surfaces')
+	for _, name in landmarks[record.Id] do
+		assert(names[name], string.format('%s landmark missing: %s', record.Name, name))
+	end
+	assert(#parts <= mobilePartBudget and pointLights <= mobileLightBudget, record.Name .. ' exceeds the mobile scene budget')
 	local reachableCellCount = reachGround(map, layout.Width, layout.Depth, spawnPoints)
-	print(string.format('%s: %d parts, %d clear connected spawns, %d reachable ground cells',
-		record.Name, #parts, #spawnPoints, reachableCellCount))
+	print(string.format('%s: %d parts, %d lights, %d clear connected spawns, %d reachable ground cells',
+		record.Name, #parts, pointLights, #spawnPoints, reachableCellCount))
 	service.Destroy()
 	assert(map.Destroyed and not lobby.Destroyed)
 	workspace.Now += 20

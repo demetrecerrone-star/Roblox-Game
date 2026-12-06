@@ -167,6 +167,8 @@ local function newRuntime()
 		end,
 	}
 	local zombieUsers = {}
+	local zombiePartyUsers = {}
+	local zombieReservations = {}
 	local zombies = {
 		getSpawn = function(player) return if zombieUsers[player] then { Position = { zombies = true } } else nil end,
 		isActive = function(player) return zombieUsers[player] == true end,
@@ -178,8 +180,34 @@ local function newRuntime()
 			zombieUsers[player] = true
 			return true
 		end,
+		startParty = function(roster, mapId, respawn)
+			assert(mapId == "quarantine_zero" and type(respawn) == "function")
+			for _, player in roster do
+				zombieUsers[player] = true
+				zombiePartyUsers[player] = true
+			end
+			return true
+		end,
 		stop = function(player)
 			zombieUsers[player] = nil
+			zombiePartyUsers[player] = nil
+		end,
+		disconnect = function(player)
+			if zombiePartyUsers[player] then
+				zombieReservations[player.UserId] = true
+			end
+			zombieUsers[player] = nil
+			zombiePartyUsers[player] = nil
+		end,
+		tryRejoin = function(player)
+			if not zombieReservations[player.UserId] then
+				return false
+			end
+			assert(player:GetAttribute("ProfileStatus") == "Ready")
+			zombieReservations[player.UserId] = nil
+			zombieUsers[player] = true
+			zombiePartyUsers[player] = true
+			return true
 		end,
 		onPlayerDeath = function(player)
 			player.zombiesDied = zombieUsers[player] == true
@@ -501,5 +529,47 @@ side.wait(3.05)
 assert(player.zombiesDied and #player.spawns == zombieSpawnCount, "multiplayer death timer overrode Zombies lifecycle")
 side.action(player, "ZombiesLeave")
 assert(side.runtime.GetMode(player) == "Standard" and not player.Character.root.Position.zombies)
+
+local squad = newRuntime()
+local leader = squad.add(31)
+local loading = squad.add(32, "Loading")
+local teammate = squad.add(33)
+local fourth = squad.add(34)
+local outsider = squad.add(35)
+local roster = { leader, loading, teammate, fourth }
+squad.group(roster)
+assert(squad.state:GetAttribute("ZombiesCoopAvailable"))
+squad.action(teammate, "ZombiesCoopStart", "quarantine_zero")
+assert(not teammate.Character.root.Position.zombies and teammate:GetAttribute("ZombiesNotice") ~= "")
+squad.action(leader, "ZombiesCoopStart", "quarantine_zero")
+assert(not leader.Character.root.Position.zombies and leader:GetAttribute("ZombiesNotice") ~= "")
+loading:SetAttribute("ProfileStatus", "Ready")
+squad.wait(0.2)
+squad.action(leader, "Queue", "Standard")
+assert(squad.state:GetAttribute("QueueStandard") == 4)
+squad.wait(0.2)
+squad.action(leader, "ZombiesCoopStart", "quarantine_zero")
+assert(squad.state:GetAttribute("QueueStandard") == 0)
+for _, member in roster do
+	assert(squad.runtime.GetMode(member) == "Zombies" and member.Character.root.Position.zombies)
+end
+assert(not outsider.Character.root.Position.zombies)
+squad.action(teammate, "ZombiesLeave")
+assert(squad.runtime.GetMode(teammate) == "Standard" and squad.runtime.GetMode(leader) == "Zombies")
+squad.remove(fourth)
+local returning = squad.add(34, "Loading")
+assert(squad.runtime.GetMode(returning) == "Standard")
+returning:SetAttribute("ProfileStatus", "Ready")
+squad.wait(0.2)
+assert(squad.runtime.GetMode(returning) == "Zombies" and returning.Character.root.Position.zombies)
+
+local oversized = newRuntime()
+local five = {}
+for id = 41, 45 do
+	table.insert(five, oversized.add(id))
+end
+oversized.group(five)
+oversized.action(five[1], "ZombiesCoopStart", "quarantine_zero")
+assert(oversized.runtime.GetMode(five[1]) == "Standard" and five[1]:GetAttribute("ZombiesNotice") ~= "")
 
 print("Passed Hostile Orders Match.create lifecycle scenarios in a mocked Roblox server")

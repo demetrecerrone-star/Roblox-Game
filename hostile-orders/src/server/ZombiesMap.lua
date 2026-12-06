@@ -90,11 +90,11 @@ local function makeCover(parent, layout, mapId, zone, center)
 	end
 end
 
-function ZombiesMap.build(map, slot, owner)
+function ZombiesMap.build(map, slot, owners)
 	local layout = layouts[map.id]
 	local world = Instance.new("Model")
 	world.Name = "HostileOrdersZombies_" .. slot
-	world.ModelStreamingMode = if owner then Enum.ModelStreamingMode.PersistentPerPlayer else Enum.ModelStreamingMode.Atomic
+	world.ModelStreamingMode = if owners then Enum.ModelStreamingMode.PersistentPerPlayer else Enum.ModelStreamingMode.Atomic
 
 	local geometry = Instance.new("Folder")
 	geometry.Name = "Environment"
@@ -176,7 +176,7 @@ function ZombiesMap.build(map, slot, owner)
 		strip.CanCollide, strip.CanQuery = false, false
 	end
 	world.Parent = Workspace
-	if owner then
+	for _, owner in owners or {} do
 		world:AddPersistentPlayer(owner)
 	end
 	return {

@@ -20,12 +20,18 @@ for _, partNames in rigs do
 		end
 		assert(operators.Apply(nil, character, record.FactionId, record.Id) == record.Id)
 		local uniform = assert(character:FindFirstChild('HostileOrdersUniform'))
-		assert(#uniform:GetChildren() >= 10)
-		for _, part in uniform:GetChildren() do
+		local pieces = uniform:GetChildren()
+		assert(#pieces >= 10 and #pieces <= 30)
+		local insignias = 0
+		for _, part in pieces do
 			assert(part.Massless and not part.CanCollide and not part.CanTouch and not part.CanQuery)
 			local weld = assert(part:FindFirstChildOfClass('WeldConstraint'))
 			assert(weld.Part1 == part and weld.Part0.Parent == character)
+			if part:FindFirstChild('FactionInsignia') then
+				insignias += 1
+			end
 		end
+		assert(insignias == 2 and typeof(character:GetAttribute('UniformSleeve')) == 'Color3')
 		assert(operators.Apply(nil, character, 'Harrow', 'operator.mason') == 'operator.graves')
 		assert(uniform.Parent == nil)
 		assert(character:GetAttribute('OperatorId') == 'operator.graves')

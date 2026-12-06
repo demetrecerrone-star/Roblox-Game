@@ -9,7 +9,7 @@ for test_file in tests/*.luau; do
   luau "$test_file"
 done
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
-for suite in client_ui combat map_geometry operators weapon_presentations zombies_geometry zombies_runtime; do
+for suite in campaign_geometry client_ui combat map_geometry operators weapon_presentations zombies_geometry zombies_runtime; do
   lune run "tests/roblox_offline/$suite.luau"
 done
 rojo build default.project.json -o "$output"
@@ -26,7 +26,8 @@ assert {
     ("ModuleScript", name)
     for name in ("Config", "Match", "MatchRules", "Arsenal", "ProfileService", "Progression", "MapService",
                  "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
-                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview")
+                 "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "CampaignLayouts",
+                 "CampaignWorld", "SettingsRules", "CamouflageCatalog", "SettingsController", "TouchLayout")
 } <= items
 print("Place XML contains the expected scripts and modules.")
 PY

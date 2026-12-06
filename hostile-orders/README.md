@@ -4,16 +4,17 @@ Original Roblox FPS for private testing in Experience 4. The game sources and wo
 
 ## Current build
 
-- Standard and Hardcore 5v5 Team Deathmatch, local parties and queues, streamed arena readiness, map voting, five multiplayer grayboxes and a solo firing range.
-- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, Blackout mastery and leased save data.
-- Solo Zombies preview with three grayboxes, wave progression, quests and extraction. Four-player logic is covered in simulation. Co-op gameplay still needs integration.
-- Twelve solo campaign graybox chapters with objectives, evidence, checkpoints, difficulty and subtitle sequences. Final environments, animations, audio and device playtests are pending.
+- Standard and Hardcore 5v5 Team Deathmatch, local parties and queues, streamed arena readiness, map voting, five multiplayer maps with distinct landmarks, and a solo firing range.
+- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, and equippable Blackout and other earned weapon finishes.
+- Three Zombies maps for solo or two to four players in a same-server party. Parties share waves and extraction, while players have individual credits, loadouts and rewards. Teammate revive, next-wave redeployment and reconnect within the live server are supported.
+- Twelve solo campaign chapters with authored environments, objectives, evidence, checkpoints, difficulty and subtitle sequences.
+- Profile-backed subtitle, motion, flash, controller aim and touch-layout options. The original Black Harbor listing artwork is tracked in `assets/hostile-orders-thumbnail.jpg`.
 
 ## Build and verify
 
 Install Rojo 7.7.1, Luau 0.749, Lune 0.11.2 and Python 3. Run `tools/verify.sh` from this project directory. It compiles all Luau, runs rule tests and offline runtime fixtures, and produces `HostileOrders.rbxlx`. GitHub Actions attaches the verified file as `HostileOrders-build-only`.
 
-The offline fixtures check Match orchestration, profile storage behavior, controls, combat and generated geometry. Roblox Studio multiplayer sessions, live DataStore validation and Android/Xbox playtests are release gates.
+The offline fixtures check Match orchestration, profile storage, controls, combat, camouflage, Campaign geometry and solo and co-op Zombies behavior. Live Roblox multiplayer, live DataStore validation, Android and Xbox playtests, and final animation and audio are release gates. Zombies public matchmaking, late join and cross-server recovery are pending.
 
 ## Private playtest
 

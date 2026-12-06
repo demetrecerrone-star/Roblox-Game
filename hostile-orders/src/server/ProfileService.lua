@@ -8,11 +8,14 @@ local TextService = game:GetService("TextService")
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local Arsenal = require(shared:WaitForChild("Arsenal"))
 local Progression = require(shared:WaitForChild("Progression"))
+local SettingsRules = require(shared:WaitForChild("SettingsRules"))
+local CamouflageCatalog = require(shared:WaitForChild("CamouflageCatalog"))
 
 local ProfileService = {}
 local store = not RunService:IsStudio() and DataStoreService:GetDataStore("HostileOrdersPlayerProfiles_v1") or nil
 local leaseDuration = 120
 local autosaveInterval = 40
+local settingsSaveDelay = 3
 local sessions = {}
 local retries = {}
 local closing = false
@@ -302,6 +305,85 @@ function ProfileService.selectOperator(player, factionId, operatorId)
 	return true
 end
 
+function ProfileService.getWeaponCamouflage(player, weaponId)
+	return CamouflageCatalog.equipped(ProfileService.get(player), weaponId)
+end
+
+function ProfileService.equipWeaponCamouflage(player, weaponId, camouflageId)
+	local profile = ProfileService.get(player)
+	if not profile then
+		return false, "Progress is not available."
+	end
+	if not CamouflageCatalog.get(weaponId, camouflageId) then
+		return false, "Choose a camouflage designed for this weapon."
+	end
+	if not CamouflageCatalog.canEquip(profile.ownedCosmetics, weaponId, camouflageId) then
+		return false, "Earn this mastery camouflage before equipping it."
+	end
+	local selection = if camouflageId == CamouflageCatalog.DefaultId then nil else camouflageId
+	if profile.equippedCosmetics[weaponId] ~= selection then
+		profile.equippedCosmetics[weaponId] = selection
+		markChanged(player, sessions[player])
+		task.defer(ProfileService.save, player)
+	end
+	return true
+end
+
+function ProfileService.getSettings(player)
+	local profile = ProfileService.get(player)
+	if not profile then
+		return nil, player:GetAttribute("HostileOrdersProfileStatus") or "Loading settings."
+	end
+	local session = sessions[player]
+	return {
+		settings = SettingsRules.reconcile(profile.settings),
+		savePending = session.savedRevision < session.revision,
+	}
+end
+
+function ProfileService.setSettings(player, patch)
+	local profile = ProfileService.get(player)
+	if not profile then
+		return false, player:GetAttribute("HostileOrdersProfileStatus") or "Loading settings."
+	end
+	local settings, reason, changed = SettingsRules.apply(profile.settings, patch)
+	if not settings then
+		return false, reason
+	end
+	if changed then
+		for key in pairs(patch) do
+			profile.settings[key] = settings[key]
+		end
+		local session = sessions[player]
+		session.revision += 1
+		if not session.settingsSaveScheduled then
+			session.settingsSaveScheduled = true
+			task.delay(settingsSaveDelay, function()
+				if sessions[player] == session then
+					session.settingsSaveScheduled = false
+					if session.savedRevision < session.revision then
+						ProfileService.save(player)
+					end
+				end
+			end)
+		end
+	end
+	return true
+end
+
+function ProfileService.resetSettings(player)
+	local snapshot, reason = ProfileService.getSettings(player)
+	if not snapshot then
+		return false, reason
+	end
+	local patch = table.clone(SettingsRules.Defaults)
+	patch.touchOffsets = {}
+	for name in pairs(snapshot.settings.touchOffsets) do
+		patch.touchOffsets[name] = { x = 0, y = 0 }
+	end
+	return ProfileService.setSettings(player, patch)
+end
+
 function ProfileService.snapshot(player)
 	local profile = ProfileService.get(player)
 	if not profile then
@@ -318,11 +400,13 @@ function ProfileService.snapshot(player)
 		customLoadouts = deepCopy(profile.customLoadouts),
 		selectedOperatorsByFaction = deepCopy(profile.selectedOperatorsByFaction),
 		ownedCosmetics = deepCopy(profile.ownedCosmetics),
+		equippedCosmetics = deepCopy(profile.equippedCosmetics),
 		lifetimeStats = deepCopy(profile.lifetimeStats),
 		zombiesRank = profile.zombiesRank,
 		zombiesXP = profile.zombiesXP,
 		zombiesRecords = deepCopy(profile.zombiesRecords),
 		challenges = Progression.getChallenges(profile, os.time()),
+		settings = SettingsRules.reconcile(profile.settings),
 		savePending = sessions[player].savedRevision < sessions[player].revision,
 	}
 end

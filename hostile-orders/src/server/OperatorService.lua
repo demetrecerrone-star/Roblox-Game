@@ -79,6 +79,7 @@ local function insignia(part, face, colors, rookwell)
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	gui.PixelsPerStud = 160
 	gui.LightInfluence = 0.18
+	gui.MaxDistance = 115
 	gui.Parent = part
 	local glyph = mark(gui, 0.5, 0.5, 0.8, 0.84, colors.Trim)
 	local accent = colors.Accent
@@ -129,6 +130,8 @@ local function dressHead(folder, head, record, colors)
 			accessory(folder, head, "Headset Earpiece", Vector3.new(0.12, 0.33, 0.3),
 				Vector3.new(0.47 * side, 0.03, 0.08), colors.Trim, smooth, nil, Enum.PartType.Ball)
 		end
+		accessory(folder, head, "Headset Microphone", Vector3.new(0.3, 0.068, 0.08),
+			Vector3.new(0.28, -0.16, -0.43), colors.Trim, smooth, CFrame.Angles(0, 0.32, 0), Enum.PartType.Ball)
 	end
 end
 
@@ -141,9 +144,19 @@ local function dressBody(folder, character, torso, record, palette)
 		accessory(folder, torso, "Field Vest", Vector3.new(0.86, 0.8, 0.17), Vector3.new(0, 0.03, 0.49 * side), palette.Trim, fabric)
 		accessory(folder, torso, "Armor Panel", Vector3.new(0.72, 0.55, 0.12), Vector3.new(0, 0.02, 0.59 * side),
 			palette.Plate, metal, nil, rookwell and Enum.PartType.Block or Enum.PartType.Ball)
-		local patch = accessory(folder, torso, "Faction Patch", Vector3.new(0.24, 0.31, 0.04),
+		local patch = accessory(folder, torso, "Faction Patch", Vector3.new(side == 1 and 0.36 or 0.26, 0.31, 0.04),
 			Vector3.new(side == -1 and -0.2 or 0, 0.13, 0.66 * side), palette.Trim, fabric)
 		insignia(patch, face, palette, rookwell)
+		for _, strap in {-1, 1} do
+			accessory(folder, torso, "Shoulder Strap", Vector3.new(0.105, 0.22, 0.052),
+				Vector3.new(0.29 * strap, 0.35, 0.579 * side), palette.Plate, fabric)
+		end
+	end
+	accessory(folder, torso, "Utility Panel", Vector3.new(0.57, 0.23, 0.11),
+		Vector3.new(0, -0.25, -0.6), palette.Trim, fabric)
+	for _, index in {-1, 0, 1} do
+		accessory(folder, torso, "Utility Panel Stitch", Vector3.new(0.026, 0.17, 0.025),
+			Vector3.new(0.145 * index, -0.25, -0.665), palette.Plate, fabric)
 	end
 	for _, shoulder in {"Left", "Right"} do
 		local limb = character:FindFirstChild(shoulder .. "UpperArm") or character:FindFirstChild(shoulder .. " Arm")
@@ -154,6 +167,15 @@ local function dressBody(folder, character, torso, record, palette)
 				palette.Plate, fabric, rotation, rookwell and Enum.PartType.Block or Enum.PartType.Ball)
 			accessory(folder, limb, "Faction Arm Band", Vector3.new(0.11, 0.095, 0.62), Vector3.new(0.51 * side, 0.05, 0),
 				palette.Accent, fabric)
+			if not rookwell then
+				accessory(folder, limb, "Faction Arm Band", Vector3.new(0.11, 0.054, 0.5),
+					Vector3.new(0.51 * side, -0.083, 0), palette.Accent, fabric)
+			end
+		end
+		local leg = character:FindFirstChild(shoulder .. "LowerLeg")
+		if leg then
+			accessory(folder, leg, "Reinforced Knee Panel", Vector3.new(0.62, 0.26, 0.105),
+				Vector3.new(0, 0.31, -0.49), palette.Trim, fabric, nil, Enum.PartType.Ball)
 		end
 	end
 end

@@ -1,0 +1,86 @@
+local Fixture = require("./geometry_fixture")
+local Roblox = require("@lune/roblox")
+local Catalog = require("../../src/shared/CampaignCatalog")
+local workspace = Fixture.newInstance("Workspace")
+local module = Fixture.serverModuleLoader(workspace, {
+	Instance = {new = Fixture.newInstance},
+	script = {Parent = {CampaignLayouts = "CampaignLayouts"}},
+})
+local Layouts = module("CampaignLayouts")
+local World = module("CampaignWorld")
+local CFrame, Vector3 = Roblox.CFrame, Roblox.Vector3
+
+local assertions = 0
+local function checked(ok, message)
+	assertions += 1
+	assert(ok, message)
+end
+
+for number, mission in Catalog.Missions do
+	local geometry = Fixture.newInstance("Model")
+	local origin = Vector3.new(480 * number, 0, 2800)
+	local layout = Layouts.get(number)
+	World.build(geometry, layout, origin)
+	local params = {FilterDescendantsInstances = {geometry}}
+	local parts = Fixture.parts(geometry)
+	checked(#parts >= 60 and #parts <= 260, mission.title .. " exceeds the stage scenery budget")
+	local sceneNames = {}
+	for _, part in parts do
+		if part.Name == "WaypointSign" then
+			for _, child in part.Children do
+				local caption = child.Children[1]
+				if caption then
+					sceneNames[caption.Text] = true
+				end
+			end
+		end
+	end
+
+	local function clearFooting(point, expected)
+		local footing = workspace:Raycast(point + Vector3.yAxis * 3, -Vector3.yAxis * 5, params)
+		checked(footing ~= nil, mission.title .. " has a floor gap at " .. tostring(point))
+		checked(math.abs(footing.Position.Y - point.Y) < 0.22, mission.title .. " has a step at a surface join")
+		checked(footing.Instance.Name == expected or footing.Instance.Name == "WalkableLanding",
+			mission.title .. " has an obstructed walking surface from " .. footing.Instance.Name)
+	end
+
+	for _, zone in layout.zones do
+		checked(sceneNames[zone.name], zone.name .. " is missing its waypoint sign")
+		local checkpoints = {
+			World.point(origin, zone, 0, -zone.forwardSize / 2 + 6.5, 0),
+			World.point(origin, zone, 0, zone.forwardSize / 2 - 8, 0),
+		}
+		for _, point in checkpoints do
+			clearFooting(point, "WalkableLanding")
+			checked(#workspace:GetPartBoundsInBox(CFrame.new(point + Vector3.yAxis * 3), Vector3.new(2.8, 4.5, 2.8),
+				params) == 0, zone.name .. " has an obstructed checkpoint or main objective")
+		end
+	end
+
+	for index, leg in layout.legs do
+		local start = origin + Vector3.new(leg.ax, leg.ay, leg.az)
+		local finish = origin + Vector3.new(leg.bx, leg.by, leg.bz)
+		local direction = Vector3.new(leg.dx, 0, leg.dz)
+		local side = Vector3.new(-leg.dz, 0, leg.dx)
+		for _, offset in {-4.9, 0, 4.9} do
+			for sample = 0, 8 do
+				clearFooting(start:Lerp(finish, sample / 8) + side * offset, "ConnectedWalkway")
+			end
+			local a = start - direction * 5 + side * offset + Vector3.yAxis * 2.85
+			local b = finish + direction * 5 + side * offset + Vector3.yAxis * 2.85
+			local blocked = workspace:Raycast(a, b - a, params)
+			checked(not blocked, mission.title .. " route " .. index .. " is blocked by " .. (blocked and blocked.Instance.Name or "nothing"))
+		end
+
+		local before = layout.path[index]
+		local after = layout.path[index + 1]
+		for _, pair in {{before, start, -1}, {after, finish, 1}} do
+			local portal = pair[2] + Vector3.yAxis * 2.85
+			local center = origin + Vector3.new(pair[1].x, pair[1].y + 2.85, pair[1].z)
+			local approach = workspace:Raycast(center, portal + direction * pair[3] * 0.01 - center, params)
+			checked(not approach, mission.title .. " path to " .. (pair[1].name or "landing") .. " is blocked")
+		end
+	end
+end
+
+print(("Campaign generated geometry passed %d checks over twelve mission environments."):format(assertions))

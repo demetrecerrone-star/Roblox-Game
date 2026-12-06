@@ -148,6 +148,21 @@ assert(Session.disconnect(team, 11, 100))
 assert(not Session.join(team, 11, 190))
 assert(Session.join(team, 55, 190))
 
+local reservedDowned = newSession({ 61, 62 })
+assert(Session.damage(reservedDowned, 61, 200, 1))
+assert(Session.beginRevive(reservedDowned, 62, 61, 1))
+assert(Session.disconnect(reservedDowned, 61, 2))
+assert(not Session.finishRevive(reservedDowned, 62, 61, 5))
+assert(Session.join(reservedDowned, 61, 15))
+assert(reservedDowned.players[61].state == "Downed" and reservedDowned.players[61].downedUntil == 31)
+assert(Session.disconnect(reservedDowned, 61, 16))
+assert(Session.join(reservedDowned, 61, 32))
+assert(reservedDowned.players[61].state == "Eliminated")
+assert(Session.setReady(reservedDowned, 62, true))
+Session.step(reservedDowned, 32)
+assert(reservedDowned.phase == "Wave" and reservedDowned.players[61].state == "Alive")
+assert(reservedDowned.players[61].credits == Catalog.StarterCredits)
+
 local shop = newSession({ 111 }, "silent_ridge")
 local buyer = shop.players[111]
 buyer.credits = 100000

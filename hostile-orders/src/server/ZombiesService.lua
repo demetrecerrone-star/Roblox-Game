@@ -17,14 +17,19 @@ local Profiles = require(script.Parent:WaitForChild("ProfileService"))
 
 local Zombies = {}
 local sessions = {}
+local runs = {}
+local reservations = {}
 local mapSlots = {}
+local REVIVE_DISTANCE = 9
+local REVIVE_MOVEMENT_TOLERANCE = 2.2
+local ASSIST_WINDOW = 10
 
 local function clock()
 	return Workspace:GetServerTimeNow()
 end
 
-local function getPlayerState(run)
-	return run.session.players[run.player.UserId]
+local function getPlayerState(run, player)
+	return run.session.players[player.UserId]
 end
 
 local function attribute(player, name, value)
@@ -34,15 +39,43 @@ local function attribute(player, name, value)
 	end
 end
 
-local function status(run, message)
-	attribute(run.player, "Objective", message)
-	attribute(run.player, "Notice", message)
+local function status(run, message, player)
+	if player then
+		attribute(player, "Objective", message)
+		attribute(player, "Notice", message)
+	else
+		run.objective = message
+		for _, seat in run.seats do
+			if seat.player then
+				attribute(seat.player, "Objective", message)
+				attribute(seat.player, "Notice", message)
+			end
+		end
+	end
 end
 
-local function reflect(run, now)
-	local player = run.player
+local function counts(session)
+	local roster, alive, ready, yes, no, reserves = 0, 0, 0, 0, 0, 0
+	for playerId, participant in session.players do
+		if participant.connected then
+			roster += 1
+			alive += if participant.state == "Alive" then 1 else 0
+			ready += if participant.state == "Alive" and session.ready[playerId] then 1 else 0
+			if participant.state ~= "Eliminated" then
+				yes += if session.votes[playerId] == true then 1 else 0
+				no += if session.votes[playerId] == false then 1 else 0
+			end
+		elseif not participant.departed then
+			reserves += 1
+		end
+	end
+	return { roster = roster, alive = alive, ready = ready, yes = yes, no = no, reserves = reserves }
+end
+
+local function reflect(run, player, now, summary)
 	local session = run.session
-	local participant = getPlayerState(run)
+	local participant = getPlayerState(run, player)
+	summary = summary or counts(session)
 	attribute(player, "Phase", session.phase)
 	attribute(player, "Round", session.round)
 	attribute(player, "Credits", participant.credits)
@@ -57,15 +90,26 @@ local function reflect(run, now)
 	attribute(player, "Powered", session.powered)
 	attribute(player, "Records", session.questRecordCount)
 	attribute(player, "QuestComplete", session.questComplete == true)
+	attribute(player, "Roster", summary.roster)
+	attribute(player, "Alive", summary.alive)
+	attribute(player, "Ready", participant.state == "Alive" and session.ready[player.UserId] == true)
+	attribute(player, "ReadyCount", summary.ready)
+	attribute(player, "VoteChoice", if session.votes[player.UserId] == true then "Extract"
+		elseif session.votes[player.UserId] == false then "Stay" else "")
+	attribute(player, "VotesExtract", summary.yes)
+	attribute(player, "VotesStay", summary.no)
+	attribute(player, "Reserves", summary.reserves)
+	attribute(player, "RespawnRound", if participant.state == "Eliminated" and session.phase ~= "Ended" then session.round + 1 else 0)
 end
 
-local function syncHealth(run)
-	local avatar = run.character
+local function syncHealth(run, player)
+	local seat = run.seats[player.UserId]
+	local avatar = seat.character
 	local target = avatar and avatar:FindFirstChildOfClass("Humanoid")
 	if not target or target.Health <= 0 then
 		return
 	end
-	local participant = getPlayerState(run)
+	local participant = getPlayerState(run, player)
 	target.MaxHealth = participant.maxHealth
 	local health = math.max(1, participant.health)
 	if target.Health ~= health then
@@ -75,39 +119,61 @@ local function syncHealth(run)
 	avatar:SetAttribute("TacticalReady", participant.tactical > 0)
 	avatar:SetAttribute("perk.quick-hands", participant.upgrades.quick_handling == true)
 	avatar:SetAttribute("perk.fleetfoot", participant.upgrades.endurance == true)
+	local root = avatar:FindFirstChild("HumanoidRootPart")
+	if root then
+		if participant.state == "Eliminated" and not root.Anchored then
+			root.Anchored = true
+			seat.anchoredDuringElimination = true
+		elseif seat.anchoredDuringElimination and participant.state ~= "Eliminated" then
+			root.Anchored = false
+			seat.anchoredDuringElimination = false
+		end
+	end
 end
 
 local function queueRewards(run)
 	for _, reward in Session.drainRewards(run.session) do
 		reward.finishedAt = os.time()
-		table.insert(run.pendingRewards, reward)
+		local seat = run.seats[reward.playerId]
+		if seat then
+			table.insert(seat.pendingRewards, reward)
+		end
 	end
 end
 
-local function sendRewards(run)
-	if run.savingRewards or #run.pendingRewards == 0 then
+local function sendRewards(seat)
+	local player = seat.player
+	if not player or seat.savingRewards or #seat.pendingRewards == 0 then
 		return
 	end
-	run.savingRewards = true
+	seat.savingRewards = true
 	task.spawn(function()
-		while #run.pendingRewards > 0 do
-			local reward = run.pendingRewards[1]
-			local ok, recorded, reason = pcall(Profiles.awardZombies, run.player, reward.rewardId, reward)
+		while seat.player == player and #seat.pendingRewards > 0 do
+			local reward = seat.pendingRewards[1]
+			local ok, recorded, reason = pcall(Profiles.awardZombies, player, reward.rewardId, reward)
 			if not ok or (not recorded and reason == "unavailable") then
 				break
 			end
-			table.remove(run.pendingRewards, 1)
+			table.remove(seat.pendingRewards, 1)
 		end
-		run.savingRewards = false
+		seat.savingRewards = false
 	end)
+end
+
+local function currentRoot(run, player)
+	local seat = run.seats[player.UserId]
+	local character = seat and seat.character
+	return if seat and seat.player == player and character and character == player.Character
+		then character:FindFirstChild("HumanoidRootPart") else nil
 end
 
 local function addPrompt(run, part, objectText, actionText, callback)
 	return Maps.addPrompt(part, objectText, actionText, function(player)
-		local character = player.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if player ~= run.player or sessions[player] ~= run or not root or run.session.phase == "Ended"
-			or (root.Position - part.Position).Magnitude > 13 or getPlayerState(run).state ~= "Alive" then
+		if sessions[player] ~= run or run.session.phase == "Ended" or getPlayerState(run, player).state ~= "Alive" then
+			return
+		end
+		local root = currentRoot(run, player)
+		if not root or (root.Position - part.Position).Magnitude > 13 then
 			return
 		end
 		local obstruction = Workspace:Raycast(root.Position, part.Position - root.Position, run.rays)
@@ -115,7 +181,7 @@ local function addPrompt(run, part, objectText, actionText, callback)
 			return
 		end
 		callback(player)
-		reflect(run, clock())
+		reflect(run, player, clock())
 	end)
 end
 
@@ -173,9 +239,13 @@ local function makePickup(run, position, token, pickup)
 		local collected = Session.claimPickup(run.session, player.UserId, token)
 		if collected then
 			if collected == "ammo_supply" then
-				Combat.Restock(player)
+				for _, seat in run.seats do
+					if seat.player and Zombies.isPlaying(seat.player) then
+						Combat.Restock(seat.player)
+					end
+				end
 			end
-			status(run, name .. " collected")
+			status(run, name .. " collected", player)
 			item:Destroy()
 		end
 	end)
@@ -190,23 +260,24 @@ end
 local function refreshedBuy(run, player, result, slot, name)
 	if result then
 		Combat.RefreshLoadout(player, slot)
-		status(run, name)
+		status(run, name, player)
 	else
-		status(run, "Check credits and the selected slot.")
+		status(run, "Check credits and the selected slot.", player)
 	end
 end
 
-local function allowReplace(run, key)
-	if #getPlayerState(run).weapons < 2 then
-		run.confirm = nil
+local function allowReplace(run, player, key)
+	local seat = run.seats[player.UserId]
+	if #getPlayerState(run, player).weapons < 2 then
+		seat.confirm = nil
 		return true
 	end
-	if run.confirm and run.confirm.key == key and run.confirm.untilTime > clock() then
-		run.confirm = nil
+	if seat.confirm and seat.confirm.key == key and seat.confirm.untilTime > clock() then
+		seat.confirm = nil
 		return true
 	end
-	run.confirm = { key = key, untilTime = clock() + 5 }
-	status(run, "Interact again to replace your second firearm.")
+	seat.confirm = { key = key, untilTime = clock() + 5 }
+	status(run, "Interact again to replace your second firearm.", player)
 	return false
 end
 
@@ -219,7 +290,7 @@ local function populateStations(run)
 				status(run, session.map.zones[zone] .. " opened")
 				gate:Destroy()
 			else
-				status(run, "A connected zone and " .. price .. " credits are required.")
+				status(run, "A connected zone and " .. price .. " credits are required.", player)
 			end
 		end)
 	end
@@ -229,7 +300,7 @@ local function populateStations(run)
 	local weaponName = Arsenal.WeaponsById[weaponId].displayName
 	local rack = Maps.makeStation(map, 1, "Supply Rack", Vector3.new(-8, 1.4, 9))
 	addPrompt(run, rack, weaponName, "Buy  750", function(player)
-		if not allowReplace(run, "rack") then
+		if not allowReplace(run, player, "rack") then
 			return
 		end
 		local slot = Session.buyRackWeapon(session, player.UserId, weaponId, 750, 2, true)
@@ -239,30 +310,30 @@ local function populateStations(run)
 	local ammo = Maps.makeStation(map, 1, "Ammunition", Vector3.new(8, 1.4, 9))
 	addPrompt(run, ammo, "Ammunition", "Refill  250+", function(player)
 		local slot = Combat.GetEquippedSlot(player)
-		local owner = getPlayerState(run)
+		local owner = getPlayerState(run, player)
 		local weapon = owner.weapons[slot]
 		local tier = weapon and Catalog.Refits[weapon.tier]
 		local price = if tier then tier.ammoPrice else 250
 		if weapon and owner.credits >= price and Combat.Restock(player, slot) and Session.buyAmmo(session, player.UserId, slot, true) then
-			status(run, "Reserve ammo refilled")
+			status(run, "Reserve ammo refilled", player)
 		else
-			status(run, "Equip a firearm with room in reserve and enough credits.")
+			status(run, "Equip a firearm with room in reserve and enough credits.", player)
 		end
 	end)
 
 	local charges = Maps.makeStation(map, 1, "Equipment Supply", Vector3.new(8, 1.4, -9))
 	addPrompt(run, charges, "Equipment Supply", "Refill  300", function(player)
 		if Session.buyEquipmentRefill(session, player.UserId) then
-			syncHealth(run)
-			status(run, "Equipment replenished")
+			syncHealth(run, player)
+			status(run, "Equipment replenished", player)
 		else
-			status(run, "Charges are full or credits are insufficient.")
+			status(run, "Charges are full or credits are insufficient.", player)
 		end
 	end)
 
 	local cache = Maps.makeStation(map, 1, "Supply Cache", Vector3.new(0, 1.4, -9))
 	addPrompt(run, cache, "Supply Cache · 60/30/10", "Open  950", function(player)
-		if not allowReplace(run, "cache") then
+		if not allowReplace(run, player, "cache") then
 			return
 		end
 		local granted, slot = Session.buyCacheWeapon(session, player.UserId, run.random:NextNumber(),
@@ -289,7 +360,7 @@ local function populateStations(run)
 				prompt.Enabled = false
 				status(run, label .. " recovered")
 			else
-				status(run, "Restore facility power first.")
+				status(run, "Restore facility power first.", player)
 			end
 		end)
 	end
@@ -298,16 +369,16 @@ local function populateStations(run)
 		if Session.activateQuest(session, player.UserId) then
 			status(run, "Evidence ready. Survive through wave " .. session.questGoalRound .. ".")
 		else
-			status(run, "Recover all three records first.")
+			status(run, "Recover all three records first.", player)
 		end
 	end)
 
 	local refit = Maps.makeStation(map, session.map.powerZone, "Field Refit", Vector3.new(0, 1.4, -8))
 	addPrompt(run, refit, "Field Refit", "Upgrade  5,000+", function(player)
 		if Session.buyRefit(session, player.UserId, Combat.GetEquippedSlot(player)) then
-			status(run, "Firearm refit applied")
+			status(run, "Firearm refit applied", player)
 		else
-			status(run, "Check power, firearm refit tier and credits.")
+			status(run, "Check power, firearm refit tier and credits.", player)
 		end
 	end)
 
@@ -317,52 +388,70 @@ local function populateStations(run)
 		local station = Maps.makeStation(map, zone, upgrade.name, upgradeOffsets[(index - 1) % #upgradeOffsets + 1])
 		addPrompt(run, station, upgrade.name, "Buy  " .. upgrade.price, function(player)
 			if Session.buySurvivalUpgrade(session, player.UserId, upgrade.id) then
-				status(run, upgrade.name .. " equipped")
+				status(run, upgrade.name .. " equipped", player)
 			else
-				status(run, "Check power, credits and your four-upgrade limit.")
+				status(run, "Check power, credits and your four-upgrade limit.", player)
 			end
 		end)
 	end
 end
 
-local function selectSpawn(run, playerPosition)
-	local options = {}
+local function livingTargets(run)
+	local targets = {}
+	for _, seat in run.seats do
+		local player = seat.player
+		if player and Zombies.isPlaying(player) then
+			local root = currentRoot(run, player)
+			if root then
+				table.insert(targets, { player = player, root = root })
+			end
+		end
+	end
+	return targets
+end
+
+local function selectSpawn(run, targets)
+	local bestPosition, bestPriority
 	for index, spawns in run.map.spawnByZone do
-		if run.session.zones[index] then
-			for _, position in spawns do
-				local distance = (position - playerPosition).Magnitude
-				if distance >= 13 then
-					local occupied = false
-					for _, actor in run.enemies do
-						if (actor.model:GetPivot().Position - position).Magnitude < 4 then
-							occupied = true
-							break
-						end
-					end
-					if not occupied then
-						local cover = Workspace:Raycast(playerPosition, position - playerPosition, run.rays)
-						local concealment = if cover then 30 else 0
-						table.insert(options, { position = position, priority = distance + concealment + 16 * run.random:NextNumber() })
-					end
+		if not run.session.zones[index] then
+			continue
+		end
+		for _, position in spawns do
+			local closestDistance = math.huge
+			local concealed = true
+			for _, target in targets do
+				local playerPosition = target.root.Position
+				local separation = position - playerPosition
+				closestDistance = math.min(closestDistance, separation.Magnitude)
+				concealed = concealed and Workspace:Raycast(playerPosition, separation, run.rays) ~= nil
+			end
+			if closestDistance < 13 then
+				continue
+			end
+			local occupied = false
+			for _, actor in run.enemies do
+				if (actor.model:GetPivot().Position - position).Magnitude < 4 then
+					occupied = true
+					break
+				end
+			end
+			if not occupied then
+				local priority = closestDistance + (if concealed then 30 else 0) + 16 * run.random:NextNumber()
+				if not bestPriority or priority > bestPriority then
+					bestPosition, bestPriority = position, priority
 				end
 			end
 		end
 	end
-	table.sort(options, function(a, b)
-		return a.priority > b.priority
-	end)
-	return if options[1] then options[1].position else nil
+	return bestPosition
 end
 
-local function updateSpawns(run, root, now)
+local function updateSpawns(run, targets, now)
 	local session = run.session
-	if now < run.nextSpawn or getPlayerState(run).state ~= "Alive" then
+	if now < run.nextSpawn or #targets == 0 then
 		return
 	end
-	if session.phase ~= "Wave" and session.phase ~= "Extraction" then
-		return
-	end
-	local position = selectSpawn(run, root.Position)
+	local position = selectSpawn(run, targets)
 	if not position then
 		return
 	end
@@ -370,7 +459,7 @@ local function updateSpawns(run, root, now)
 	local token, enemy, stats
 	if session.phase == "Wave" then
 		token, enemy, stats = Session.spawnNext(session)
-	elseif run.extractionEnemies < 8 then
+	elseif run.extractionEnemies < math.min(session.plan.concurrency, 5 + 3 * #targets) then
 		enemy = Catalog.EnemyById[if run.random:NextNumber() > 0.45 then "runner" else "drifter"]
 		stats = Rules.infectedStats(session.plan, enemy)
 	end
@@ -379,6 +468,7 @@ local function updateSpawns(run, root, now)
 	end
 	local actor = Infected.spawn(run.map.entities, position, enemy, stats)
 	actor.token = token
+	actor.sources = {}
 	actor.nextSpecialAt = now + 3
 	run.enemies[actor.model] = actor
 	if not token then
@@ -396,18 +486,28 @@ local function retireEnemy(run, enemy)
 	removeEnemy(run, enemy)
 end
 
-local function updateEnemies(run, root, now, delta)
-	local playerId = run.player.UserId
+local function updateEnemies(run, targets, now, delta)
 	for _, actor in run.enemies do
-		local damage = Infected.tick(actor, root.Position, run.rays, now, delta)
-		if damage then
-			Session.damage(run.session, playerId, damage, now)
+		local nearest, closest
+		local position = actor.model:GetPivot().Position
+		for _, candidate in targets do
+			if Zombies.isPlaying(candidate.player) then
+				local distance = (candidate.root.Position - position).Magnitude
+				if not closest or distance < closest then
+					nearest, closest = candidate, distance
+				end
+			end
+		end
+		if nearest then
+			local damage = Infected.tick(actor, nearest.root.Position, run.rays, now, delta)
+			if damage then
+				Session.damage(run.session, nearest.player.UserId, damage, now)
+			end
 		end
 		if now - actor.lastMoveAt >= 12 then
 			retireEnemy(run, actor)
 		elseif actor.type == "shrieker" and now >= actor.nextSpecialAt then
 			actor.nextSpecialAt = now + 9
-			local position = actor.model:GetPivot().Position
 			for _, candidate in run.enemies do
 				if candidate ~= actor and (candidate.model:GetPivot().Position - position).Magnitude <= 24 then
 					candidate.rousedUntil = now + 3
@@ -420,35 +520,192 @@ local function updateEnemies(run, root, now, delta)
 		if now >= hazard.expiresAt then
 			hazard.part:Destroy()
 			table.remove(run.hazards, index)
-		elseif now >= hazard.nextDamageAt and (hazard.part.Position - root.Position).Magnitude < 6.5 then
+		elseif now >= hazard.nextDamageAt then
 			hazard.nextDamageAt = now + 1
-			Session.damage(run.session, playerId, 8, now)
+			for _, target in targets do
+				if (hazard.part.Position - target.root.Position).Magnitude < 6.5 then
+					Session.damage(run.session, target.player.UserId, 8, now)
+				end
+			end
 		end
 	end
 end
 
-local function step(run, now, delta)
-	local session = run.session
-	local character = run.character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root or character ~= run.player.Character then
+local function discardRevivePrompt(seat)
+	if seat.revivePrompt then
+		seat.revivePrompt:Destroy()
+		seat.revivePrompt = nil
+	end
+end
+
+local function reviveRoots(run, medic, target)
+	if not medic or not target or medic == target or sessions[medic] ~= run or sessions[target] ~= run
+		or not Zombies.isPlaying(medic) or getPlayerState(run, target).state ~= "Downed" then
+		return nil
+	end
+	local medicRoot, targetRoot = currentRoot(run, medic), currentRoot(run, target)
+	if not medicRoot or not targetRoot then
+		return nil
+	end
+	local offset = targetRoot.Position - medicRoot.Position
+	if offset.Magnitude > REVIVE_DISTANCE or Workspace:Raycast(medicRoot.Position, offset, run.rays) then
+		return nil
+	end
+	return medicRoot, targetRoot
+end
+
+local function holdRevive(run, medic, target)
+	local medicRoot, targetRoot = reviveRoots(run, medic, target)
+	if not medicRoot then
 		return
 	end
-	local previousPhase = session.phase
-	if previousPhase ~= "Ended" then
-		local offset = root.Position - run.map.origin
-		if math.abs(offset.X) > run.map.halfWidth + 4 or math.abs(offset.Z) > run.map.halfDepth + 4 or offset.Y < -3 or offset.Y > 35 then
-			character:PivotTo(Zombies.getSpawn(run.player))
+	if Session.beginRevive(run.session, medic.UserId, target.UserId, clock()) then
+		run.reviveHolds[target.UserId] = {
+			medic = medic,
+			medicPosition = medicRoot.Position,
+			targetPosition = targetRoot.Position,
+		}
+	end
+end
+
+local function progressRevive(run, targetId, now)
+	local hold = run.reviveHolds[targetId]
+	local attempt = run.session.revives[targetId]
+	if not hold or not attempt then
+		run.reviveHolds[targetId] = nil
+		return
+	end
+	local target = run.seats[targetId].player
+	local medicRoot, targetRoot = reviveRoots(run, hold.medic, target)
+	if not medicRoot or (medicRoot.Position - hold.medicPosition).Magnitude > REVIVE_MOVEMENT_TOLERANCE
+		or (targetRoot.Position - hold.targetPosition).Magnitude > REVIVE_MOVEMENT_TOLERANCE
+		or getPlayerState(run, hold.medic).damageSequence ~= attempt.damageSequence then
+		Session.cancelRevive(run.session, hold.medic.UserId)
+		run.reviveHolds[targetId] = nil
+		return
+	end
+	if now >= attempt.endsAt then
+		run.reviveHolds[targetId] = nil
+		if Session.finishRevive(run.session, hold.medic.UserId, targetId, now) then
+			status(run, "Teammate revived.", hold.medic)
+			status(run, "Revived by a teammate.", target)
+			syncHealth(run, target)
+			discardRevivePrompt(run.seats[targetId])
 		end
-		local claimants = {}
-		if previousPhase == "Extraction" then
-			local target = run.map.centerByZone[session.map.extractionZone]
-			if (root.Position - target).Magnitude < 16 then
-				claimants[run.player.UserId] = true
+	end
+end
+
+local function createRevivePrompt(run, player, runSeat, root)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ZombiesRevive"
+	prompt.ActionText = "Hold to Revive"
+	prompt.ObjectText = player.DisplayName
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+	prompt.HoldDuration = Catalog.ReviveSeconds
+	prompt.MaxActivationDistance = REVIVE_DISTANCE
+	prompt.RequiresLineOfSight = true
+	prompt.PromptButtonHoldBegan:Connect(function(medic)
+		holdRevive(run, medic, player)
+	end)
+	prompt.PromptButtonHoldEnded:Connect(function(medic)
+		local hold = run.reviveHolds[player.UserId]
+		if hold and hold.medic == medic then
+			progressRevive(run, player.UserId, clock())
+			if run.reviveHolds[player.UserId] == hold then
+				Session.cancelRevive(run.session, medic.UserId)
+				run.reviveHolds[player.UserId] = nil
 			end
 		end
-		Session.regenerate(session, run.player.UserId, now, delta, 19)
-		Session.step(session, now, claimants)
+	end)
+	prompt.Triggered:Connect(function(medic)
+		local hold = run.reviveHolds[player.UserId]
+		if hold and hold.medic == medic then
+			progressRevive(run, player.UserId, clock())
+		end
+	end)
+	runSeat.revivePrompt = prompt
+	prompt.Parent = root
+end
+
+local function updateRevives(run, now)
+	for targetId in run.reviveHolds do
+		progressRevive(run, targetId, now)
+	end
+	for _, seat in run.seats do
+		local player = seat.player
+		local root = if player then currentRoot(run, player) else nil
+		if not run.session.solo and run.session.phase ~= "Ended" and root and getPlayerState(run, player).state == "Downed" then
+			if not seat.revivePrompt then
+				createRevivePrompt(run, player, seat, root)
+			end
+		else
+			discardRevivePrompt(seat)
+		end
+	end
+end
+
+local function returnEliminatedToPlay(run, previousStates)
+	for playerId, before in previousStates do
+		local seat = run.seats[playerId]
+		if before == "Eliminated" and seat.player and run.session.players[playerId].state == "Alive" then
+			local player = seat.player
+			seat.awaitingRespawn = true
+			seat.confirm = nil
+			seat.character = nil
+			task.spawn(function()
+				if sessions[player] == run and seat.player == player then
+					run.respawn(player)
+				end
+			end)
+		end
+	end
+end
+
+local function checkArenaPosition(run, player, root)
+	local offset = root.Position - run.map.origin
+	if math.abs(offset.X) > run.map.halfWidth + 4 or math.abs(offset.Z) > run.map.halfDepth + 4 or offset.Y < -3 or offset.Y > 35 then
+		run.seats[player.UserId].character:PivotTo(Zombies.getSpawn(player))
+	end
+end
+
+local function retireRun(run)
+	runs[run] = nil
+	mapSlots[run.mapSlot] = nil
+	for playerId, seat in run.seats do
+		if reservations[playerId] == run then
+			reservations[playerId] = nil
+		end
+		discardRevivePrompt(seat)
+	end
+	run.map.model:Destroy()
+end
+
+local function step(run, now, delta)
+	local session = run.session
+	local previousPhase = session.phase
+	local previousStates = {}
+	local claimants = {}
+	if previousPhase ~= "Ended" then
+		updateRevives(run, now)
+		for playerId, seat in run.seats do
+			local player = seat.player
+			previousStates[playerId] = session.players[playerId].state
+			local root = if player then currentRoot(run, player) else nil
+			if root then
+				checkArenaPosition(run, player, root)
+				if previousPhase == "Extraction" then
+					local target = run.map.centerByZone[session.map.extractionZone]
+					if (root.Position - target).Magnitude < 16 then
+						claimants[playerId] = true
+					end
+				end
+				Session.regenerate(session, playerId, now, delta, 19)
+			end
+		end
+		if run.started or counts(session).roster == 0 then
+			Session.step(session, now, claimants)
+		end
 		if session.phase == "Extraction" and previousPhase ~= "Extraction" then
 			session.zones[session.map.extractionZone] = true
 			local gate = run.map.gates[session.map.extractionZone]
@@ -457,44 +714,89 @@ local function step(run, now, delta)
 			end
 			status(run, "Reach " .. session.map.zones[session.map.extractionZone] .. " and survive.")
 		elseif session.phase == "Wave" and previousPhase ~= "Wave" then
+			returnEliminatedToPlay(run, previousStates)
 			status(run, session.plan.kind .. " wave")
 		elseif session.phase == "ExtractionVote" and previousPhase ~= "ExtractionVote" then
 			status(run, "Extraction is available before the next wave.")
 		elseif (previousPhase == "Extraction" and session.phase ~= "Extraction") or session.phase == "Ended" then
 			clearEnemies(run)
 			run.extractionEnemies = 0
+			updateRevives(run, now)
 		end
-		queueRewards(run)
 	end
-	if getPlayerState(run).state == "Alive" and (session.phase == "Wave" or session.phase == "Extraction") then
-		updateSpawns(run, root, now)
-		updateEnemies(run, root, now, delta)
+	queueRewards(run)
+	local summary = counts(session)
+	if summary.roster == 0 and (summary.reserves == 0 or session.phase == "Ended") then
+		retireRun(run)
+		return
+	end
+	if session.phase == "Wave" or session.phase == "Extraction" then
+		local targets = livingTargets(run)
+		if #targets > 0 then
+			updateSpawns(run, targets, now)
+			updateEnemies(run, targets, now, delta)
+			summary = counts(session)
+		end
 	end
 	if now >= run.nextRewardAttempt then
-		sendRewards(run)
+		for _, seat in run.seats do
+			sendRewards(seat)
+		end
 		run.nextRewardAttempt = now + 2
 	end
-	syncHealth(run)
-	reflect(run, now)
+	for playerId, seat in run.seats do
+		local player = seat.player
+		if player then
+			syncHealth(run, player)
+			reflect(run, player, now, summary)
+		elseif session.players[playerId].departed and reservations[playerId] == run then
+			reservations[playerId] = nil
+		end
+	end
 end
 
-function Zombies.start(player, mapId)
-	if sessions[player] or not Catalog.MapById[mapId] or player.Parent ~= Players then
+local function attach(run, seat, player)
+	seat.player = player
+	seat.character = nil
+	seat.awaitingRespawn = false
+	seat.anchoredDuringElimination = false
+	sessions[player] = run
+	attribute(player, "SessionId", run.session.id)
+	attribute(player, "Coop", not run.session.solo)
+	attribute(player, "Map", run.session.map.name)
+	attribute(player, "MapId", run.session.map.id)
+	status(run, run.objective, player)
+	reflect(run, player, clock())
+	attribute(player, "Active", true)
+end
+
+local function startRoster(roster, mapId, solo, respawn)
+	if not Catalog.MapById[mapId] then
 		return false
 	end
-
+	local playerIds = {}
+	for index, player in roster do
+		if player.Parent ~= Players or sessions[player] or reservations[player.UserId] then
+			return false
+		end
+		playerIds[index] = player.UserId
+	end
+	local session = Session.new({
+		id = HttpService:GenerateGUID(false),
+		mapId = mapId,
+		now = clock(),
+		playerIds = playerIds,
+		solo = solo,
+	})
+	if not session then
+		return false
+	end
 	local slot = 1
 	while mapSlots[slot] do
 		slot += 1
 	end
 	mapSlots[slot] = true
-	local session = Session.new({
-		id = HttpService:GenerateGUID(false),
-		mapId = mapId,
-		now = clock(),
-		playerIds = { player.UserId },
-	})
-	local ok, map = pcall(Maps.build, session.map, slot, player)
+	local ok, map = pcall(Maps.build, session.map, slot, roster)
 	if not ok then
 		mapSlots[slot] = nil
 		warn("Hostile Orders could not build Zombies map", mapId, map)
@@ -504,8 +806,9 @@ function Zombies.start(player, mapId)
 	rayParams.FilterType = Enum.RaycastFilterType.Include
 	rayParams.FilterDescendantsInstances = { map.geometry }
 	local run = {
-		player = player, session = session, map = map, mapSlot = slot, random = Random.new(), rays = rayParams,
-		enemies = {}, hazards = {}, pendingRewards = {}, nextSpawn = 0, nextRewardAttempt = 0, extractionEnemies = 0,
+		session = session, map = map, mapSlot = slot, random = Random.new(), rays = rayParams,
+		enemies = {}, hazards = {}, seats = {}, reviveHolds = {}, nextSpawn = 0, nextRewardAttempt = 0,
+		extractionEnemies = 0, respawn = respawn, objective = "Use the supply station before the first wave.",
 	}
 	local populated, err = pcall(populateStations, run)
 	if not populated then
@@ -514,12 +817,41 @@ function Zombies.start(player, mapId)
 		warn("Hostile Orders could not stage Zombies stations", mapId, err)
 		return false
 	end
-	sessions[player] = run
-	attribute(player, "Active", true)
-	attribute(player, "Map", session.map.name)
-	attribute(player, "MapId", mapId)
-	status(run, "Use the supply station before the first wave.")
-	reflect(run, clock())
+	runs[run] = true
+	for index, player in roster do
+		local seat = { index = index, pendingRewards = {} }
+		run.seats[player.UserId] = seat
+		attach(run, seat, player)
+	end
+	return true
+end
+
+function Zombies.start(player, mapId)
+	return startRoster({ player }, mapId, true, nil)
+end
+
+function Zombies.startParty(roster, mapId, respawn)
+	if type(roster) ~= "table" or #roster < 2 or #roster > 4 or type(respawn) ~= "function" then
+		return false
+	end
+	return startRoster(roster, mapId, false, respawn)
+end
+
+function Zombies.tryRejoin(player)
+	local run = reservations[player.UserId]
+	if not run or sessions[player] or player.Parent ~= Players or not Profiles.get(player) then
+		return false
+	end
+	local seat = run.seats[player.UserId]
+	if not Session.join(run.session, player.UserId, clock()) then
+		if run.session.players[player.UserId].departed or run.session.phase == "Ended" then
+			reservations[player.UserId] = nil
+		end
+		return false
+	end
+	reservations[player.UserId] = nil
+	run.map.model:AddPersistentPlayer(player)
+	attach(run, seat, player)
 	return true
 end
 
@@ -528,7 +860,10 @@ function Zombies.getSpawn(player)
 	if not run then
 		return nil
 	end
-	local center = run.map.centerByZone[1] + Vector3.new(0, 3.6, 1)
+	local seat = run.seats[player.UserId]
+	local start = run.map.centerByZone[1]
+	local x = if run.session.solo then 0 else (seat.index - 2.5) * 2.4
+	local center = start + Vector3.new(x, 3.6, 1)
 	local look = Vector3.new(center.X, center.Y, run.map.origin.Z)
 	return CFrame.lookAt(center, look)
 end
@@ -536,11 +871,16 @@ end
 function Zombies.bindCharacter(player, character)
 	local run = sessions[player]
 	if run then
-		if not run.character then
+		if not run.started then
 			run.session.phaseEndsAt = clock() + Catalog.PreparationSeconds
+			run.started = true
 		end
-		run.character = character
-		syncHealth(run)
+		local seat = run.seats[player.UserId]
+		discardRevivePrompt(seat)
+		seat.character = character
+		seat.awaitingRespawn = false
+		seat.anchoredDuringElimination = false
+		syncHealth(run, player)
 	end
 end
 
@@ -550,7 +890,8 @@ end
 
 function Zombies.isPlaying(player)
 	local run = sessions[player]
-	return run ~= nil and run.session.phase ~= "Ended" and getPlayerState(run).state == "Alive"
+	return run ~= nil and run.session.phase ~= "Ended" and getPlayerState(run, player).state == "Alive"
+		and not run.seats[player.UserId].awaitingRespawn
 end
 
 function Zombies.getLoadout(player)
@@ -558,7 +899,7 @@ function Zombies.getLoadout(player)
 	if not run then
 		return nil
 	end
-	local owner = getPlayerState(run)
+	local owner = getPlayerState(run, player)
 	return {
 		primaryId = owner.weapons[1].id,
 		secondaryId = if owner.weapons[2] then owner.weapons[2].id else nil,
@@ -581,8 +922,10 @@ function Zombies.damageTarget(player, model, amount, weaponId)
 	end
 	local run = sessions[player]
 	local actor = run.enemies[model]
+	local now = clock()
+	actor.sources[player.UserId] = { time = now, weaponId = weaponId }
 	local multiplier = 1.35
-	for _, slot in getPlayerState(run).weapons do
+	for _, slot in getPlayerState(run, player).weapons do
 		if slot.id == weaponId and slot.tier > 0 then
 			multiplier *= Catalog.Refits[slot.tier].damageMultiplier
 			break
@@ -593,10 +936,15 @@ function Zombies.damageTarget(player, model, amount, weaponId)
 	if actor.health > 0 then
 		return true, false
 	end
-	local now = clock()
 	local position = model:GetPivot().Position
 	if actor.token then
-		local _, pickupToken, pickup = Session.defeatEnemy(run.session, actor.token, player.UserId, weaponId, nil, {
+		local assists = {}
+		for playerId, source in actor.sources do
+			if playerId ~= player.UserId and now - source.time <= ASSIST_WINDOW then
+				assists[playerId] = source.weaponId
+			end
+		end
+		local _, pickupToken, pickup = Session.defeatEnemy(run.session, actor.token, player.UserId, weaponId, assists, {
 			time = now, chanceRoll = run.random:NextNumber(), kindRoll = run.random:NextNumber(),
 		})
 		if pickup then
@@ -618,12 +966,12 @@ function Zombies.useEquipment(player, action, aim)
 		or (action ~= "Lethal" and action ~= "Tactical") then
 		return false
 	end
-	local character = run.character
+	local character = run.seats[player.UserId].character
 	local head = character and character:FindFirstChild("Head")
 	if not head or not Session.useEquipment(run.session, player.UserId, if action == "Lethal" then "lethal" else "tactical") then
 		return false
 	end
-	syncHealth(run)
+	syncHealth(run, player)
 
 	local ray = Workspace:Raycast(head.Position, aim * 29, run.rays)
 	local center = if ray then ray.Position + ray.Normal * 0.25 else head.Position + aim * 29
@@ -661,8 +1009,8 @@ end
 function Zombies.selfRevive(player)
 	local run = sessions[player]
 	if run and Session.selfRevive(run.session, player.UserId, clock()) then
-		syncHealth(run)
-		reflect(run, clock())
+		syncHealth(run, player)
+		reflect(run, player, clock())
 		return true
 	end
 	return false
@@ -678,31 +1026,70 @@ function Zombies.onPlayerDeath(player)
 	if not run then
 		return false
 	end
-	Session.abandon(run.session)
-	clearEnemies(run)
-	run.extractionEnemies = 0
-	reflect(run, clock())
+	local seat = run.seats[player.UserId]
+	discardRevivePrompt(seat)
+	seat.character = nil
+	if run.session.solo then
+		Session.abandon(run.session)
+		clearEnemies(run)
+		run.extractionEnemies = 0
+	else
+		Session.eliminatePlayer(run.session, player.UserId)
+	end
+	reflect(run, player, clock())
 	return true
+end
+
+local function detach(run, player)
+	local seat = run.seats[player.UserId]
+	queueRewards(run)
+	sendRewards(seat)
+	sessions[player] = nil
+	discardRevivePrompt(seat)
+	if seat.anchoredDuringElimination and seat.character then
+		local root = seat.character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.Anchored = false
+		end
+	end
+	seat.player = nil
+	seat.character = nil
+	seat.confirm = nil
+	pcall(run.map.model.RemovePersistentPlayer, run.map.model, player)
+	attribute(player, "Active", false)
+	attribute(player, "Coop", false)
+	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice" } do
+		attribute(player, name, "")
+	end
+	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound" } do
+		attribute(player, name, 0)
+	end
+	attribute(player, "Ready", false)
+	local summary = counts(run.session)
+	if summary.roster == 0 and (summary.reserves == 0 or run.session.phase == "Ended") then
+		retireRun(run)
+	end
 end
 
 function Zombies.stop(player)
 	local run = sessions[player]
+	if run then
+		Session.leave(run.session, player.UserId)
+		detach(run, player)
+	end
+end
+
+function Zombies.disconnect(player)
+	local run = sessions[player]
 	if not run then
 		return
 	end
-	queueRewards(run)
-	sendRewards(run)
-	sessions[player] = nil
-	mapSlots[run.mapSlot] = nil
-	run.map.model:Destroy()
-	attribute(player, "Active", false)
-	attribute(player, "Map", "")
-	attribute(player, "MapId", "")
-	attribute(player, "Phase", "")
-	attribute(player, "State", "")
-	attribute(player, "Result", "")
-	attribute(player, "Notice", "")
-	attribute(player, "Objective", "")
+	if Session.disconnect(run.session, player.UserId, clock()) then
+		reservations[player.UserId] = run
+	else
+		Session.leave(run.session, player.UserId)
+	end
+	detach(run, player)
 end
 
 local elapsed = 0
@@ -714,7 +1101,7 @@ RunService.Heartbeat:Connect(function(delta)
 	local now = clock()
 	local stepDelta = math.min(elapsed, 0.3)
 	elapsed = 0
-	for _, run in sessions do
+	for run in runs do
 		step(run, now, stepDelta)
 	end
 end)

@@ -396,12 +396,15 @@ function Progression.awardZombies(profile, rewardId, event, now)
 
 	local rankXP
 	local round = count(event.round)
-	if event.firstQuest == true and rewardId == map.rewardId and round == 0 and not event.extracted then
+	local final = event.final == true
+	if event.firstQuest == true and rewardId == map.rewardId and round == 0 and not event.extracted and not final then
 		rankXP = Zombies.ZombiesXP.firstQuest
-	elseif event.extracted == true and round == 0 and not event.firstQuest and rewardId ~= map.rewardId then
+	elseif event.extracted == true and round == 0 and not event.firstQuest and not final and rewardId ~= map.rewardId then
 		rankXP = Zombies.ZombiesXP.extraction
-	elseif round > 0 and not event.firstQuest and not event.extracted and rewardId ~= map.rewardId then
+	elseif round > 0 and not event.firstQuest and not event.extracted and not final and rewardId ~= map.rewardId then
 		rankXP = Zombies.ZombiesXP.round
+	elseif final and round == 0 and not event.firstQuest and not event.extracted and rewardId ~= map.rewardId then
+		rankXP = 0
 	end
 	if not rankXP or event.zombiesXP ~= rankXP then
 		return false, "invalid"
@@ -426,6 +429,10 @@ function Progression.awardZombies(profile, rewardId, event, now)
 		advance(profile.zombiesRank, profile.zombiesXP, rankXP, Progression.rankXPRequired, Progression.MaximumRank)
 	if round > 0 then
 		records.highestRound = math.max(count(records.highestRound), round)
+	end
+	if round > 0 or event.extracted or final then
+		records.revives = count(records.revives) + count(event.revives)
+		local weaponEliminations = 0
 		local weaponXP = type(event.weaponXP) == "table" and event.weaponXP or {}
 		local weaponKills = type(event.weaponKills) == "table" and event.weaponKills or {}
 		for _, weapon in ipairs(Arsenal.Weapons) do
@@ -439,7 +446,7 @@ function Progression.awardZombies(profile, rewardId, event, now)
 				local mastery = profile.masteryById[id] or { kills = 0, roleEvents = 0, zombiesKills = 0 }
 				mastery.zombiesKills += kills
 				profile.masteryById[id] = mastery
-				records.kills = count(records.kills) + kills
+				weaponEliminations += kills
 				for _, tier in ipairs(Zombies.Mastery) do
 					if mastery.zombiesKills >= tier.kills then
 						profile.ownedCosmetics["camouflage.zombies." .. tier.id .. "." .. id] = true
@@ -447,6 +454,7 @@ function Progression.awardZombies(profile, rewardId, event, now)
 				end
 			end
 		end
+		records.kills = count(records.kills) + math.max(weaponEliminations, count(event.eliminations))
 	end
 	return true, "recorded"
 end

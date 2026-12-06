@@ -25,7 +25,7 @@ class ServerServiceTests(unittest.TestCase):
         run_luau_service(
             "ProfileService.lua",
             "profile_harness.lua",
-            ("Arsenal.lua", "Progression.lua", "ZombiesCatalog.lua"),
+            ("Arsenal.lua", "Progression.lua", "ZombiesCatalog.lua", "SettingsRules.lua", "CamouflageCatalog.lua"),
         )
 
     def test_party_lifecycle(self):

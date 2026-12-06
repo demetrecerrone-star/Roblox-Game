@@ -1,9 +1,28 @@
 local Presentation = require(script.Parent.Presentation)
 local Color = Presentation.Color
+local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local SideModes = {}
 local difficulties = { "Recruit", "Operator", "Veteran", "Hardcore" }
+
+local function teammates(player)
+	local sessionId = player:GetAttribute("ZombiesSessionId")
+	local others = {}
+	if type(sessionId) ~= "string" or sessionId == "" then
+		return others
+	end
+	for _, member in ipairs(Players:GetPlayers()) do
+		if member ~= player and member:GetAttribute("ZombiesActive") == true
+			and member:GetAttribute("ZombiesSessionId") == sessionId then
+			table.insert(others, member)
+		end
+	end
+	table.sort(others, function(a, b)
+		return a.UserId < b.UserId
+	end)
+	return others
+end
 
 function SideModes.active(player)
 	if player:GetAttribute("ZombiesActive") == true then
@@ -17,11 +36,12 @@ end
 function SideModes.interlude(player, mode)
 	if mode == "Zombies" then
 		local phase = player:GetAttribute("ZombiesPhase")
+		local playerState = player:GetAttribute("ZombiesState")
 		if phase == "Ended" then
 			return "Survival ended"
-		elseif phase == "ExtractionVote" then
+		elseif phase == "ExtractionVote" and player:GetAttribute("ZombiesCoop") ~= true then
 			return "Extraction vote"
-		elseif player:GetAttribute("ZombiesState") == "Downed" then
+		elseif playerState == "Downed" and player:GetAttribute("ZombiesCoop") ~= true then
 			return "Downed"
 		end
 	elseif mode == "Campaign" then
@@ -35,7 +55,9 @@ end
 
 function SideModes.canControl(player)
 	local mode = SideModes.active(player)
-	return mode == "Zombies" and SideModes.interlude(player, mode) == nil
+	local playerState = player:GetAttribute("ZombiesState")
+	return mode == "Zombies" and playerState ~= "Downed" and playerState ~= "Eliminated"
+		and SideModes.interlude(player, mode) == nil
 		or (mode == "Campaign" and player:GetAttribute("CampaignPhase") == "Gameplay")
 end
 
@@ -50,22 +72,58 @@ end
 function SideModes.zombiesMenu(context)
 	local catalog = require(context.shared:WaitForChild("ZombiesCatalog"))
 	local first
+	local teamLaunch = {}
+	local function coopStatus()
+		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
+		if not available then
+			return false, ""
+		end
+		local size = context.player:GetAttribute("PartySize") or 1
+		local leader = context.player:GetAttribute("PartyLeader") or 0
+		if size < 2 then
+			return false, "Invite friends from the party menu to play co-op."
+		elseif size > 4 then
+			return false, "A Zombies party can have up to four players."
+		elseif leader ~= context.player.UserId then
+			return false, "Your party leader chooses the co-op map."
+		end
+		return true, string.format("Your party of %d will deploy together.", size)
+	end
+	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 569, 22, 150, 44, function()
+		context.navigate("Party")
+	end)
 	for index, map in ipairs(catalog.Maps) do
 		local x = 24 + (index - 1) * 279
-		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(x, 124), UDim2.fromOffset(266, 218), Color.Surface)
+		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(x, 111), UDim2.fromOffset(266, 266), Color.Surface)
 		Presentation.stroke(panel)
 		menuLabel(panel, map.name, 13, 12, 240, 37, 20, Color.Text, true)
 		local objective = menuLabel(panel, map.objective, 13, 53, 238, 68, 15, Color.Muted)
 		objective.TextWrapped = true
 		objective.TextYAlignment = Enum.TextYAlignment.Top
-		local play = menuButton(panel, "Play" .. index, "PLAY SOLO", 13, 150, 240, 51, function()
+		local play = menuButton(panel, "Play" .. index, "PLAY SOLO", 13, 138, 240, 50, function()
 			context.lobby:FireServer("ZombiesStart", map.id)
+		end)
+		teamLaunch[index] = menuButton(panel, "Coop" .. index, "DEPLOY PARTY", 13, 200, 240, 50, function()
+			if coopStatus() then
+				context.lobby:FireServer("ZombiesCoopStart", map.id)
+			end
 		end)
 		first = first or play
 	end
-	local status = menuLabel(context.panel, "", 24, 371, 824, 32, 14, Color.Warning)
+	local status = menuLabel(context.panel, "", 24, 386, 824, 32, 14, Color.Muted)
 	return first, function()
-		status.Text = context.player:GetAttribute("ZombiesNotice") or context.player:GetAttribute("LobbyNotice") or ""
+		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
+		local canLaunch, summary = coopStatus()
+		party.Visible = available
+		for _, button in ipairs(teamLaunch) do
+			button.Visible = available
+			button.Selectable = canLaunch
+			button.Active = canLaunch
+			button.TextTransparency = canLaunch and 0 or 0.38
+		end
+		local notice = context.player:GetAttribute("ZombiesNotice")
+		status.Text = type(notice) == "string" and notice ~= "" and notice or summary
+		status.TextColor3 = type(notice) == "string" and notice ~= "" and Color.Warning or Color.Muted
 	end
 end
 
@@ -174,7 +232,7 @@ function SideModes.buildInterlude(context, mode, interlude)
 		action("SKIP", function()
 			context.lobby:FireServer("CampaignSkip")
 		end)
-elseif interlude == "Failed" then
+	elseif interlude == "Failed" then
 		action("RETRY CHECKPOINT", function()
 			context.lobby:FireServer("CampaignRetry")
 		end)
@@ -194,13 +252,18 @@ elseif interlude == "Failed" then
 			end
 			if interlude == "Extraction vote" then
 				detail.Text = "Vote to attempt extraction or continue to the next wave."
-				extra.Text = string.format("Time remaining  %ds", math.ceil(math.max(0, remaining)))
+				local choice = player:GetAttribute("ZombiesVoteChoice")
+				local extract = player:GetAttribute("ZombiesVotesExtract") or 0
+				local stay = player:GetAttribute("ZombiesVotesStay") or 0
+				primary.Text = choice == "Extract" and "VOTED TO EXTRACT" or "VOTE TO EXTRACT"
+				secondary.Text = choice == "Stay" and "VOTED TO STAY" or "KEEP SURVIVING"
+				extra.Text = string.format("Extract %d    •    Stay %d    •    %ds remaining", extract, stay, math.ceil(math.max(0, remaining)))
 			elseif interlude == "Downed" then
 				detail.Text = primary.Visible and "Use your self-revive to return to the fight." or "Your self-revive has been used."
 				extra.Text = string.format("Bleedout  %ds", math.ceil(math.max(0, remaining)))
 			else
 				local result = player:GetAttribute("ZombiesResult")
-				local resultLabels = { extracted = "Extraction complete", defeated = "Defeated", abandoned = "Session ended" }
+				local resultLabels = { Extracted = "Extraction complete", Defeat = "Defeated", Abandoned = "Session ended" }
 				detail.Text = (resultLabels[result] or "Session complete") .. "  •  Round " .. (player:GetAttribute("ZombiesRound") or 1)
 			end
 		else
@@ -209,7 +272,7 @@ elseif interlude == "Failed" then
 			end
 			local subtitle = player:GetAttribute("CampaignSubtitle")
 			local speaker = player:GetAttribute("CampaignSpeaker")
-			if subtitle and subtitle ~= "" then
+			if (not context.readSettings or context.readSettings().subtitles) and subtitle and subtitle ~= "" then
 				detail.Text = (speaker and speaker ~= "" and (speaker .. "\n") or "") .. subtitle
 			else
 				detail.Text = player:GetAttribute("CampaignObjective") or ""
@@ -220,45 +283,205 @@ elseif interlude == "Failed" then
 	end
 end
 
-function SideModes.mountHud(parent, player, lobby)
-	local notice = Presentation.label(parent, "", UDim2.new(0.5, -254, 0, 62), UDim2.fromOffset(508, 44), 17, Color.Text, true)
+function SideModes.mountHud(parent, player, lobby, screen)
+	local notice = Presentation.label(parent, "", UDim2.new(0.5, -254, 0, 62), UDim2.fromOffset(508, 44), 16, Color.Text, true)
 	notice.TextXAlignment = Enum.TextXAlignment.Center
 	notice.TextWrapped = true
-	local waiting = false
-	local function readyForWave()
-		waiting = true
-		lobby:FireServer("ZombiesReady")
+	notice.Visible = false
+
+	local team = Presentation.frame(parent, "SurvivalTeam", UDim2.fromOffset(15, 119), UDim2.fromOffset(183, 117), Color.Background, 0.18)
+	Presentation.stroke(team)
+	team.Visible = false
+	local teamHeading = menuLabel(team, "", 9, 3, 165, 21, 12, Color.Text, true)
+	teamHeading.Name = "SurvivalTeamHeading"
+	local rows = {}
+	for i = 1, 3 do
+		local row = menuLabel(team, "", 9, 25 + (i - 1) * 19, 165, 18, 12, Color.Muted)
+		row.Name = "Survivor" .. i
+		rows[i] = row
 	end
-	local ready = Presentation.button(parent, "WaveReady", "START WAVE", UDim2.new(0.5, -103, 0, 112), UDim2.fromOffset(206, 43), readyForWave)
+	local teamFooter = menuLabel(team, "", 9, 86, 165, 16, 11, Color.Muted)
+	local waiting = false
+	local watching = 0
+
+	local function spectate(nextPlayer)
+		local available = {}
+		for _, member in ipairs(teammates(player)) do
+			local character = member.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if member:GetAttribute("ZombiesState") == "Alive" and humanoid and humanoid.Health > 0 then
+				table.insert(available, member)
+			end
+		end
+		local current = 0
+		for index, member in ipairs(available) do
+			if member.UserId == watching then
+				current = index
+				break
+			end
+		end
+		local target
+		if #available > 0 then
+			target = available[current > 0 and not nextPlayer and current or current % #available + 1]
+		end
+		local id = target and target.UserId or 0
+		if watching ~= id or screen:GetAttribute("ZombiesSpectateId") ~= id then
+			watching = id
+			screen:SetAttribute("ZombiesSpectateId", id)
+		end
+		return target, #available
+	end
+
+	local function tryVote(accept)
+		if player:GetAttribute("ZombiesCoop") == true and player:GetAttribute("ZombiesPhase") == "ExtractionVote"
+			and player:GetAttribute("ZombiesState") ~= "Eliminated" then
+			lobby:FireServer("ZombiesExtraction", accept)
+			return true
+		end
+		return false
+	end
+
+	local function tryAction()
+		if SideModes.active(player) ~= "Zombies" then
+			return false
+		end
+		if tryVote(true) then
+			return true
+		end
+		local healthState = player:GetAttribute("ZombiesState")
+		if healthState == "Eliminated" then
+			spectate(true)
+			return true
+		elseif healthState == "Downed" then
+			if (player:GetAttribute("ZombiesSelfRevives") or 0) > 0 then
+				lobby:FireServer("ZombiesSelfRevive")
+				return true
+			end
+			return false
+		elseif player:GetAttribute("ZombiesPhase") == "Preparation" then
+			if player:GetAttribute("ZombiesReady") ~= true then
+				waiting = true
+				lobby:FireServer("ZombiesReady")
+			end
+			return true
+		end
+		return false
+	end
+
+	local ready = Presentation.button(parent, "WaveReady", "START WAVE", UDim2.new(0.5, -112, 0, 112), UDim2.fromOffset(224, 43), tryAction)
 	ready.Selectable = false
+	ready.Visible = false
+	local stay = Presentation.button(parent, "VoteStay", "KEEP SURVIVING", UDim2.new(0.5, 7, 0, 112), UDim2.fromOffset(168, 43), function()
+		tryVote(false)
+	end)
+	stay.Selectable = false
+	stay.Visible = false
+
+	local function updateTeam(phase, roster, members)
+		team.Visible = roster > 1
+		if not team.Visible then
+			return
+		end
+		local alive = player:GetAttribute("ZombiesAlive") or roster
+		teamHeading.Text = string.format("TEAM   %d / %d ACTIVE", alive, roster)
+		local reserves = player:GetAttribute("ZombiesReserves") or 0
+		teamFooter.Text = reserves > 0 and string.format("%d reconnecting", reserves) or ""
+		team.Size = UDim2.fromOffset(183, reserves > 0 and 106 or 88)
+		local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+		team.Position = touch and screen:GetAttribute("TouchLeftHanded") == true and UDim2.new(1, -198, 0, 124)
+			or UDim2.fromOffset(15, touch and 124 or 68)
+		for index, row in ipairs(rows) do
+			local member = members[index]
+			row.Visible = member ~= nil
+			if member then
+				local state = member:GetAttribute("ZombiesState")
+				local suffix
+				if state == "Downed" then
+					suffix = string.format("DOWN %ds", member:GetAttribute("ZombiesRemaining") or 0)
+				elseif state == "Eliminated" then
+					suffix = "OUT"
+				elseif phase == "Preparation" then
+					suffix = member:GetAttribute("ZombiesReady") == true and "READY" or "WAITING"
+				else
+					suffix = string.format("%d HP", member:GetAttribute("ZombiesHealth") or 0)
+				end
+				row.Text = member.DisplayName .. "   •   " .. suffix
+				row.TextColor3 = state == "Downed" and Color.Warning or Color.Muted
+			end
+		end
+	end
 
 	return function(mode)
 		notice.Visible = mode ~= nil
 		ready.Visible = false
+		stay.Visible = false
+		team.Visible = false
+		ready.Position = UDim2.new(0.5, -112, 0, 112)
+		ready.Size = UDim2.fromOffset(224, 43)
+		if mode ~= "Zombies" or player:GetAttribute("ZombiesState") ~= "Eliminated" then
+			if watching ~= 0 then
+				watching = 0
+				screen:SetAttribute("ZombiesSpectateId", 0)
+			end
+		end
 		if mode == "Zombies" then
 			local phase = player:GetAttribute("ZombiesPhase")
+			local state = player:GetAttribute("ZombiesState")
+			local roster = player:GetAttribute("ZombiesRoster") or 1
+			updateTeam(phase, roster, teammates(player))
 			if phase ~= "Preparation" then
 				waiting = false
 			end
 			local objective = player:GetAttribute("ZombiesObjective")
-			notice.Text = objective and objective ~= "" and objective or "Survive the next wave"
-			ready.Visible = phase == "Preparation"
+			local remaining = player:GetAttribute("ZombiesRemaining") or 0
 			local input = UserInputService.PreferredInput
 			local suffix = input == Enum.PreferredInput.Gamepad and "  •  D-PAD RIGHT" or (input == Enum.PreferredInput.KeyboardAndMouse and "  •  J" or "")
-			ready.Text = waiting and "READY" or ("START WAVE" .. suffix)
-			if phase == "Preparation" or phase == "Extraction" then
-				local countdown = player:GetAttribute("ZombiesRemaining") or 0
-				notice.Text ..= string.format("   •   %ds", countdown)
+			notice.Text = objective and objective ~= "" and objective or "Survive the next wave"
+			notice.TextColor3 = Color.Text
+			if state == "Eliminated" then
+				local target, candidateCount = spectate(false)
+				local returnRound = player:GetAttribute("ZombiesRespawnRound")
+				local reviveText = returnRound and returnRound > 0 and ("Return at round " .. returnRound) or "Waiting to redeploy"
+				notice.Text = target and ("Spectating " .. target.DisplayName .. "   •   " .. reviveText) or reviveText
+				ready.Visible = candidateCount > 1
+				ready.Text = "NEXT TEAMMATE" .. suffix
+			elseif phase == "ExtractionVote" and player:GetAttribute("ZombiesCoop") == true then
+				local extract = player:GetAttribute("ZombiesVotesExtract") or 0
+				local keepGoing = player:GetAttribute("ZombiesVotesStay") or 0
+				local choice = player:GetAttribute("ZombiesVoteChoice")
+				local leftSuffix = input == Enum.PreferredInput.Gamepad and "  /  ←" or (input == Enum.PreferredInput.KeyboardAndMouse and "  /  K" or "")
+				local rightSuffix = input == Enum.PreferredInput.Gamepad and "  /  →" or (input == Enum.PreferredInput.KeyboardAndMouse and "  /  J" or "")
+				local downed = state == "Downed" and "DOWNED  •  " or ""
+				notice.Text = string.format("%sExtraction vote   •   %d extract   •   %d stay   •   %ds", downed, extract, keepGoing, remaining)
+				ready.Visible = true
+				stay.Visible = true
+				ready.Position = UDim2.new(0.5, -175, 0, 112)
+				ready.Size = UDim2.fromOffset(168, 43)
+				ready.Text = (choice == "Extract" and "VOTED TO EXTRACT" or "EXTRACT") .. rightSuffix
+				stay.Text = (choice == "Stay" and "VOTED TO STAY" or "KEEP SURVIVING") .. leftSuffix
+			elseif state == "Downed" then
+				notice.TextColor3 = Color.Warning
+				local assistance = (player:GetAttribute("ZombiesAlive") or 0) > 0 and "Teammates can revive you" or "Waiting for a revive"
+				notice.Text = string.format("DOWNED   •   %s   •   %ds", assistance, remaining)
+				ready.Visible = (player:GetAttribute("ZombiesSelfRevives") or 0) > 0
+				ready.Text = "SELF-REVIVE" .. suffix
+			elseif phase == "Preparation" then
+				local confirmed = player:GetAttribute("ZombiesReady")
+				local playerReady = confirmed == true or (confirmed == nil and waiting)
+				local count = player:GetAttribute("ZombiesReadyCount") or (playerReady and 1 or 0)
+				local active = player:GetAttribute("ZombiesAlive") or roster
+				notice.Text = string.format("Prepare for the next wave   •   %d/%d ready   •   %ds", count, active, remaining)
+				ready.Visible = not playerReady
+				ready.Text = (roster > 1 and "READY" or "START WAVE") .. suffix
+			elseif phase == "Extraction" then
+				notice.Text ..= string.format("   •   %ds", remaining)
 			end
 		elseif mode == "Campaign" then
+			notice.TextColor3 = Color.Text
 			notice.Text = player:GetAttribute("CampaignObjective") or ""
 		end
-	end, function()
-		if SideModes.active(player) == "Zombies" and player:GetAttribute("ZombiesPhase") == "Preparation" then
-			readyForWave()
-			return true
-		end
-		return false
+	end, tryAction, function()
+		return SideModes.active(player) == "Zombies" and tryVote(false)
 	end
 end
 

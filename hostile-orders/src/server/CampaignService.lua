@@ -6,26 +6,12 @@ local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local Catalog = require(shared:WaitForChild("CampaignCatalog"))
 local Rules = require(shared:WaitForChild("CampaignRules"))
 local Profiles = require(script.Parent:WaitForChild("ProfileService"))
+local Layouts = require(script.Parent.CampaignLayouts)
+local World = require(script.Parent.CampaignWorld)
 
 local Campaign = {}
 local sessions = {}
 local occupiedSlots = {}
-local ROOM_STEP = 64
-local PALETTES = {
-	{ Color3.fromRGB(58, 68, 77), Color3.fromRGB(88, 135, 155), Enum.Material.Metal },
-	{ Color3.fromRGB(76, 79, 78), Color3.fromRGB(192, 116, 76), Enum.Material.Concrete },
-	{ Color3.fromRGB(104, 87, 66), Color3.fromRGB(229, 188, 113), Enum.Material.Sandstone },
-	{ Color3.fromRGB(52, 69, 71), Color3.fromRGB(72, 187, 150), Enum.Material.Metal },
-	{ Color3.fromRGB(81, 72, 63), Color3.fromRGB(189, 145, 110), Enum.Material.Brick },
-	{ Color3.fromRGB(62, 70, 78), Color3.fromRGB(126, 174, 203), Enum.Material.Slate },
-	{ Color3.fromRGB(75, 75, 62), Color3.fromRGB(229, 185, 102), Enum.Material.Concrete },
-	{ Color3.fromRGB(77, 86, 84), Color3.fromRGB(110, 191, 167), Enum.Material.Marble },
-	{ Color3.fromRGB(70, 71, 75), Color3.fromRGB(126, 140, 189), Enum.Material.Metal },
-	{ Color3.fromRGB(56, 71, 83), Color3.fromRGB(91, 190, 206), Enum.Material.Plastic },
-	{ Color3.fromRGB(83, 78, 71), Color3.fromRGB(218, 170, 126), Enum.Material.Brick },
-	{ Color3.fromRGB(66, 67, 72), Color3.fromRGB(201, 150, 135), Enum.Material.Marble },
-}
-
 local function rootOf(player)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -64,33 +50,6 @@ local function setDisplay(session, objective, subtitle, speaker)
 	player:SetAttribute("CampaignNotice", objective)
 end
 
-local function makeRoom(session, room, origin, colors)
-	local base, accent, material = colors[1], colors[2], colors[3]
-	local function structure(name, x, y, z, size, color, surface)
-		part(session.world, name, origin + Vector3.new(x, y, z), size, color, surface, true)
-	end
-
-	structure("Floor", 0, -1, 0, Vector3.new(52, 2, ROOM_STEP), base, material)
-	structure("Left Wall", -26, 5, 0, Vector3.new(2, 12, ROOM_STEP), base, material)
-	structure("Right Wall", 26, 5, 0, Vector3.new(2, 12, ROOM_STEP), base, material)
-	if room == 1 then
-		structure("Entry Wall", 0, 5, -31, Vector3.new(52, 12, 2), base, material)
-	end
-	if room == 4 then
-		structure("Exit Wall", 0, 5, 31, Vector3.new(52, 12, 2), base, material)
-	else
-		structure("Gate Left", -17, 5, 31, Vector3.new(18, 12, 2), base, material)
-		structure("Gate Right", 17, 5, 31, Vector3.new(18, 12, 2), base, material)
-		structure("Gate Lintel", 0, 10, 31, Vector3.new(16, 3, 2), accent, Enum.Material.Metal)
-	end
-
-	-- Keep the central route open from each checkpoint to its destination.
-	local side = if (room + session.state.mission.number) % 2 == 0 then 1 else -1
-	structure("Storage", side * 16, 2, 4, Vector3.new(7, 4, 13), base:Lerp(accent, 0.25), material)
-	structure("Bench", side * -16, 1.5, -5, Vector3.new(7, 3, 8), base:Lerp(accent, 0.32), material)
-	structure("Floor Guide", 0, 0.035, 28, Vector3.new(12, 0.07, 3), accent, Enum.Material.Neon)
-end
-
 local function allocateSlot()
 	local slot = 1
 	while occupiedSlots[slot] do
@@ -104,32 +63,64 @@ local function createWorld(session)
 	local world = Instance.new("Model")
 	world.Name = ("%s_%d"):format(session.state.mission.id, session.player.UserId)
 	world.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
+	World.build(world, session.layout, session.origin)
 	world.Parent = Workspace
 	world:AddPersistentPlayer(session.player)
 	session.world = world
-	local colors = PALETTES[session.state.mission.number]
-	for room = 1, 4 do
-		makeRoom(session, room, session.origin + Vector3.new(0, 0, (room - 1) * ROOM_STEP), colors)
-	end
 end
 
-local function roomCenter(session, room)
-	return session.origin + Vector3.new(0, 0, (room - 1) * ROOM_STEP)
+local function currentZone(session)
+	local index = math.clamp(session.state.checkpoint.objectiveIndex + 1, 1, #session.layout.zones)
+	return session.layout.zones[index]
 end
 
-local function currentRoom(session)
-	local state = session.state
-	local nextIndex = state.checkpoint.objectiveIndex + 1
-	local nextObjective = state.mission.objectives[nextIndex]
-	if state.phase == "Ending" and nextObjective and nextObjective.kind == "ending" then
-		return nextIndex - 1
-	end
-	return math.clamp(nextIndex, 1, 4)
+local function localPoint(session, zone, side, forward, height)
+	return World.point(session.origin, zone, side, forward, height)
 end
 
-local function preparePrompt(session, name, action, position, callback)
-	local device = part(session.stage, name, position, Vector3.new(2.6, 2.5, 1.4),
-		PALETTES[session.state.mission.number][2], Enum.Material.Neon, false)
+local function insideZone(session, zone, position)
+	local relative = position - session.origin
+	return math.abs(relative.X - zone.x) <= zone.width / 2
+		and math.abs(relative.Z - zone.z) <= zone.depth / 2
+		and relative.Y >= zone.y - 4 and relative.Y <= zone.y + 15
+end
+
+local function recoverFallenPlayer(session)
+	local player = session.player
+	task.spawn(function()
+		local arrivedCharacter
+		while sessions[player] == session do
+			local root = rootOf(player)
+			if root then
+				local relative = root.Position - session.origin
+				local onRoute = Layouts.contains(session.layout, relative.X, relative.Z, 5)
+				local aboveFloor = relative.Y >= session.layout.minY - 4
+				if onRoute and aboveFloor then
+					arrivedCharacter = player.Character
+				elseif arrivedCharacter == player.Character and not aboveFloor then
+					local spawn = Campaign.getSpawn(player)
+					if spawn then
+						player.Character:PivotTo(spawn)
+						root.AssemblyLinearVelocity = Vector3.zero
+						player:SetAttribute("CampaignNotice", "Returned to the last safe landing.")
+					end
+				end
+			end
+			task.wait(0.2)
+		end
+	end)
+end
+
+local function preparePrompt(session, name, action, position, callback, compact)
+	local accent = World.accent(session.layout)
+	local size = if compact then Vector3.new(1.5, 0.65, 1.1) else Vector3.new(2.3, 2.2, 1.5)
+	local device = part(session.stage, name, position, size, Color3.fromRGB(40, 46, 52), Enum.Material.Metal, false)
+	device.CanQuery = false
+	device.CanTouch = false
+	local signal = part(device, "InteractionLight", position + Vector3.yAxis * (size.Y / 2 + 0.04),
+		Vector3.new(size.X - 0.15, 0.08, size.Z - 0.15), accent, Enum.Material.Neon, false)
+	signal.CanQuery = false
+	signal.CanTouch = false
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = action
 	prompt.ObjectText = name
@@ -218,6 +209,18 @@ end
 local showStage
 local function objectiveComplete(session, objective)
 	if Rules.completeObjective(session.state, objective.id) then
+		local state = session.state
+		local nextObjective = state.mission.objectives[state.checkpoint.objectiveIndex + 1]
+		if state.phase == "Ending" and nextObjective and nextObjective.kind == "ending" then
+			local spawn = Campaign.getSpawn(session.player)
+			if spawn and session.player.Character then
+				session.player.Character:PivotTo(spawn)
+				local root = rootOf(session.player)
+				if root then
+					root.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+		end
 		save(session)
 		showStage(session)
 	end
@@ -237,14 +240,17 @@ local function evidenceProps(session)
 		if not session.state.evidence[evidence.id] then
 			local missionNumber = session.state.mission.number
 			local side = if (index + missionNumber) % 2 == 0 then 1 else -1
-			local position = roomCenter(session, index) + Vector3.new(side * 15, 1.25, 14 + index)
+			local position = localPoint(session, session.layout.zones[index], side * 10.8, 3 + index * 2.5, 0.36)
 			local device
 			device = preparePrompt(session, evidence.title, "Collect evidence", position, function()
 				if Rules.collectEvidence(session.state, evidence.id) then
 					device:Destroy()
-					setDisplay(session, Rules.currentObjective(session.state).prompt, "Evidence collected · " .. evidence.title)
+					local active = Rules.currentObjective(session.state)
+					if active then
+						setDisplay(session, active.prompt, "Evidence collected · " .. evidence.title)
+					end
 				end
-			end)
+			end, true)
 		end
 	end
 end
@@ -255,13 +261,14 @@ local function cinematic(session, stage)
 	local opening = phase == "Opening"
 	local lines = if opening then state.mission.opening else state.mission.ending
 	local title = if opening then "Briefing" else "Closing scene"
-	local location = roomCenter(session, currentRoom(session))
+	local zone = currentZone(session)
 	local function finish()
 		if session.stage == stage then
 			finishScene(session, phase)
 		end
 	end
-	local start = location + (if opening then Vector3.new(0, 1.25, -17) else Vector3.new(0, 1.25, 18))
+	local startDistance = if opening then -zone.forwardSize / 2 + 11 else zone.forwardSize / 2 - 11
+	local start = localPoint(session, zone, 0, startDistance, 1.15)
 	preparePrompt(session, title, "Skip scene", start, finish)
 	local visitors = {}
 	local column = 0
@@ -269,7 +276,7 @@ local function cinematic(session, stage)
 		if line.speaker ~= state.mission.operator and not visitors[line.speaker] then
 			column += 1
 			local side = if column % 2 == 0 then -1 else 1
-			actor(session, line.speaker, start + Vector3.new(side * (3 + column), -1.25, 2 + column),
+			actor(session, line.speaker, localPoint(session, zone, side * (3 + column), startDistance - 2 + column, 0),
 				Color3.fromRGB(94, 112, 129), false)
 			visitors[line.speaker] = true
 		end
@@ -279,7 +286,7 @@ local function cinematic(session, stage)
 		-- Wait for the normal character spawn before beginning a new scene.
 		while stage:IsDescendantOf(Workspace) do
 			local root = rootOf(session.player)
-			if root and (root.Position - location).Magnitude < ROOM_STEP then
+			if root and insideZone(session, zone, root.Position) then
 				break
 			end
 			task.wait(0.25)
@@ -297,14 +304,21 @@ local function cinematic(session, stage)
 	end)
 end
 
-local function escortObjective(session, stage, objective, center)
-	local companion = actor(session, "Escort", center + Vector3.new(-3, 0, -10), Color3.fromRGB(87, 132, 150), false)
+local escortByMission = {
+	[2] = "Evacuee", [3] = "Departing worker", [5] = "Witness", [8] = "Mercer",
+	[11] = "Graves", [12] = "Witness",
+}
+
+local function escortObjective(session, stage, objective, zone)
+	local companionName = escortByMission[session.state.mission.number]
+	local start = localPoint(session, zone, -2.75, -9, 0)
+	local destination = localPoint(session, zone, 0, zone.forwardSize / 2 - 7, 0)
+	local companion = actor(session, companionName, start, Color3.fromRGB(87, 132, 150), false)
 	local startPrompt
-	startPrompt = preparePrompt(session, "Escort", "Start escort", center + Vector3.new(0, 1.25, -9), function()
+	startPrompt = preparePrompt(session, companionName, "Start escort", start + Vector3.yAxis * 1.15, function()
 		startPrompt:Destroy()
-		preparePrompt(session, "Safe point", "Finish escort", center + Vector3.new(0, 1.25, 19), function()
-			local target = center + Vector3.new(0, 2.6, 19)
-			if companion.Parent and (companion:GetPivot().Position - target).Magnitude < 10 then
+		preparePrompt(session, "Safe point", "Finish escort", destination + Vector3.yAxis * 1.15, function()
+			if companion.Parent and (companion:GetPivot().Position - destination).Magnitude < 10 then
 				objectiveComplete(session, objective)
 			else
 				setDisplay(session, objective.prompt, "Wait for your companion to reach the safe point.")
@@ -313,15 +327,15 @@ local function escortObjective(session, stage, objective, center)
 		task.spawn(function()
 			while stage.Parent and companion.Parent do
 				local root = rootOf(session.player)
-				if root then
-					local pos = companion:GetPivot().Position
-					local goal = center + Vector3.new(
-						math.clamp(root.Position.X - center.X, -7, 7), 2.6,
-						math.clamp(root.Position.Z - center.Z - 4, -11, 20)
-					)
-					local delta = goal - pos
+				if root and insideZone(session, zone, root.Position) then
+					local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
+					local playerPosition = actorFrame:PointToObjectSpace(root.Position)
+					local forward = math.clamp(-playerPosition.Z - 3.25, -12, zone.forwardSize / 2 - 5.5)
+					local target = localPoint(session, zone, math.clamp(playerPosition.X, -6, 6), forward, 2.6)
+					local position = companion:GetPivot().Position
+					local delta = target - position
 					if delta.Magnitude > 0.7 then
-						local nextPosition = pos + delta.Unit * math.min(1.8, delta.Magnitude)
+						local nextPosition = position + delta.Unit * math.min(1.8, delta.Magnitude)
 						companion:PivotTo(CFrame.lookAt(nextPosition, nextPosition + delta.Unit))
 					end
 				end
@@ -331,15 +345,20 @@ local function escortObjective(session, stage, objective, center)
 	end)
 end
 
-local function encounter(session, stage, objective, center)
+local function encounter(session, stage, objective, zone)
 	local starter
-	starter = preparePrompt(session, "Encounter", "Begin", center + Vector3.new(0, 1.25, -10), function()
+	starter = preparePrompt(session, "Encounter", "Begin", localPoint(session, zone, 0, -10, 1.15), function()
 		starter:Destroy()
 		local targets = {}
-		for index = 1, 3 do
-			local position = center + Vector3.new((index - 2) * 5, 0, 12 + index * 2)
+		local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
+		local targetCount = if objective.kind == "survive" then 4 else 3
+		for index = 1, targetCount do
+			local position = localPoint(session, zone, (index - (targetCount + 1) / 2) * 4.25, 10 + index * 1.7, 0)
 			local model, humanoid = actor(session, "Opposing guard", position, Color3.fromRGB(124, 83, 79), true)
-			targets[index] = { model = model, humanoid = humanoid }
+			local sight = RaycastParams.new()
+			sight.FilterType = Enum.RaycastFilterType.Exclude
+			sight.FilterDescendantsInstances = {model}
+			targets[index] = {model = model, humanoid = humanoid, sight = sight}
 		end
 		task.spawn(function()
 			local elapsed = 0
@@ -351,7 +370,7 @@ local function encounter(session, stage, objective, center)
 				if not root then
 					return
 				end
-				local inRoom = math.abs(root.Position.Z - center.Z) <= 29
+				local inRoom = insideZone(session, zone, root.Position)
 				local current = os.clock()
 				if inRoom then
 					elapsed += current - previous
@@ -362,13 +381,19 @@ local function encounter(session, stage, objective, center)
 					if entry.model.Parent and entry.humanoid.Health > 0 then
 						alive += 1
 						local pos = entry.model:GetPivot().Position
-						local goal = Vector3.new(root.Position.X, pos.Y, root.Position.Z)
+						local localPlayer = actorFrame:PointToObjectSpace(root.Position)
+						local goal = localPoint(session, zone, math.clamp(localPlayer.X, -8, 8),
+							math.clamp(-localPlayer.Z, -zone.forwardSize / 2 + 4, zone.forwardSize / 2 - 4), 2.6)
 						local delta = goal - pos
 						if inRoom and delta.Magnitude > 7 then
 							local nextPosition = pos + delta.Unit * math.min(0.8, delta.Magnitude)
 							entry.model:PivotTo(CFrame.lookAt(nextPosition, nextPosition + delta.Unit))
 						end
-						threatInRange = threatInRange or (inRoom and delta.Magnitude <= 16)
+						local sightLine = root.Position - pos
+						if not threatInRange and inRoom and sightLine.Magnitude <= 16 then
+							local obstruction = Workspace:Raycast(pos, sightLine, entry.sight)
+							threatInRange = not obstruction or obstruction.Instance:IsDescendantOf(root.Parent)
+						end
 					end
 				end
 				if alive == 0 or elapsed >= 20 then
@@ -387,16 +412,16 @@ local function encounter(session, stage, objective, center)
 end
 
 local function gameplay(session, stage)
-	local center = roomCenter(session, currentRoom(session))
+	local zone = currentZone(session)
 	local objective = Rules.currentObjective(session.state)
-	setDisplay(session, objective.prompt, session.state.mission.setting)
+	setDisplay(session, objective.prompt, zone.name)
 	evidenceProps(session)
 
 	if objective.interactions then
 		for index, id in objective.interactions do
 			local device
 			device = preparePrompt(session, session.state.mission.evidence[index].title, "Copy record",
-				center + Vector3.new((index - 2) * 7, 1.25, 7 + index * 5), function()
+				localPoint(session, zone, (index - 2) * 7, 7 + index * 3, 0.36), function()
 					local accepted, finished = Rules.recordObjectiveInteraction(session.state, objective.id, id)
 					if accepted and not finished then
 						device:Destroy()
@@ -404,17 +429,22 @@ local function gameplay(session, stage)
 						save(session)
 						showStage(session)
 					end
-				end)
+				end, true)
 		end
 	elseif objective.kind == "escort" then
-		escortObjective(session, stage, objective, center)
+		escortObjective(session, stage, objective, zone)
 	elseif objective.kind == "defend" or objective.kind == "survive" then
-		encounter(session, stage, objective, center)
+		encounter(session, stage, objective, zone)
 	else
-		local action = if objective.kind == "collect" then "Recover" elseif objective.kind == "dialogue" then "Speak" else "Continue"
-		preparePrompt(session, objective.prompt, action, center + Vector3.new(0, 1.25, 18), function()
+		local action = if objective.kind == "collect" then "Recover"
+			elseif objective.kind == "dialogue" then "Speak"
+			elseif objective.kind == "interact" then "Operate"
+			else "Regroup"
+		local forward = zone.forwardSize / 2 - 8
+		local position = localPoint(session, zone, 0, forward, if objective.kind == "collect" then 0.36 else 1.15)
+		preparePrompt(session, objective.prompt, action, position, function()
 			objectiveComplete(session, objective)
-		end)
+		end, objective.kind == "collect")
 	end
 end
 
@@ -432,7 +462,7 @@ showStage = function(session)
 		if summary.nextMission then
 			session.player:SetAttribute("CampaignNextMission", summary.nextMission)
 			preparePrompt(session, Catalog.Missions[summary.nextMission].title, "Start next mission",
-				roomCenter(session, 4) + Vector3.new(0, 1.25, 13), function(player)
+				localPoint(session, currentZone(session), 0, 13, 1.15), function(player)
 					if Campaign.start(player, summary.nextMission, state.checkpoint.difficulty) then
 						session.spawnNext(player)
 					end
@@ -491,7 +521,8 @@ function Campaign.start(player, missionId, difficulty, spawnNext)
 		player = player,
 		state = state,
 		slot = slot,
-		origin = Vector3.new(slot * 175, 0, 2800),
+		origin = Vector3.new(slot * Layouts.SlotSpacing, 0, 2800),
+		layout = Layouts.get(state.mission.number),
 		spawnNext = spawnNext or (previousSession and previousSession.spawnNext) or function(owner)
 			local spawn = Campaign.getSpawn(owner)
 			if owner.Character and spawn then
@@ -503,6 +534,7 @@ function Campaign.start(player, missionId, difficulty, spawnNext)
 	player:SetAttribute("InCampaign", true)
 	player:SetAttribute("CampaignFaction", state.mission.faction)
 	createWorld(session)
+	recoverFallenPlayer(session)
 	save(session)
 	showStage(session)
 	return true
@@ -513,9 +545,8 @@ function Campaign.getSpawn(player)
 	if not session then
 		return nil
 	end
-	local room = roomCenter(session, currentRoom(session))
-	local position = room + Vector3.new(0, 3.5, -21)
-	return CFrame.lookAt(position, position + Vector3.zAxis)
+	local zone = currentZone(session)
+	return World.frame(session.origin, zone, 0, -zone.forwardSize / 2 + 6.5, 3.5)
 end
 
 function Campaign.isActive(player)

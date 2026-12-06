@@ -27,6 +27,7 @@ end
 function Loadouts.open(page, context)
 	local arsenal = context.arsenal
 	local progression = require(context.shared:WaitForChild("Progression"))
+	local camouflages = require(context.shared:WaitForChild("CamouflageCatalog"))
 	local content = Presentation.frame(context.parent, "LoadoutContent", UDim2.fromOffset(24, 103), UDim2.fromOffset(824, 323), nil, 1)
 	local screen = "Home"
 	local profile
@@ -37,6 +38,7 @@ function Loadouts.open(page, context)
 	local weaponCategory
 	local attachmentWeapon
 	local attachmentCategory
+	local camouflageWeapon
 	local copySlot
 	local status = "Loading profile…"
 	local statusLabel
@@ -441,6 +443,10 @@ function Loadouts.open(page, context)
 			screen = "Operators"
 			render()
 		end)
+		button("Camouflage", "CAMOUFLAGE", 0, 241, 250, 42, function()
+			screen = "CamouflageWeapons"
+			render()
+		end)
 		local prestigeButton
 		if profile.playerRank >= progression.MaximumRank and profile.prestige < progression.MaximumPrestige then
 			prestigeButton = button("Prestige", "PRESTIGE…", 261, 184, 140, 46, function()
@@ -448,10 +454,65 @@ function Loadouts.open(page, context)
 				render()
 			end)
 		end
-		local refresh = button("RefreshProfile", "REFRESH PROFILE", 0, 249, 250, 38, function()
+		local refresh = button("RefreshProfile", "REFRESH", 261, 241, 140, 42, function()
 			request("get")
 		end)
 		return prestigeButton or refresh
+	end
+
+	local function camouflageSelected(weaponId)
+		local selected = (profile.equippedCosmetics or {})[weaponId]
+		if camouflages.canEquip(profile.ownedCosmetics, weaponId, selected) then
+			return selected
+		end
+		return camouflages.DefaultId
+	end
+
+	local function drawCamouflageWeapons()
+		label("WEAPON CAMOUFLAGE", 0, 0, 824, 31, 19, Color.Text, true)
+		local list = Presentation.scroller(content, "CamouflageWeapons", UDim2.fromOffset(0, 40), UDim2.fromOffset(824, 243))
+		local first
+		for index, weapon in ipairs(arsenal.Weapons) do
+			local selected = camouflages.get(weapon.id, camouflageSelected(weapon.id))
+			local caption = weapon.displayName .. "   •   " .. selected.name
+			local choice = Presentation.listButton(list, "CamouflageWeapon" .. index, caption, function()
+				camouflageWeapon = weapon.id
+				screen = "CamouflageFinish"
+				render()
+			end, index)
+			first = first or choice
+		end
+		return first
+	end
+
+	local function drawCamouflageFinish()
+		local weapon = arsenal.getWeapon(camouflageWeapon)
+		local selected = camouflageSelected(weapon.id)
+		local selectedOption = camouflages.get(weapon.id, selected)
+		label(weapon.displayName, 0, 0, 313, 38, 24, Color.Text, true)
+		label("Equipped  •  " .. selectedOption.name, 0, 45, 313, 28, 16, Color.Accent)
+		local details = label(selectedOption.requirement, 0, 82, 296, 72, 16, Color.Muted)
+		details.TextWrapped = true
+		local list = Presentation.scroller(content, "CamouflageFinishes", UDim2.fromOffset(320, 0), UDim2.fromOffset(504, 282))
+		local focus
+		for index, item in ipairs(camouflages.options(weapon.id)) do
+			local owned = camouflages.canEquip(profile.ownedCosmetics, weapon.id, item.id)
+			local suffix = if item.id == selected then "   •   Equipped" elseif not owned then "   •   Locked" else ""
+			local choice = Presentation.listButton(list, "CamouflageFinish" .. index, item.name .. suffix, function()
+				details.Text = item.requirement
+				if not owned then
+					setStatus("Complete this mastery requirement first.")
+				elseif item.id ~= selected then
+					request("equipWeaponCamouflage", weapon.id, item.id, function()
+						setStatus(item.name .. " equipped.")
+					end)
+				end
+			end, index)
+			if not focus or item.id == selected then
+				focus = choice
+			end
+		end
+		return focus
 	end
 
 	local function drawOperators()
@@ -521,6 +582,10 @@ function Loadouts.open(page, context)
 			first = page == "Barracks" and drawBarracks() or drawHome()
 		elseif screen == "Operators" then
 			first = drawOperators()
+		elseif screen == "CamouflageWeapons" then
+			first = drawCamouflageWeapons()
+		elseif screen == "CamouflageFinish" then
+			first = drawCamouflageFinish()
 		elseif screen == "Edit" then
 			first = drawEdit()
 		elseif screen == "Pick" then
@@ -552,6 +617,10 @@ function Loadouts.open(page, context)
 			return
 		elseif screen == "AttachmentCategory" then
 			screen = "Gunsmith"
+		elseif screen == "CamouflageFinish" then
+			screen = "CamouflageWeapons"
+		elseif screen == "CamouflageWeapons" then
+			screen = "Home"
 		elseif screen == "Edit" or screen == "Prestige" or screen == "Operators" then
 			screen = "Home"
 		elseif screen == "CopyConfirm" then

@@ -7,94 +7,250 @@ local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local WeaponPresentation = require(shared:WaitForChild("WeaponPresentation"))
 local gui = player:WaitForChild("PlayerGui"):WaitForChild("HostileOrdersHUD")
 
-local model
-local weaponId
-local lastCharacter
-local lastShot
-local recoil = 0
-local position = CFrame.new(0.64, -0.62, -1.68)
-local hiddenChildren = {}
-local hiddenSources = {}
+local hipPose = CFrame.new(0.59, -0.59, -1.59)
+local stancePoses = {
+	Sprint = CFrame.new(0.63, -0.78, -1.43) * CFrame.Angles(-0.23, 0.20, -0.28),
+	TacticalSprint = CFrame.new(0.74, -0.55, -1.39) * CFrame.Angles(0.47, 0.14, -0.39),
+	Crouch = CFrame.new(0.51, -0.57, -1.59),
+	Prone = CFrame.new(0.42, -0.48, -1.59) * CFrame.Angles(0.04, 0, 0.07),
+	Downed = CFrame.new(0.54, -0.80, -1.55) * CFrame.Angles(-0.21, 0.09, -0.14),
+	Slide = CFrame.new(0.59, -0.76, -1.49) * CFrame.Angles(-0.05, 0.13, -0.24),
+	Vault = CFrame.new(0.63, -1.19, -1.48) * CFrame.Angles(-0.43, 0.04, -0.27),
+	Mantle = CFrame.new(0.62, -1.20, -1.45) * CFrame.Angles(-0.37, 0.02, -0.36),
+}
+local recoilByCategory = { ar = 0.099, smg = 0.069, shotgun = 0.171, lmg = 0.11, marksman = 0.12,
+	sniper = 0.156, pistol = 0.100, launcher = 0.174 }
+local cadenceByState = { Sprint = 15, TacticalSprint = 18, Crouch = 9, Prone = 7, Downed = 6 }
 
-local function armPart(view, name, color, size, offset)
+local current
+local special
+local lastCharacter
+local lastUniform
+local lastWorldWeapon
+local hiddenParts = {}
+local quietSounds = {}
+local quietElapsed = 0
+
+local function solidPart(model, name, color, size, frame, material)
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = size
 	part.Color = color
-	part.Material = string.find(name, "Sleeve") and Enum.Material.Fabric or Enum.Material.SmoothPlastic
-	part.CFrame = offset
+	part.Material = material
+	part.CFrame = frame
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanTouch = false
 	part.CanQuery = false
 	part.CastShadow = false
-	part.Parent = view
+	part.Parent = model
+	return part
 end
 
-local function buildView(camera, character, id)
-	local category = character:GetAttribute("WeaponCategory") or string.match(id, "^weapon%.([%w%-]+)%.") or "ar"
-	local view = WeaponPresentation.Build(category, id)
-	view.Name = "HostileOrdersFirstPerson"
+local function addArm(model, side, grip, sleeve, glove)
+	local sign = if side == "Right" then 1 else -1
+	local armEnd = grip + Vector3.new(sign * 0.26, -0.30, 0.57)
+	local armStart = grip + Vector3.new(0, -0.01, 0.07)
+	local length = (armEnd - armStart).Magnitude
+	local frame = CFrame.lookAt((armEnd + armStart) * 0.5, armStart)
+	solidPart(model, side .. "Sleeve", sleeve, Vector3.new(0.245, 0.235, length), frame, Enum.Material.Fabric)
+	solidPart(model, side .. "Cuff", glove, Vector3.new(0.247, 0.237, 0.072),
+		CFrame.lookAt(armStart, grip), Enum.Material.Fabric)
+	solidPart(model, side .. "Glove", glove, Vector3.new(0.22, 0.19, 0.25),
+		CFrame.new(grip) * CFrame.Angles(-0.14, sign * 0.19, -sign * 0.12), Enum.Material.SmoothPlastic)
+end
+
+local function readyModel(model, camera, character, withSupportArm)
 	local sleeve = character:GetAttribute("UniformSleeve") or Color3.fromRGB(51, 69, 65)
 	local glove = character:GetAttribute("UniformGlove") or Color3.fromRGB(41, 46, 44)
-	local compact = category == "pistol" or category == "melee"
-	armPart(view, "RightGlove", glove, Vector3.new(0.23, 0.24, 0.27), CFrame.new(0.045, -0.27, compact and 0.13 or 0.28))
-	armPart(view, "RightSleeve", sleeve, Vector3.new(0.24, 0.25, 0.62), CFrame.new(0.15, -0.38, compact and 0.50 or 0.60) * CFrame.Angles(-0.42, 0.24, 0))
-	if category ~= "melee" then
-		armPart(view, "LeftGlove", glove, Vector3.new(0.24, 0.18, 0.25), CFrame.new(-0.05, -0.24, compact and 0.04 or -0.36))
-		armPart(view, "LeftSleeve", sleeve, Vector3.new(0.245, 0.24, 0.66), CFrame.new(-0.28, -0.35, compact and 0.34 or -0.06) * CFrame.Angles(-0.30, -0.48, 0))
+	local root = model.PrimaryPart
+	local right = root:FindFirstChild("GripRight")
+	local left = root:FindFirstChild("GripLeft")
+	addArm(model, "Right", if right then right.Position else Vector3.new(0.025, -0.12, 0.16), sleeve, glove)
+	if withSupportArm and left then
+		addArm(model, "Left", left.Position, sleeve, glove)
 	end
-	for _, child in ipairs(view:GetDescendants()) do
+	for _, child in ipairs(model:GetDescendants()) do
 		if child:IsA("BasePart") then
 			child.Anchored = true
+		elseif child:IsA("WeldConstraint") then
+			child:Destroy()
 		end
 	end
-	view.Parent = camera
-	return view
+	model.Name = "HostileOrdersFirstPerson"
+	model.Parent = camera
+end
+
+local function buildView(camera, character, id, encoded, camouflage)
+	local category = character:GetAttribute("WeaponCategory") or string.match(id, "^weapon%.([%w%-]+)%.") or "ar"
+	local model = WeaponPresentation.Build(category, id, WeaponPresentation.DecodeAttachments(encoded), camouflage)
+	local sight = model.PrimaryPart:FindFirstChild("AimReference")
+	local muzzle = model.PrimaryPart:FindFirstChild("Muzzle")
+	local reloadPart = model:FindFirstChild("ReloadPart")
+	local rel = reloadPart and model:GetPivot():ToObjectSpace(reloadPart.CFrame)
+	local glint
+	if muzzle and category ~= "melee" then
+		local muzzlePosition = muzzle.Position + Vector3.new(0, 0, -0.032)
+		glint = solidPart(model, "ShotGlint", Color3.fromRGB(223, 175, 105), Vector3.new(0.084, 0.084, 0.15),
+			CFrame.new(muzzlePosition), Enum.Material.Neon)
+		glint.Transparency = 1
+	end
+	readyModel(model, camera, character, category ~= "melee")
+	return {
+		model = model,
+		id = id,
+		category = category,
+		attachments = encoded,
+		camouflage = camouflage,
+		position = hipPose * CFrame.new(0, -0.34, 0),
+		aimHeight = sight and sight.Position.Y or 0.21,
+		reloadPart = reloadPart,
+		reloadOffset = rel,
+		glint = glint,
+		glintUntil = 0,
+		shot = character:GetAttribute("ShotPulse") or 0,
+		melee = character:GetAttribute("MeleePulse") or 0,
+		equipment = character:GetAttribute("EquipmentPulse") or 0,
+		damage = character:GetAttribute("DamagePulse") or 0,
+		recoil = 0,
+		flinch = 0,
+		step = 0,
+		raisedAt = os.clock(),
+	}
 end
 
 local function showAvatar()
-	for _, child in ipairs(hiddenChildren) do
-		if child.Parent then
-			child.LocalTransparencyModifier = 0
+	for child, previous in pairs(hiddenParts) do
+		if child.Parent and child.LocalTransparencyModifier == 1 then
+			child.LocalTransparencyModifier = previous
 		end
 	end
-	table.clear(hiddenChildren)
-	table.clear(hiddenSources)
+	table.clear(hiddenParts)
+	lastUniform = nil
+	lastWorldWeapon = nil
 end
 
 local function hideAvatar(character)
 	local uniform = character:FindFirstChild("HostileOrdersUniform")
 	local worldWeapon = character:FindFirstChild("HostileOrdersWeapon")
-	if hiddenSources.uniform ~= uniform or hiddenSources.weapon ~= worldWeapon then
+	if uniform ~= lastUniform or worldWeapon ~= lastWorldWeapon then
 		showAvatar()
-		hiddenSources.uniform = uniform
-		hiddenSources.weapon = worldWeapon
-		for _, source in pairs(hiddenSources) do
-			for _, child in ipairs(source:GetDescendants()) do
-				if child:IsA("BasePart") then
-					table.insert(hiddenChildren, child)
+		lastUniform, lastWorldWeapon = uniform, worldWeapon
+		for _, source in { uniform or false, worldWeapon or false } do
+			if source then
+				for _, child in source:GetDescendants() do
+					if child:IsA("BasePart") then
+						hiddenParts[child] = child.LocalTransparencyModifier
+					end
 				end
 			end
 		end
 	end
-	for _, child in ipairs(hiddenChildren) do
+	for child in pairs(hiddenParts) do
 		if child.Parent and child.LocalTransparencyModifier ~= 1 then
 			child.LocalTransparencyModifier = 1
 		end
 	end
 end
 
-local function destroyView()
-	if model then
-		model:Destroy()
-		model = nil
+local function clearSpecial()
+	if special then
+		special.model:Destroy()
+		special = nil
 	end
-	weaponId = nil
-	lastShot = nil
-	recoil = 0
 end
 
+local function destroyView()
+	clearSpecial()
+	if current then
+		current.model:Destroy()
+		current = nil
+	end
+end
+
+local function startSpecial(camera, character, kind, id, timestamp)
+	if type(id) ~= "string" then
+		return
+	end
+	local camouflage = character:GetAttribute("MeleeCamouflage")
+	local model = if kind == "Melee" then WeaponPresentation.Build("melee", id, nil, camouflage) else WeaponPresentation.BuildEquipment(id)
+	if not model then
+		return
+	end
+	clearSpecial()
+	readyModel(model, camera, character, false)
+	special = {
+		model = model,
+		start = timestamp,
+		time = kind == "Melee" and 0.34 or 0.42,
+		kind = kind,
+	}
+end
+
+local function animateSpecial(camera, timestamp, reducedMotion)
+	if not special then
+		return false
+	end
+	local progress = (timestamp - special.start) / special.time
+	if progress >= 1 then
+		clearSpecial()
+		return false
+	end
+	local arc = math.sin(math.pi * progress)
+	local reach = reducedMotion and 0.11 or 0.42
+	if special.kind == "Melee" then
+		local sweep = reducedMotion and 0.13 or 0.68
+		special.model:PivotTo(camera.CFrame * CFrame.new(0.63 - arc * sweep, -0.79 + arc * 0.31, -1.28 - arc * reach)
+			* CFrame.Angles(0.14, -0.19 - sweep * arc, -0.32 * arc))
+	else
+		special.model:PivotTo(camera.CFrame * CFrame.new(0.40 - arc * 0.24, -0.91 + arc * 0.41, -1.23 - arc * reach)
+			* CFrame.Angles(-0.3 * arc, 0, 0.14))
+	end
+	return true
+end
+
+local function updateFootsteps(delta)
+	quietElapsed += delta
+	if quietElapsed < 0.3 then
+		return
+	end
+	quietElapsed = 0
+	local applicable = {}
+	for _, other in Players:GetPlayers() do
+		local character = other.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local sound = root and root:FindFirstChild("Running")
+		if not (sound and (sound:IsA("Sound") or sound:IsA("AudioPlayer")) and character:GetAttribute("perk.quiet-step")) then
+			continue
+		end
+		applicable[sound] = true
+		local baseline = quietSounds[sound]
+		if baseline == nil or math.abs(sound.Volume - baseline * 0.65) > 0.001 then
+			baseline = sound.Volume
+			quietSounds[sound] = baseline
+			sound.Volume = baseline * 0.65
+		end
+	end
+	for sound, baseline in pairs(quietSounds) do
+		if not applicable[sound] then
+			if sound.Parent and math.abs(sound.Volume - baseline * 0.65) <= 0.001 then
+				sound.Volume = baseline
+			end
+			quietSounds[sound] = nil
+		end
+	end
+end
+
+local function reloadFraction(character, serverTime)
+	local startAt = character:GetAttribute("ReloadStartAt") or 0
+	local finishAt = character:GetAttribute("ReloadFinishAt") or 0
+	if startAt > 0 and finishAt > startAt then
+		return math.clamp((serverTime - startAt) / (finishAt - startAt), 0, 1)
+	end
+	return 0
+end
+
+RunService.Heartbeat:Connect(updateFootsteps)
 RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camera.Value + 4, function(delta)
 	local character = player.Character
 	local camera = workspace.CurrentCamera
@@ -114,31 +270,80 @@ RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camer
 		destroyView()
 		return
 	end
-	if not model or weaponId ~= id or model.Parent ~= camera then
+	local encoded = character:GetAttribute("WeaponAttachments") or ""
+	local camouflage = character:GetAttribute("WeaponCamouflage") or ""
+	if not current or current.id ~= id or current.attachments ~= encoded or current.camouflage ~= camouflage or current.model.Parent ~= camera then
 		destroyView()
-		model = buildView(camera, character, id)
-		weaponId = id
-		lastShot = character:GetAttribute("ShotPulse")
+		current = buildView(camera, character, id, encoded, camouflage)
 	end
 
-	local reduced = gui:GetAttribute("ReducedEffects")
-	local aiming = character:GetAttribute("Aiming")
-	local state = character:GetAttribute("MovementState")
-	local firing = character:GetAttribute("ShotPulse")
-	local target = aiming and CFrame.new(0, -0.23, -1.54) or CFrame.new(0.64, -0.61, -1.66)
-	if character:GetAttribute("Reloading") then
-		target = CFrame.new(0.56, -0.97, -1.56) * CFrame.Angles(-0.30, 0.23, 0.26)
-	elseif state == "Sprint" or state == "TacticalSprint" then
-		target = CFrame.new(0.66, -0.82, -1.42) * CFrame.Angles(-0.22, 0.20, -0.29)
+	local timestamp = os.clock()
+	local reducedMotion = gui:GetAttribute("ReducedMotion") == true
+	local reducedEffects = gui:GetAttribute("ReducedEffects") ~= false
+	local aiming = character:GetAttribute("Aiming") == true
+	local stance = character:GetAttribute("MovementState") or "Stand"
+	local shot = character:GetAttribute("ShotPulse") or 0
+	local melee = character:GetAttribute("MeleePulse") or 0
+	local equipment = character:GetAttribute("EquipmentPulse") or 0
+	local damage = character:GetAttribute("DamagePulse") or 0
+	if shot ~= current.shot then
+		current.shot = shot
+		local control = character:GetAttribute("WeaponControl") or 65
+		local impulse = (recoilByCategory[current.category] or 0.10) * (1.20 - control * 0.005)
+		current.recoil = math.min(current.recoil * 0.48 + impulse, 0.19)
+		current.glintUntil = timestamp + 0.047
 	end
-	if firing ~= lastShot then
-		lastShot = firing
-		recoil = reduced and 0.022 or 0.087
+	if damage ~= current.damage then
+		current.damage = damage
+		current.flinch = character:GetAttribute("perk.composure") and 0.052 or 0.065
 	end
-	recoil *= math.exp(-delta * 18)
-	local move = not aiming and not reduced and math.min(1, humanoid.MoveDirection.Magnitude) or 0
-	local bob = math.sin(os.clock() * 11) * 0.037 * move
-	local interpolation = (character:GetAttribute("perk.ready-up") and 16.5 or 15) * (character:GetAttribute("AimScale") or 1)
-	position = position:Lerp(target, 1 - math.exp(-delta * interpolation))
-	model:PivotTo(camera.CFrame * position * CFrame.new(0, bob, recoil))
+	if melee ~= current.melee then
+		current.melee = melee
+		startSpecial(camera, character, "Melee", character:GetAttribute("MeleeWeaponId"), timestamp)
+	end
+	if equipment ~= current.equipment then
+		current.equipment = equipment
+		startSpecial(camera, character, character:GetAttribute("EquipmentAction"), character:GetAttribute("EquipmentItem"), timestamp)
+	end
+
+	local target = stancePoses[stance] or hipPose
+	local reloading = character:GetAttribute("Reloading")
+	local fraction = if reloading then reloadFraction(character, workspace:GetServerTimeNow()) else 0
+	local lowered = math.sin(math.pi * fraction)
+	if animateSpecial(camera, timestamp, reducedMotion) then
+		target = hipPose * CFrame.new(0, -0.79, 0) * CFrame.Angles(-0.32, 0, -0.21)
+	elseif reloading then
+		local travel = reducedMotion and 0.15 or 0.35
+		target = hipPose * CFrame.new(-0.07 * lowered, -travel * lowered, 0.08 * lowered)
+			* CFrame.Angles(-0.17 * lowered, 0.12 * lowered, 0.25 * lowered)
+	elseif aiming and (stance == "Stand" or stance == "Crouch" or stance == "Prone" or stance == "WallRun") then
+		target = CFrame.new(0, -current.aimHeight - 0.036, -1.53)
+	elseif stance == "WallRun" and not reducedMotion then
+		local side = character:GetAttribute("WallRunSide") or 0
+		target = hipPose * CFrame.Angles(0.02, -0.05 * side, -0.19 * side)
+	end
+	local ready = character:GetAttribute("perk.ready-up") and 16.5 or 15
+	local interpolation = ready * (character:GetAttribute("AimScale") or 1)
+	if timestamp - current.raisedAt < 0.24 and character:GetAttribute("perk.quick-hands") then
+		interpolation *= 1.15
+	end
+	current.position = current.position:Lerp(target, 1 - math.exp(-delta * interpolation))
+	local move = if aiming or reducedMotion then 0 else math.min(1, humanoid.MoveDirection.Magnitude)
+	current.step += delta * (cadenceByState[stance] or 11)
+	local bob = math.sin(current.step) * 0.032 * move
+	local sway = math.cos(current.step * 0.5) * 0.021 * move
+	local recoil = current.recoil * (reducedMotion and 0.25 or 1)
+	local flinch = current.flinch * (reducedMotion and 0 or 1)
+	current.recoil *= math.exp(-delta * 19)
+	current.flinch *= math.exp(-delta * 11)
+	local pivot = camera.CFrame * current.position * CFrame.new(sway, bob, recoil)
+		* CFrame.Angles(recoil * 0.46 - flinch, 0, flinch * 0.66)
+	current.model:PivotTo(pivot)
+	if current.reloadPart then
+		local shift = math.clamp(lowered * 1.50 - 0.35, 0, 1)
+		current.reloadPart.CFrame = pivot * current.reloadOffset * CFrame.new(-0.05 * shift, -0.18 * shift, 0.12 * shift)
+	end
+	if current.glint then
+		current.glint.Transparency = if not reducedEffects and timestamp < current.glintUntil then 0.42 else 1
+	end
 end)

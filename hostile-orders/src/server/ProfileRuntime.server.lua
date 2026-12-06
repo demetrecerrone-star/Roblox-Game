@@ -7,21 +7,30 @@ local ProfileService = require(script.Parent.ProfileService)
 local request = Instance.new("RemoteFunction")
 request.Name = "ProfileRequest"
 local nextRequest = {}
+local nextSettingsRequest = {}
 
 request.OnServerInvoke = function(player, action, argument, payload)
 	local now = os.clock()
-	if (nextRequest[player] or 0) > now then
+	local settingsAction = action == "getSettings" or action == "setSettings" or action == "resetSettings"
+	local requestTimes = settingsAction and nextSettingsRequest or nextRequest
+	if (requestTimes[player] or 0) > now then
 		return nil, "Please wait before trying again."
 	end
-	nextRequest[player] = now + (action == "get" and 0.25 or 1)
+	requestTimes[player] = now + ((settingsAction or action == "get") and 0.25 or 1)
 
 	if action == "get" then
 		return ProfileService.snapshot(player)
+	elseif action == "getSettings" then
+		return ProfileService.getSettings(player)
 	end
 	local match = shared:FindFirstChild("MatchState")
 	local activeMatch = player:GetAttribute("InMatch") and match and match:GetAttribute("Phase") == "Active"
 	if activeMatch and (action == "setLoadout" or action == "resetLoadout" or action == "prestige") then
 		return nil, "Class and Prestige changes are available between matches."
+	end
+	if action == "equipWeaponCamouflage"
+		and (player:GetAttribute("InMatch") or player:GetAttribute("ZombiesActive") or player:GetAttribute("InCampaign")) then
+		return nil, "Camouflage changes are available between sessions."
 	end
 	local ok, reason
 	if action == "setLoadout" then
@@ -32,6 +41,12 @@ request.OnServerInvoke = function(player, action, argument, payload)
 		ok, reason = ProfileService.claimChallenge(player, argument)
 	elseif action == "selectOperator" then
 		ok, reason = ProfileService.selectOperator(player, argument, payload)
+	elseif action == "equipWeaponCamouflage" then
+		ok, reason = ProfileService.equipWeaponCamouflage(player, argument, payload)
+	elseif action == "setSettings" then
+		ok, reason = ProfileService.setSettings(player, argument)
+	elseif action == "resetSettings" then
+		ok, reason = ProfileService.resetSettings(player)
 	elseif action == "prestige" and argument == true then
 		ok, reason = ProfileService.prestige(player)
 	else
@@ -45,5 +60,6 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	nextRequest[player] = nil
+	nextSettingsRequest[player] = nil
 end)
 request.Parent = shared

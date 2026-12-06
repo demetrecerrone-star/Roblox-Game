@@ -4,6 +4,8 @@ local RunService = game:GetService("RunService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
+local TouchLayout = require(script.Parent.TouchLayout)
+
 local Controls = {}
 
 local function aimDirection()
@@ -11,7 +13,7 @@ local function aimDirection()
 	return camera and camera.CFrame.LookVector
 end
 
-function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPanelAction)
+function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPanelAction, readSettings)
 	local combat = remotes:WaitForChild("CombatAction")
 	local movement = remotes:WaitForChild("MovementAction")
 	local heldFire = false
@@ -221,7 +223,19 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	end
 
 	bind("Fire", { Enum.KeyCode.ButtonR2, Enum.UserInputType.MouseButton1 }, hold(setFire))
-	bind("Aim", { Enum.KeyCode.ButtonL2, Enum.UserInputType.MouseButton2 }, hold(setAim))
+	local aimHold = hold(setAim)
+	bind("Aim", { Enum.KeyCode.ButtonL2, Enum.UserInputType.MouseButton2 }, function(name, inputState, input)
+		if input and input.KeyCode == Enum.KeyCode.ButtonL2 and readSettings().toggleAim then
+			if not playable() then
+				return Enum.ContextActionResult.Pass
+			end
+			if inputState == Enum.UserInputState.Begin then
+				setAim(not aimHeld)
+			end
+			return Enum.ContextActionResult.Sink
+		end
+		return aimHold(name, inputState)
+	end)
 	ProximityPromptService.PromptShown:Connect(function(prompt)
 		activePrompts[prompt] = true
 	end)
@@ -271,6 +285,12 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 		return Enum.ContextActionResult.Pass
 	end)
+	bind("ActivitySecondary", { Enum.KeyCode.DPadLeft, Enum.KeyCode.K }, function(_, inputState)
+		if inputState == Enum.UserInputState.Begin and not GuiService.MenuIsOpen and onPanelAction("Secondary") then
+			return Enum.ContextActionResult.Sink
+		end
+		return Enum.ContextActionResult.Pass
+	end)
 	bind("Back", { Enum.KeyCode.ButtonB, Enum.KeyCode.Backspace }, function(_, inputState)
 		if inputState == Enum.UserInputState.Begin and not GuiService.MenuIsOpen and onPanelAction("Back") then
 			return Enum.ContextActionResult.Sink
@@ -278,8 +298,10 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		return Enum.ContextActionResult.Pass
 	end)
 
-	local function touch(name, x, y, size, callback, onRelease)
-		local control = buildButton(touchLayer, name, UDim2.new(1, x, 1, y), UDim2.fromOffset(size, size))
+	local touchButtons = {}
+	local function touch(key, name, callback, onRelease)
+		local control = buildButton(touchLayer, name, UDim2.fromScale(0, 0), UDim2.fromOffset(48, 48))
+		touchButtons[key] = control
 		control.Selectable = false
 		control.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.Touch and playable() then
@@ -292,30 +314,30 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		return control
 	end
 
-	local fire = touch("FIRE", -78, -155, 66, function()
+	local fire = touch("fire", "FIRE", function()
 		setFire(true)
 	end, function()
 		setFire(false)
 	end)
 	fire.TextSize = 15
-	local aim = touch("AIM", -69, -220, 48, function()
+	local aim = touch("aim", "AIM", function()
 		setAim(not aimHeld)
 	end)
-	touch("SWAP", -136, -79, 48, swap)
-	touch("LOAD", -136, -137, 48, function()
+	touch("swap", "SWAP", swap)
+	touch("reload", "LOAD", function()
 		combat:FireServer("Reload")
 	end)
-	touch("LOW", -194, -79, 48, function()
+	touch("stance", "LOW", function()
 		crouchPress(true)
 	end, function()
 		crouchPress(false)
 	end)
-	local sprint = touch("RUN", -194, -137, 48, toggleSprint)
-	touch("MELEE", -252, -79, 48, melee)
-	local lethal = touch("LETHAL", -127, -199, 48, function()
+	local sprint = touch("sprint", "RUN", toggleSprint)
+	touch("melee", "MELEE", melee)
+	local lethal = touch("lethal", "LETHAL", function()
 		equipment("Lethal")
 	end)
-	local tactical = touch("TACT", -185, -199, 48, function()
+	local tactical = touch("tactical", "TACT", function()
 		equipment("Tactical")
 	end)
 
@@ -336,6 +358,8 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	GuiService.MenuOpened:Connect(resetHeldActions)
 	player.CharacterRemoving:Connect(resetHeldActions)
 
+	local lastLayoutSettings
+	local lastViewport
 	RunService.Heartbeat:Connect(function()
 		local character = liveCharacter()
 		local currentPlayable = playable() and character ~= nil
@@ -359,6 +383,14 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 			movement:FireServer("Stance", "Prone")
 		end
 		if touchVisible then
+			local settings = readSettings()
+			local viewport = touchLayer.AbsoluteSize
+			if settings ~= lastLayoutSettings or viewport ~= lastViewport then
+				lastLayoutSettings, lastViewport = settings, viewport
+				for key, control in pairs(touchButtons) do
+					TouchLayout.apply(control, key, viewport, settings)
+				end
+			end
 			aim.Text = aimHeld and "AIM ON" or "AIM"
 			sprint.Text = tacticalSprint and "FAST" or (sprintHeld and "RUN ON" or "RUN")
 			local practicing = player:GetAttribute("InRange") == true

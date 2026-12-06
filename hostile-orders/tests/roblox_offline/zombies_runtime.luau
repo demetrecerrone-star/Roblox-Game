@@ -23,6 +23,8 @@ local function instance(class)
 	local item = fixture.newInstance(class)
 	if class == "ProximityPrompt" then
 		item.Triggered = signal()
+		item.PromptButtonHoldBegan = signal()
+		item.PromptButtonHoldEnded = signal()
 	end
 	function item:FindFirstChild(name)
 		for _, child in self.Children do
@@ -51,7 +53,11 @@ local function instance(class)
 	end
 	function item:AddPersistentPlayer(player)
 		assert(player and self.ModelStreamingMode == roblox.Enum.ModelStreamingMode.PersistentPerPlayer)
-		self.PersistentPlayer = player
+		self.PersistentPlayers = self.PersistentPlayers or {}
+		self.PersistentPlayers[player] = true
+	end
+	function item:RemovePersistentPlayer(player)
+		self.PersistentPlayers[player] = nil
 	end
 	function item:GetAttribute(name)
 		return self.Attributes[name]
@@ -89,9 +95,15 @@ local dependencies = {
 		Restock = function() return true end,
 	},
 	ProfileService = {
+		get = function(player) return if player.ProfileLoading then nil else {} end,
 		awardZombies = function(player, id, record)
-			assert(record.rewardId == id and record.playerId == player.UserId and not rewards[id])
-			rewards[id] = record
+			if player.BlockZombiesRewards then
+				return false, "unavailable"
+			end
+			local account = rewards[player.UserId] or {}
+			assert(record.rewardId == id and record.playerId == player.UserId and not account[id])
+			account[id] = record
+			rewards[player.UserId] = account
 			return true
 		end,
 	},
@@ -107,6 +119,22 @@ rawLoader = fixture.serverModuleLoader(workspace, {
 	task = { spawn = function(callback) callback() end, delay = function() end },
 })
 
+local damageNext, coopTest
+local productionInfected = rawLoader("ZombiesInfected")
+dependencies.ZombiesInfected = {
+	spawn = productionInfected.spawn,
+	tick = function(enemy, target, params, time, delta)
+		if not coopTest then
+			return productionInfected.tick(enemy, target, params, time, delta)
+		end
+		enemy.lastMoveAt = time
+		if damageNext and (damageNext - target).Magnitude < 0.01 then
+			damageNext = nil
+			return 500
+		end
+		return nil
+	end,
+}
 local service = rawLoader("ZombiesService")
 local owner = instance("Player")
 owner.UserId, owner.Parent = 41, players
@@ -139,7 +167,7 @@ assert(not service.useEquipment(owner, "Tactical", roblox.Vector3.new(0, 0, -1))
 assert(not avatar:GetAttribute("TacticalReady"))
 
 local arena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
-assert(arena.PersistentPlayer == owner)
+assert(arena.PersistentPlayers[owner])
 local mobs = assert(arena:FindFirstChild("Infected"))
 assert(service.ready(owner))
 for _ = 1, 9 do
@@ -166,8 +194,8 @@ assert(owner:GetAttribute("ZombiesPhase") == "Preparation")
 assert(owner:GetAttribute("ZombiesCredits") == 1500)
 workspace.Now += 2.1
 heartbeat:Fire(2.1)
-assert(rewards["offline-1:round:1"].zombiesXP == 100)
-assert(rewards["offline-1:round:1"].weaponKills[Catalog.StarterFirearm] == 9)
+assert(rewards[owner.UserId]["offline-1:round:1"].zombiesXP == 100)
+assert(rewards[owner.UserId]["offline-1:round:1"].weaponKills[Catalog.StarterFirearm] == 9)
 assert(service.onPlayerDeath(owner) and service.isActive(owner) and not service.isPlaying(owner))
 assert(owner:GetAttribute("ZombiesResult") == "Defeat")
 service.stop(owner)
@@ -176,3 +204,221 @@ assert(service.start(owner, "silent_ridge"))
 service.stop(owner)
 service.stop(opponent)
 print("Solo Zombies world startup, isolation, combat, wave payout, equipment charge and cleanup passed offline.")
+
+local function advance(seconds)
+	workspace.Now += seconds
+	heartbeat:Fire(seconds)
+end
+
+local function newPlayer(userId)
+	local player = instance("Player")
+	player.UserId, player.Parent, player.DisplayName = userId, players, "Operator " .. userId
+	return player
+end
+
+local function bind(player)
+	local character = instance("Model")
+	local playerRoot = instance("Part")
+	playerRoot.Name, playerRoot.Parent = "HumanoidRootPart", character
+	character.Root = playerRoot
+	local body = instance("Humanoid")
+	body.Health, body.Parent = 100, character
+	player.Character = character
+	character:PivotTo(service.getSpawn(player))
+	service.bindCharacter(player, character)
+	return character, body
+end
+
+local function findInfected(arenaModel)
+	local folder = arenaModel:FindFirstChild("Infected")
+	for _, enemy in folder.Children do
+		if not enemy.Destroyed then
+			return enemy
+		end
+	end
+	return nil
+end
+
+coopTest = true
+local leader, medic, lost, returning = newPlayer(101), newPlayer(102), newPlayer(103), newPlayer(104)
+local roster = { leader, medic, lost, returning }
+local respawns = {}
+local function respawn(player)
+	respawns[player] = (respawns[player] or 0) + 1
+	bind(player)
+end
+assert(not service.startParty({ leader, leader }, "quarantine_zero", respawn))
+assert(not service.startParty({ leader }, "quarantine_zero", respawn))
+assert(not service.startParty({ leader, medic, lost, returning, owner }, "quarantine_zero", respawn))
+assert(service.startParty(roster, "quarantine_zero", respawn))
+local firstCoopArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+local sessionId = assert(leader:GetAttribute("ZombiesSessionId"))
+for _, player in roster do
+	bind(player)
+	assert(player:GetAttribute("ZombiesSessionId") == sessionId)
+	assert(player:GetAttribute("ZombiesSelfRevives") == 0)
+	assert(firstCoopArena.PersistentPlayers[player])
+end
+local outsider = newPlayer(999)
+assert(service.start(outsider, "dead_freight"))
+bind(outsider)
+assert(outsider:GetAttribute("ZombiesSessionId") ~= sessionId)
+assert(service.ready(leader))
+advance(0.2)
+assert(leader:GetAttribute("ZombiesReadyCount") == 1)
+assert(leader:GetAttribute("ZombiesPhase") == "Preparation")
+for _, player in { medic, lost, returning } do
+	assert(service.ready(player))
+end
+advance(0.6)
+assert(leader:GetAttribute("ZombiesRoster") == 4 and medic:GetAttribute("ZombiesPhase") == "Wave")
+
+local firstEnemy = assert(findInfected(firstCoopArena))
+assert(service.canDamageTarget(leader, firstEnemy) and service.canDamageTarget(medic, firstEnemy))
+assert(not service.canDamageTarget(outsider, firstEnemy))
+assert(service.damageTarget(medic, firstEnemy, 10, Catalog.StarterFirearm))
+assert(service.damageTarget(leader, firstEnemy, 1000, Catalog.StarterFirearm))
+assert(leader:GetAttribute("ZombiesCredits") == 500)
+advance(0.6)
+assert(leader:GetAttribute("ZombiesCredits") == 600)
+assert(medic:GetAttribute("ZombiesCredits") == 540)
+assert(lost:GetAttribute("ZombiesCredits") == 500)
+
+local nextEnemy = assert(findInfected(firstCoopArena))
+local leaderRoot = leader.Character.Root
+local medicRoot = medic.Character.Root
+local enemyPosition = nextEnemy:GetPivot().Position
+leaderRoot.Position = enemyPosition + roblox.Vector3.new(0, 0, 1)
+medicRoot.Position = enemyPosition + roblox.Vector3.new(0, 0, 4)
+outsider.Character.Root.Position = medicRoot.Position
+damageNext = leaderRoot.Position
+advance(0.2)
+advance(0.2)
+assert(leader:GetAttribute("ZombiesState") == "Downed" and not service.isPlaying(leader))
+assert(not service.selfRevive(leader))
+local prompt = assert(leaderRoot:FindFirstChild("ZombiesRevive"))
+prompt.PromptButtonHoldBegan:Fire(outsider)
+advance(4.1)
+assert(leader:GetAttribute("ZombiesState") == "Downed")
+prompt.PromptButtonHoldBegan:Fire(medic)
+medicRoot.Position += roblox.Vector3.new(3, 0, 0)
+advance(4.1)
+assert(leader:GetAttribute("ZombiesState") == "Downed")
+medicRoot.Position -= roblox.Vector3.new(3, 0, 0)
+prompt.PromptButtonHoldBegan:Fire(medic)
+advance(1)
+prompt.PromptButtonHoldEnded:Fire(medic)
+advance(4)
+assert(leader:GetAttribute("ZombiesState") == "Downed")
+prompt.PromptButtonHoldBegan:Fire(medic)
+advance(4.1)
+assert(leader:GetAttribute("ZombiesState") == "Alive" and service.isPlaying(leader))
+assert(leader:GetAttribute("ZombiesHealth") == 75)
+assert(not leaderRoot:FindFirstChild("ZombiesRevive"))
+assert(service.onPlayerDeath(lost))
+assert(lost:GetAttribute("ZombiesState") == "Eliminated" and lost:GetAttribute("ZombiesRespawnRound") == 2)
+assert(not service.isPlaying(lost) and service.isActive(lost))
+
+local returningCredits = returning:GetAttribute("ZombiesCredits")
+service.disconnect(returning)
+assert(not service.isActive(returning) and not firstCoopArena.Destroyed)
+advance(0.2)
+assert(leader:GetAttribute("ZombiesReserves") == 1)
+local oldPlayer = returning
+returning = newPlayer(oldPlayer.UserId)
+returning.ProfileLoading = true
+assert(not service.tryRejoin(returning))
+returning.ProfileLoading = false
+assert(service.tryRejoin(returning))
+assert(firstCoopArena.PersistentPlayers[returning] and not firstCoopArena.PersistentPlayers[oldPlayer])
+assert(returning:GetAttribute("ZombiesSessionId") == sessionId and returning:GetAttribute("ZombiesCredits") == returningCredits)
+bind(returning)
+roster[4] = returning
+
+medic.BlockZombiesRewards = true
+local defeated = 1
+for _ = 1, 100 do
+	local infected = findInfected(firstCoopArena)
+	if infected then
+		assert(service.damageTarget(leader, infected, 1000, Catalog.StarterFirearm))
+		defeated += 1
+	end
+	advance(0.6)
+	if leader:GetAttribute("ZombiesPhase") == "Preparation" then
+		break
+	end
+end
+assert(defeated == Rules.roundPlan(1, 4).total)
+assert(leader:GetAttribute("ZombiesPhase") == "Preparation")
+advance(2.1)
+assert(not rewards[medic.UserId], "unavailable profile should not accept a wave reward")
+service.disconnect(medic)
+medic = newPlayer(medic.UserId)
+assert(service.tryRejoin(medic))
+bind(medic)
+roster[2] = medic
+advance(2.1)
+for _, player in roster do
+	local record = assert(rewards[player.UserId][sessionId .. ":round:1"])
+	assert(record.playerId == player.UserId and record.zombiesXP == 100)
+end
+local leaderWave = rewards[leader.UserId][sessionId .. ":round:1"]
+local medicWave = rewards[medic.UserId][sessionId .. ":round:1"]
+assert(leaderWave.weaponKills[Catalog.StarterFirearm] == defeated and leaderWave.eliminations == defeated and leaderWave.revives == 0)
+assert(medicWave.weaponKills[Catalog.StarterFirearm] == nil and medicWave.eliminations == 0 and medicWave.revives == 1)
+
+assert(not service.ready(lost))
+for _, player in { leader, medic, returning } do
+	assert(service.ready(player))
+end
+advance(0.6)
+assert(respawns[lost] == 1 and lost:GetAttribute("ZombiesRound") == 2 and service.isPlaying(lost))
+assert(lost:GetAttribute("ZombiesCredits") == 500 and lost:GetAttribute("ZombiesHealth") == 150)
+assert(service.damageTarget(leader, assert(findInfected(firstCoopArena)), 1000, Catalog.StarterLethal))
+service.stop(leader)
+local finalCombat = assert(rewards[leader.UserId][sessionId .. ":final"])
+assert(finalCombat.eliminations == 1 and finalCombat.zombiesXP == 0 and finalCombat.final == true)
+assert(not firstCoopArena.Destroyed and service.isPlaying(medic))
+for _, player in { medic, lost, returning } do
+	service.disconnect(player)
+end
+assert(not firstCoopArena.Destroyed)
+advance(91)
+assert(firstCoopArena.Destroyed)
+assert(not service.tryRejoin(newPlayer(medic.UserId)))
+service.stop(outsider)
+print("Four-player Zombies runtime passed shared waves, isolated credits and rewards, cooperative revives, reconnect and next-wave return.")
+
+for size = 2, 3 do
+	local smaller = {}
+	for seat = 1, size do
+		smaller[seat] = newPlayer(1100 + size * 10 + seat)
+	end
+	assert(service.startParty(smaller, "silent_ridge", respawn))
+	local smallerArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+	for _, player in smaller do
+		bind(player)
+		assert(player:GetAttribute("ZombiesCoop") and player:GetAttribute("ZombiesRoster") == size)
+		assert(service.ready(player))
+	end
+	advance(0.6)
+	assert(smaller[1]:GetAttribute("ZombiesPhase") == "Wave")
+	local smallerKills = 0
+	for _ = 1, 80 do
+		local infected = findInfected(smallerArena)
+		if infected then
+			assert(service.damageTarget(smaller[1], infected, 1000, Catalog.StarterFirearm))
+			smallerKills += 1
+		end
+		advance(0.6)
+		if smaller[1]:GetAttribute("ZombiesPhase") == "Preparation" then
+			break
+		end
+	end
+	assert(smallerKills == Rules.roundPlan(1, size).total)
+	for _, player in smaller do
+		service.stop(player)
+	end
+	assert(smallerArena.Destroyed)
+end
+print("Two- and three-player Zombies sessions reached the next preparation with their approved wave sizes.")

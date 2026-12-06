@@ -42,6 +42,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	local spawnBusy = {}
 	local clientReady = {}
 	local recentActions = {}
+	local waitingForProfile = {}
 	local lastMapId
 	local current
 
@@ -712,6 +713,28 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			and victim.Character ~= nil and (victim.Character:GetAttribute("SpawnProtectedUntil") or 0) <= now()
 	end
 
+	local function resumeActivity(player)
+		if not unassigned(player) or isQueued(player) or not Profiles.get(player) then
+			return false
+		end
+		if tryReconnect(player) then
+			return true
+		end
+		if Zombies.tryRejoin(player) then
+			spawnCharacter(player)
+			return true
+		end
+		return false
+	end
+
+	local function stopWaitingForProfile(player)
+		local connection = waitingForProfile[player]
+		if connection then
+			connection:Disconnect()
+			waitingForProfile[player] = nil
+		end
+	end
+
 	local function onPlayer(player)
 		sendToLobby(player)
 		setAttributes(player, {
@@ -721,31 +744,31 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Deaths = 0,
 			Assists = 0,
 		})
-		if not tryReconnect(player) then
-			spawnCharacter(player)
-			local record = current and current.roster[player.UserId]
-			if record and record.disconnectedAt and now() - record.disconnectedAt < config.ReconnectSeconds then
-				local connection
-				local function checkProfile()
-					if Profiles.get(player) or player.Parent ~= Players then
-						connection:Disconnect()
-						tryReconnect(player)
-					end
+		if resumeActivity(player) then
+			return
+		end
+		spawnCharacter(player)
+		if not Profiles.get(player) then
+			local function checkProfile()
+				if Profiles.get(player) then
+					stopWaitingForProfile(player)
+					resumeActivity(player)
 				end
-				connection = player:GetAttributeChangedSignal("ProfileStatus"):Connect(checkProfile)
-				checkProfile()
-				task.delay(config.ReconnectSeconds, function()
-					connection:Disconnect()
-				end)
 			end
+			waitingForProfile[player] = player:GetAttributeChangedSignal("ProfileStatus"):Connect(checkProfile)
+			checkProfile()
+			task.delay(math.max(config.ReconnectSeconds, ZombieCatalog.ReconnectSeconds), function()
+				stopWaitingForProfile(player)
+			end)
 		end
 	end
 
 	local function onRemove(player)
+		stopWaitingForProfile(player)
 		Parties.remove(player)
 		Range.remove(player)
 		Campaign.stop(player)
-		Zombies.stop(player)
+		Zombies.disconnect(player)
 		removeFromQueue(player)
 		local record = entries[player]
 		if record then
@@ -759,6 +782,37 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		spawnGeneration[player] = nil
 		clientReady[player] = nil
 		recentActions[player] = nil
+	end
+
+	local function startZombies(player, mapId, coOp)
+		local members = if coOp then Parties.getMembers(player) else { player }
+		if coOp and (not Parties.isLeader(player) or #members < 2 or #members > 4) then
+			player:SetAttribute("ZombiesNotice", "A party leader can launch Zombies with two to four players.")
+			return
+		end
+		for _, member in members do
+			if not unassigned(member) or not Profiles.get(member) then
+				player:SetAttribute("ZombiesNotice", if coOp then
+					"Every party member needs to finish loading and return to the lobby."
+					else "Progress is still loading. Try again in a moment.")
+				return
+			end
+		end
+		leaveQueue(player)
+		local started
+		if coOp then
+			started = Zombies.startParty(members, mapId, spawnCharacter)
+		else
+			started = Zombies.start(player, mapId)
+		end
+		if not started then
+			player:SetAttribute("ZombiesNotice", "Could not start the Zombies session.")
+			return
+		end
+		for _, member in members do
+			member:SetAttribute("ZombiesNotice", "")
+			spawnCharacter(member)
+		end
 	end
 
 	local function onLobbyAction(player, action, argument, secondary)
@@ -795,18 +849,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Range.remove(player)
 			player:SetAttribute("InRange", false)
 			spawnCharacter(player)
-		elseif action == "ZombiesStart" and unassigned(player) and type(argument) == "string" and ZombieCatalog.MapById[argument] then
-			if not Profiles.get(player) then
-				player:SetAttribute("ZombiesNotice", "Progress is still loading. Try again in a moment.")
-				return
-			end
-			leaveQueue(player)
-			if Zombies.start(player, argument) then
-				player:SetAttribute("ZombiesNotice", "")
-				spawnCharacter(player)
-			else
-				player:SetAttribute("ZombiesNotice", "Could not start the Zombies session.")
-			end
+		elseif (action == "ZombiesStart" or action == "ZombiesCoopStart") and unassigned(player)
+			and type(argument) == "string" and ZombieCatalog.MapById[argument] then
+			startZombies(player, argument, action == "ZombiesCoopStart")
 		elseif action == "ZombiesLeave" and Zombies.isActive(player) then
 			Zombies.stop(player)
 			spawnCharacter(player)
@@ -846,6 +891,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		DamageTarget = damageTarget,
 		UsePvEEquipment = Zombies.useEquipment,
 		GetVitalStats = getVitalStats,
+		GetWeaponCamouflage = Profiles.getWeaponCamouflage,
 		OnElimination = onElimination,
 		OnAssist = onAssist,
 		OnWeaponUsed = onWeaponUsed,
@@ -864,6 +910,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				Rookwell = 0,
 				Harrow = 0,
 				ZombiesAvailable = true,
+				ZombiesCoopAvailable = true,
 				CampaignAvailable = true,
 			})
 			queueCounts()

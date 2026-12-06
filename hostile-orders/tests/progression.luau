@@ -136,13 +136,28 @@ local wave = {
 	round = 1,
 	weaponXP = { [primary.id] = 900 },
 	weaponKills = { [primary.id] = 100 },
+	eliminations = 103,
+	revives = 2,
 }
 check(Progression.awardZombies(zombies, wave.rewardId, wave, now), "valid Zombies wave denied")
 check(zombies.zombiesXP == 100 and zombies.rankXP == 0, "Zombies player rank mixed with multiplayer")
 check(zombies.weaponProgressById[primary.id].level == 2 and zombies.weaponProgressById[primary.id].xp == 250, "weapon XP cap failed")
 check(zombies.masteryById[primary.id].zombiesKills == 100 and zombies.masteryById[primary.id].kills == 0, "Zombies mastery mixed with multiplayer")
 check(zombies.ownedCosmetics["camouflage.zombies.ash." .. primary.id], "Zombies Ash mastery missing")
+local zombiesRecord = zombies.zombiesRecords.quarantine_zero
+check(zombiesRecord.kills == 103 and zombiesRecord.revives == 2, "Zombies records lost equipment kills or teammate revives")
 check(not Progression.awardZombies(zombies, wave.rewardId, wave, now), "duplicate Zombies wave credited")
+check(zombiesRecord.kills == 103 and zombiesRecord.revives == 2, "duplicate Zombies wave changed durable combat totals")
+local anotherAccount = Progression.reconcile(nil)
+local teammateWave = { mapId = wave.mapId, rewardId = wave.rewardId, round = 1, zombiesXP = 100, eliminations = 7, revives = 1 }
+check(Progression.awardZombies(anotherAccount, teammateWave.rewardId, teammateWave, now), "same wave receipt failed for distinct account")
+check(anotherAccount.zombiesRecords.quarantine_zero.kills == 7 and anotherAccount.zombiesRecords.quarantine_zero.revives == 1,
+	"co-op progression merged teammate records")
+local partial = { mapId = wave.mapId, rewardId = "survival-test:final", zombiesXP = 0, final = true, eliminations = 3, revives = 1 }
+check(Progression.awardZombies(zombies, partial.rewardId, partial, now), "valid final combat statistics denied")
+check(zombiesRecord.kills == 106 and zombiesRecord.revives == 3 and zombiesRecord.highestRound == 1 and zombies.zombiesXP == 100,
+	"final combat statistics changed rank or wave completion")
+check(not Progression.awardZombies(zombies, partial.rewardId, partial, now), "duplicate final combat statistics credited")
 local quest = {
 	mapId = "quarantine_zero",
 	rewardId = "cosmetic.zombies.quarantine_zero.calling_card",

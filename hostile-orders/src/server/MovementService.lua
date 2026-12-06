@@ -63,6 +63,7 @@ local function setState(state, movement)
 		return
 	end
 	state.motion = movement
+	state.character:SetAttribute("WallRunSide", state.wallSide or 0)
 	state.character:SetAttribute("MovementState", movement)
 end
 

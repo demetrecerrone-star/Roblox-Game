@@ -10,6 +10,8 @@ local Loadouts = require(script.Parent.Loadouts)
 local SideModes = require(script.Parent.SideModes)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
+local SettingsController = require(script.Parent.SettingsController)
+local SettingsPanel = require(script.Parent.SettingsPanel)
 local Color = Presentation.Color
 
 local player = Players.LocalPlayer
@@ -19,6 +21,7 @@ local state = shared:WaitForChild("MatchState")
 local remotes = shared:WaitForChild("Remotes")
 local lobby = shared:FindFirstChild("LobbyAction") or remotes:WaitForChild("LobbyAction")
 local Arsenal = require(shared:WaitForChild("Arsenal"))
+local SettingsRules = require(shared:WaitForChild("SettingsRules"))
 local function inRange()
 	return player:GetAttribute("InRange") == true
 end
@@ -40,11 +43,12 @@ gui.ClipToDeviceSafeArea = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui:SetAttribute("BaseFOV", 75)
 gui:SetAttribute("ReducedEffects", true)
+gui:SetAttribute("ReducedMotion", false)
 gui.Parent = playerGui
 
 local full = Presentation.frame(gui, "Screen", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
 local matchHud = Presentation.frame(full, "MatchHud", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
-local updateSideHud, sidePrimary = SideModes.mountHud(matchHud, player, lobby)
+local updateSideHud, sidePrimary, sideSecondary = SideModes.mountHud(matchHud, player, lobby, gui)
 local touchLayer = Presentation.frame(matchHud, "TouchActions", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), nil, 1)
 touchLayer.Visible = false
 
@@ -92,6 +96,9 @@ local weaponLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 2), UDim2.
 weaponLabel.TextXAlignment = Enum.TextXAlignment.Right
 local ammoLabel = Presentation.label(ammo, "", UDim2.fromOffset(10, 20), UDim2.fromOffset(161, 25), 17, Color.Text, true)
 ammoLabel.TextXAlignment = Enum.TextXAlignment.Right
+local reloadTrack = Presentation.frame(ammo, "ReloadTrack", UDim2.fromOffset(0, 46), UDim2.new(1, 0, 0, 3), Color.Border)
+local reloadFill = Presentation.frame(reloadTrack, "ReloadProgress", UDim2.fromOffset(0, 0), UDim2.fromScale(0, 1), Color.Accent)
+reloadTrack.Visible = false
 
 local respawn = Presentation.frame(matchHud, "Respawn", UDim2.new(0.5, -154, 0.5, -41), UDim2.fromOffset(308, 82), Color.Background, 0.1)
 Presentation.stroke(respawn)
@@ -156,7 +163,6 @@ local lastCharacter
 local lastHitPulse
 local hitUntil = 0
 local controls
-local reduceEffects = true
 local characterDeathAt
 local render
 local loadoutEditor
@@ -173,7 +179,33 @@ end
 local function fitPanel()
 	local size = full.AbsoluteSize
 	local fit = math.min((size.X - 22) / 872, (size.Y - 16) / 438, 1.1)
-	panelScale.Scale = math.max(0.15, fit * panelDensity)
+	panelScale.Scale = math.max(0.15, fit * math.min(panelDensity, 1))
+end
+
+local function settingChanged(settings)
+	panelDensity = settings.uiScale
+	gui:SetAttribute("BaseFOV", settings.fieldOfView)
+	gui:SetAttribute("ReducedEffects", settings.reduceFlashes)
+	gui:SetAttribute("ReducedMotion", settings.reducedMotion)
+	gui:SetAttribute("TouchLeftHanded", settings.touchLeftHanded)
+	fitPanel()
+end
+
+local playerSettings = SettingsController.new(player, shared, SettingsRules, settingChanged)
+
+local function scaleMenuText()
+	for _, element in ipairs(panelBody:GetDescendants()) do
+		if element:IsA("TextLabel") or element:IsA("TextButton") or element:IsA("TextBox") then
+			local baseSize = element:GetAttribute("OriginalTextSize")
+			if baseSize or panelDensity > 1 then
+				if not baseSize then
+					baseSize = element.TextSize
+					element:SetAttribute("OriginalTextSize", baseSize)
+				end
+				element.TextSize = math.round(baseSize * math.max(panelDensity, 1))
+			end
+		end
+	end
 end
 
 full:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPanel)
@@ -200,7 +232,7 @@ local function focusMenu()
 		end
 		return
 	end
-	if current and current:IsDescendantOf(panelBody) and visibleSelection(current) then
+	if current and current:IsDescendantOf(panelBody) and current.Selectable ~= false and visibleSelection(current) then
 		return
 	end
 	if preferredButton and preferredButton.Parent and visibleSelection(preferredButton) then
@@ -224,6 +256,9 @@ local function label(text, x, y, width, height, fontSize, color, bold)
 end
 
 local function navigate(name)
+	if overlay == "Settings" and name ~= "Settings" then
+		playerSettings.save()
+	end
 	overlay = name
 	render()
 end
@@ -535,34 +570,13 @@ local function buildPause()
 end
 
 local function buildSettings()
-	header("SETTINGS", "These settings apply for this session.", function()
+	header("SETTINGS", "Adjust your display, aim, and touch controls.", function()
 		navigate((inMatch() or inRange() or SideModes.active(player)) and "Pause" or nil)
 	end)
-	label("Field of view", 24, 128, 330, 48, 20, Color.Text, true)
-	label("Menu text size", 24, 207, 330, 48, 20, Color.Text, true)
-	label("Reduce flash effects", 24, 286, 330, 48, 20, Color.Text, true)
-	local fovButton
-	fovButton = menuButton("FieldOfView", tostring(gui:GetAttribute("BaseFOV")), 410, 128, 260, 48, function()
-		local nextFov = (gui:GetAttribute("BaseFOV") or 75) + 5
-		if nextFov > 95 then
-			nextFov = 60
-		end
-		gui:SetAttribute("BaseFOV", nextFov)
-		fovButton.Text = tostring(nextFov)
+	preferredButton, updatePanel = SettingsPanel.open(panelBody, playerSettings, function(target)
+		preferredButton = target
+		focusMenu()
 	end)
-	local densityButton
-	densityButton = menuButton("TextSize", panelDensity == 1 and "STANDARD" or "COMPACT", 410, 207, 260, 48, function()
-		panelDensity = panelDensity == 1 and 0.88 or 1
-		densityButton.Text = panelDensity == 1 and "STANDARD" or "COMPACT"
-		fitPanel()
-	end)
-	local effectsButton
-	effectsButton = menuButton("ReduceFlash", reduceEffects and "ON" or "OFF", 410, 286, 260, 48, function()
-		reduceEffects = not reduceEffects
-		gui:SetAttribute("ReducedEffects", reduceEffects)
-		effectsButton.Text = reduceEffects and "ON" or "OFF"
-	end)
-	preferredButton = fovButton
 end
 
 local function buildModes()
@@ -586,18 +600,23 @@ local function buildModes()
 		local queued = (player:GetAttribute("QueueMode") or "") ~= ""
 		for index, mode in ipairs({ "Zombies", "Campaign" }) do
 			local available = state:GetAttribute(mode .. "Available") == true
-			descriptions[index].Text = available and (queued and "Leave your multiplayer queue to open this preview." or "Solo graybox preview") or "In development"
+			local coop = mode == "Zombies" and state:GetAttribute("ZombiesCoopAvailable") == true
+			descriptions[index].Text = available and (queued and "Leave your multiplayer queue to open this preview." or (coop and "Solo or 2–4 players in a party" or "Solo graybox preview")) or "In development"
 			modeButtons[index].Visible = available and not queued
 		end
 	end
 end
 
 local function sideContext()
-	return { panel = panelBody, shared = shared, player = player, lobby = lobby, navigate = navigate }
+	return {
+		panel = panelBody, shared = shared, state = state, player = player, lobby = lobby,
+		navigate = navigate, readSettings = playerSettings.get,
+	}
 end
 
 local function buildZombies()
-	header("ZOMBIES", "SOLO SURVIVAL PREVIEW", function()
+	local coop = state:GetAttribute("ZombiesCoopAvailable") == true
+	header("ZOMBIES", coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW", function()
 		navigate("Modes")
 	end)
 	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
@@ -653,8 +672,9 @@ local function panelAction(action)
 		return false
 	end
 	local activity = SideModes.active(player)
-	if activity and action == "Primary" and not overlay then
-		return sidePrimary()
+	if activity and (action == "Primary" or action == "Secondary") then
+		local handler = action == "Primary" and sidePrimary or sideSecondary
+		return renderedPage == nil and handler()
 	end
 	if inRange() or activity then
 		if action == "Pause" and not SideModes.interlude(player, activity) then
@@ -663,7 +683,7 @@ local function panelAction(action)
 		end
 		return false
 	end
-	if not inMatch() or action == "Primary" then
+	if not inMatch() or action == "Primary" or action == "Secondary" then
 		return false
 	end
 	local phase = state:GetAttribute("Phase")
@@ -806,6 +826,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	end
 	aimOverlay.Enabled = showCombatHud
 	if not matchHud.Visible then
+		updateSideHud(nil)
 		if not joined or phase ~= "Active" then
 			table.clear(recentEliminations)
 		end
@@ -857,7 +878,9 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	pauseButton.Visible = touch
 	pauseButton.Position = UDim2.new(1, (practicing or activity) and -79 or -151, 0, 8)
 	updateMinimap(not activity and not practicing and not hardcore and alive == true)
-	health.Position = touch and UDim2.fromOffset(15, mapPanel.Visible and 121 or 68) or UDim2.new(0, 16, 1, -66)
+	local leftHanded = touch and playerSettings.get().touchLeftHanded
+	health.Position = leftHanded and UDim2.new(1, -134, 0, 68)
+		or (touch and UDim2.fromOffset(15, mapPanel.Visible and 121 or 68) or UDim2.new(0, 16, 1, -66))
 	scoreboardButton.Visible = touch and not practicing and not activity
 	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")
 	health.Visible = showCombatHud and alive and not hardcore
@@ -868,10 +891,17 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		healthLabel.Text = string.format("HEALTH  %d", math.ceil(humanoid.Health))
 		healthFill.Size = UDim2.fromScale(math.clamp(humanoid.Health / math.max(1, humanoid.MaxHealth), 0, 1), 1)
 		weaponLabel.Text = string.upper(character:GetAttribute("WeaponName") or "")
-		ammo.Position = touch and UDim2.new(1, -385, 1, -61) or UDim2.new(1, -193, 1, -66)
+		ammo.Position = touch and not leftHanded and UDim2.new(1, -385, 1, -61) or UDim2.new(1, -193, 1, -66)
 		local magazine = character:GetAttribute("Ammo") or 0
 		local reserve = character:GetAttribute("Reserve") or 0
-		ammoLabel.Text = character:GetAttribute("Reloading") and "RELOADING" or string.format("%02d  /  %d", magazine, reserve)
+		local loading = character:GetAttribute("Reloading") == true
+		ammoLabel.Text = loading and "RELOADING" or string.format("%02d  /  %d", magazine, reserve)
+		local reloadStart = character:GetAttribute("ReloadStartAt") or 0
+		local reloadFinish = character:GetAttribute("ReloadFinishAt") or 0
+		reloadTrack.Visible = loading and reloadStart > 0 and reloadFinish > reloadStart
+		if reloadTrack.Visible then
+			reloadFill.Size = UDim2.fromScale(math.clamp((time - reloadStart) / (reloadFinish - reloadStart), 0, 1), 1)
+		end
 		local pulse = character:GetAttribute("HitPulse")
 		if pulse ~= nil and pulse ~= lastHitPulse then
 			lastHitPulse = pulse
@@ -887,7 +917,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		respawnDetail.Text = attacker and attacker ~= "" and ("Eliminated by " .. attacker) or ""
 	end
 	local flashUntil = character and character:GetAttribute("FlashUntil") or 0
-	flash.Visible = not reduceEffects and alive and flashUntil > workspace:GetServerTimeNow()
+	flash.Visible = not playerSettings.get().reduceFlashes and alive and flashUntil > workspace:GetServerTimeNow()
 	hit.Visible = alive and not hardcore and os.clock() < hitUntil
 end
 
@@ -899,6 +929,9 @@ render = function()
 	local interlude = SideModes.interlude(player, activity)
 	local activityChanged = activity ~= previousActivity or interlude ~= previousInterlude
 	if joined ~= previousInMatch or practicing ~= previousInRange or activityChanged or (phase ~= previousPhase and joined and phase ~= "MapVote") then
+		if overlay == "Settings" then
+			playerSettings.save()
+		end
 		overlay = nil
 	end
 	previousInMatch = joined
@@ -939,8 +972,11 @@ render = function()
 	if updatePanel then
 		updatePanel()
 	end
-	if page and UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-		focusMenu()
+	if page then
+		scaleMenuText()
+		if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+			focusMenu()
+		end
 	end
 	updateMatchHud(phase, joined, page, activity)
 end
@@ -977,5 +1013,5 @@ render()
 task.spawn(function()
 	Controls.start(player, remotes, touchLayer, Presentation.touchButton, function()
 		return (SideModes.canControl(player) or inRange() or (inMatch() and state:GetAttribute("Phase") == "Active")) and renderedPage == nil
-	end, panelAction)
+	end, panelAction, playerSettings.get)
 end)

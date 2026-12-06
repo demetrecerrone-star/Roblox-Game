@@ -5,6 +5,7 @@ local roblox = require("@lune/roblox")
 local service = {}
 local modules = {}
 local buttonActions = {}
+local renderSteps = {}
 
 local function signal()
 	local callbacks = {}
@@ -162,6 +163,10 @@ function functions:BindActionAtPriority(name, callback)
 	buttonActions[name] = callback
 end
 
+function functions:BindToRenderStep(name, _, callback)
+	renderSteps[name] = callback
+end
+
 local function create(class, name, parent)
 	local node = fakeInstance.new(class)
 	node.Name = name or class
@@ -181,7 +186,7 @@ local world = create("Workspace")
 function world:GetServerTimeNow()
 	return time
 end
-world.CurrentCamera = { CFrame = roblox.CFrame.identity }
+world.CurrentCamera = { CFrame = roblox.CFrame.identity, FieldOfView = 75 }
 
 local player = create("Player", "SampleUser", service.Players)
 player.UserId = 12
@@ -216,10 +221,10 @@ state:SetAttribute("Phase", "Waiting")
 local remotes = create("Folder", "Remotes", shared)
 local lobby = create("RemoteEvent", "LobbyAction", remotes)
 local combat = create("RemoteEvent", "CombatAction", remotes)
-create("RemoteEvent", "MovementAction", remotes)
+local movement = create("RemoteEvent", "MovementAction", remotes)
 local profile = create("RemoteFunction", "ProfileRequest", shared)
 local kinds = {
-	"Arsenal", "Progression", "CampaignCatalog", "ZombiesCatalog",
+	"Arsenal", "Progression", "CampaignCatalog", "ZombiesCatalog", "SettingsRules", "CamouflageCatalog",
 }
 for _, kind in ipairs(kinds) do
 	local item = create("ModuleScript", kind, shared)
@@ -228,12 +233,17 @@ end
 local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
+	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
 end
 
-local workspaceTask = {spawn = function(callback, ...) callback(...) end, defer = function(callback, ...) callback(...) end}
+local workspaceTask = {
+	spawn = function(callback, ...) callback(...) end,
+	defer = function(callback, ...) callback(...) end,
+	delay = function(_, callback, ...) callback(...) end,
+}
 local function runModule(descriptor)
 	if modules[descriptor] then
 		return modules[descriptor]
@@ -257,24 +267,38 @@ local function runModule(descriptor)
 end
 
 function profile:InvokeServer(action, slot, supplied)
+	self.LastAction = table.pack(action, slot, supplied)
 	local arsenal = runModule(shared.Arsenal)
 	local progression = runModule(shared.Progression)
+	local settingsRules = runModule(shared.SettingsRules)
 	if not self.State then
 		self.State = progression.newProfile()
 		self.State.playerRank = 5
 		self.State.unlockedIds["feature.custom-classes"] = true
 		self.State.weaponProgressById[arsenal.Presets[1].primaryId] = { level = 30, xp = 0 }
 		self.State.rankXPRequired = 700
+		self.State.settings = settingsRules.reconcile({ fieldOfView = 80 })
+		self.State.ownedCosmetics["camouflage.bronze.weapon.ar.01"] = true
 	end
 	if action == "setLoadout" then
 		self.State.customLoadouts[tostring(slot)] = supplied
 		self.State.savePending = true
+	elseif action == "setSettings" then
+		self.State.settings = assert(settingsRules.apply(self.State.settings, slot))
+	elseif action == "getSettings" then
+		return { settings = self.State.settings, savePending = false }
+	elseif action == "equipWeaponCamouflage" then
+		local camouflages = runModule(shared.CamouflageCatalog)
+		assert(camouflages.canEquip(self.State.ownedCosmetics, slot, supplied))
+		self.State.equippedCosmetics[slot] = supplied
 	end
 	return self.State
 end
 
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+player:SetAttribute("ProfileStatus", "Ready")
 runModule(client["MatchHud.client"])
+runModule(client["Camera.client"])
 local screen = playerGui:FindFirstChild("HostileOrdersHUD")
 local cover = playerGui:FindFirstChild("HostileOrdersAimOverlay")
 
@@ -294,6 +318,9 @@ end
 local function frame()
 	time += 0.1
 	service.RunService.Heartbeat:Fire(0.1)
+	for _, render in pairs(renderSteps) do
+		render(0.1)
+	end
 end
 local function action(name, ...)
 	local event = lobby.LastAction
@@ -308,6 +335,22 @@ end
 
 assert(service.GuiService.SelectedObject.Name == "Continue")
 click("Continue")
+assert(screen:GetAttribute("BaseFOV") == 80, "Persisted FOV loaded")
+click("Settings")
+click("FieldOfView")
+click("ReduceMotion")
+click("ToggleAim")
+click("TouchSettings")
+click("TouchScale")
+click("TouchSide")
+click("Positionfire")
+click("MoveRight")
+click("SaveSettings")
+assert(profile.State.settings.fieldOfView == 85 and profile.State.settings.reducedMotion and profile.State.settings.toggleAim)
+assert(profile.State.settings.touchLeftHanded and profile.State.settings.touchScale > 1)
+assert(profile.State.settings.touchOffsets.fire.x > 0)
+assert(screen:GetAttribute("ReducedMotion"))
+click("Back")
 click("JoinStandard")
 action("Queue", "Standard")
 player:SetAttribute("InMatch", true)
@@ -343,6 +386,14 @@ assert(cover.Enabled and cover.Reticle.Visible)
 assert(find("TeamMinimap").Visible and find("Friendly"))
 input("Fire")
 assert(combat.LastAction[1] == "Fire" and combat.LastAction[2] == roblox.CFrame.identity.LookVector)
+local gamepadAim = { KeyCode = roblox.Enum.KeyCode.ButtonL2 }
+local aimAction = buttonActions.HostileOrdersAim
+aimAction("Aim", roblox.Enum.UserInputState.Begin, gamepadAim)
+assert(movement.LastAction[1] == "Aim" and movement.LastAction[2] == true)
+aimAction("Aim", roblox.Enum.UserInputState.End, gamepadAim)
+assert(movement.LastAction[2] == true, "Toggled aim persists after release")
+aimAction("Aim", roblox.Enum.UserInputState.Begin, gamepadAim)
+assert(movement.LastAction[2] == false)
 input("Scoreboard")
 assert(find("Rows"))
 click("Back")
@@ -350,6 +401,7 @@ service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
 service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 frame()
 assert(find("TouchActions").Visible and find("TouchFIRE").Text == "FIRE")
+assert(find("TouchFIRE").Position.X.Scale < 0.25, "Left-side touch settings are applied to the in-match HUD.")
 click("Scoreboard")
 assert(find("Rows"))
 click("Back")
@@ -379,6 +431,17 @@ click("SelectCustom")
 action("Class", "class.custom.1")
 click("Back")
 click("Back")
+click("Barracks")
+click("Camouflage")
+click("CamouflageWeapon1")
+local lastProfileAction = profile.LastAction
+click("CamouflageFinish3")
+assert(profile.LastAction == lastProfileAction, "Locked camouflage should not call the server")
+click("CamouflageFinish2")
+assert(profile.State.equippedCosmetics["weapon.ar.01"] == "camouflage.bronze.weapon.ar.01")
+click("Back")
+click("Back")
+click("Back")
 click("FiringRange")
 action("Range")
 player:SetAttribute("InRange", true)
@@ -404,6 +467,68 @@ frame()
 click("ActivityPrimary")
 action("ZombiesExtraction", true)
 player:SetAttribute("ZombiesActive", false)
+state:SetAttribute("ZombiesCoopAvailable", true)
+player:SetAttribute("PartySize", 2)
+player:SetAttribute("PartyLeader", partner.UserId)
+frame()
+click("ComingSoon")
+click("ZombiesMenu")
+frame()
+assert(not find("Coop1").Selectable)
+click("Coop1")
+action("ZombiesExtraction", true)
+player:SetAttribute("PartyLeader", player.UserId)
+frame()
+assert(find("Coop1").Selectable)
+click("Coop1")
+action("ZombiesCoopStart", "quarantine_zero")
+
+player:SetAttribute("ZombiesActive", true)
+player:SetAttribute("ZombiesCoop", true)
+player:SetAttribute("ZombiesRoster", 2)
+player:SetAttribute("ZombiesAlive", 2)
+player:SetAttribute("ZombiesSessionId", "sample-coop")
+player:SetAttribute("ZombiesPhase", "Preparation")
+player:SetAttribute("ZombiesState", "Alive")
+player:SetAttribute("ZombiesReady", false)
+player:SetAttribute("ZombiesReadyCount", 1)
+partner:SetAttribute("ZombiesActive", true)
+partner:SetAttribute("ZombiesSessionId", "sample-coop")
+partner:SetAttribute("ZombiesState", "Alive")
+partner:SetAttribute("ZombiesReady", true)
+partner.Character = create("Model", "PartnerCharacter", world)
+local teammateHumanoid = create("Humanoid", "Humanoid", partner.Character)
+teammateHumanoid.Health = 75
+frame()
+assert(find("SurvivalTeam").Visible and string.find(find("Survivor1").Text, "READY", 1, true))
+click("WaveReady")
+action("ZombiesReady")
+player:SetAttribute("ZombiesReady", true)
+frame()
+assert(not find("WaveReady").Visible)
+player:SetAttribute("ZombiesPhase", "Wave")
+player:SetAttribute("ZombiesState", "Downed")
+player:SetAttribute("ZombiesAlive", 1)
+frame()
+assert(not cover.Enabled and find("SurvivalTeam").Visible and not find("ActivityPrimary"), "Co-op downed state preserves the active world HUD.")
+player:SetAttribute("ZombiesState", "Eliminated")
+player:SetAttribute("ZombiesRespawnRound", 3)
+frame()
+assert(screen:GetAttribute("ZombiesSpectateId") == partner.UserId and world.CurrentCamera.CameraSubject == teammateHumanoid)
+player:SetAttribute("ZombiesState", "Alive")
+frame()
+assert(screen:GetAttribute("ZombiesSpectateId") == 0 and world.CurrentCamera.CameraSubject == humanoid)
+player:SetAttribute("ZombiesPhase", "ExtractionVote")
+player:SetAttribute("ZombiesVoteChoice", "Stay")
+player:SetAttribute("ZombiesVotesStay", 1)
+frame()
+assert(string.find(find("VoteStay").Text, "VOTED TO STAY", 1, true) and cover.Enabled)
+input("ActivityPrimary")
+action("ZombiesExtraction", true)
+input("ActivitySecondary")
+action("ZombiesExtraction", false)
+player:SetAttribute("ZombiesActive", false)
+partner:SetAttribute("ZombiesActive", false)
 frame()
 click("ComingSoon")
 click("CampaignMenu")
@@ -422,4 +547,4 @@ player:SetAttribute("CampaignNextMission", 2)
 frame()
 click("ActivityPrimary")
 action("CampaignStart", 2, "Operator")
-print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, attachment loadout, range, Zombies decisions, and Campaign start/skip/next.")
+print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, touch layout, attachment loadout and earned camouflage, range, Zombies solo and co-op paths including spectating, and Campaign start/skip/next.")
