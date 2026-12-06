@@ -393,6 +393,12 @@ for number, mission in Catalog.Missions do
 		advance(0.3)
 		assert(owner:GetAttribute("CampaignCameraActive") and owner.Character.PrimaryPart.Anchored)
 		assert(typeof(owner:GetAttribute("CampaignCameraFrom")) == "CFrame")
+		assert(owner:GetAttribute("CampaignDialogueCue"):find(("^%d:Opening:0:"):format(number)))
+		if number == 1 then
+			advance(2.6)
+			local cue = owner:GetAttribute("CampaignDialogueCue")
+			assert(cue:find("^1:Opening:1:") and owner:GetAttribute("CampaignSubtitle") == mission.opening[1].text)
+		end
 		local openingPrompt = assert(findPrompt(owner, "Skip scene"))
 		openingPrompt.Triggered:Fire(outsider)
 		checkPhase(owner, "Opening", mission.checkpoints[1])
@@ -400,6 +406,7 @@ for number, mission in Catalog.Missions do
 	end
 	checkPhase(owner, "Gameplay", mission.checkpoints[1])
 	assert(not owner.Character.PrimaryPart.Anchored and stored[31].checkpoint.openingFinished)
+	assert(owner:GetAttribute("CampaignDialogueCue") == nil, "finished scenes must clear their speech cue")
 	assert(not Campaign.skip(owner))
 
 	for index, objective in mission.objectives do
@@ -561,6 +568,7 @@ for number, mission in Catalog.Missions do
 	end
 	advance(0.25)
 	assert(owner:GetAttribute("CampaignCameraActive"))
+	assert(owner:GetAttribute("CampaignDialogueCue"):find(("^%d:Ending:0:"):format(number)))
 	if number == 3 then
 		advance(32)
 	elseif number % 2 == 1 then
@@ -570,6 +578,7 @@ for number, mission in Catalog.Missions do
 	end
 	checkPhase(owner, "Debrief", mission.checkpoints[5])
 	assert(not owner:GetAttribute("CampaignCameraActive") and not owner.Character.PrimaryPart.Anchored)
+	assert(owner:GetAttribute("CampaignDialogueCue") == nil)
 	assert(stored[31].completed[mission.id].Recruit and stored[31].checkpoint.endingFinished)
 	assert(stored[31].unlockedMission == math.min(number + 1, #Catalog.Missions))
 	assert(not Campaign.skip(owner) and not Campaign.retry(owner))

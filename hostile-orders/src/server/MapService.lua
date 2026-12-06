@@ -18,6 +18,10 @@ local lobbySlots = setmetatable({}, {__mode = "k"})
 local lobbyCenter = Vector3.new(0, 0, 650)
 local lobbySlotCount = 24
 local random = Random.new()
+local occupancyRadius = 7
+local reservationSeconds = 1.25
+local eyeHeight = Vector3.yAxis * 1.55
+local sightlineRange = 500
 
 local function getCenters(layout)
 	local width = layout.Width / 3
@@ -148,11 +152,51 @@ local function livingParticipants(player, activePlayers)
 			local root = other.Character:FindFirstChild("HumanoidRootPart")
 			local humanoid = other.Character:FindFirstChildOfClass("Humanoid")
 			if root and humanoid and humanoid.Health > 0 and MapService.IsInBounds(root.Position) then
-				table.insert(result, {Position = root.Position, Enemy = other.Team ~= player.Team})
+				local head = other.Character:FindFirstChild("Head")
+				table.insert(result, {
+					Position = root.Position,
+					Eye = if head then head.Position else root.Position + eyeHeight,
+					Enemy = other.Team ~= player.Team,
+				})
 			end
 		end
 	end
 	return result
+end
+
+local function scoreCandidate(candidate, opponents, elapsed, minimum, ray)
+	local location = candidate.Frame.Position
+	local score = random:NextNumber(0, 3) - math.max(0, 10 - elapsed) * 3
+	for _, opponent in opponents do
+		local distance = (opponent.Position - location).Magnitude
+		if distance < occupancyRadius then
+			return nil
+		end
+		if opponent.Enemy then
+			score -= math.max(0, 115 - distance) * 0.18
+		else
+			score += math.max(0, 70 - distance) * 0.035
+		end
+	end
+	if score <= minimum then
+		return nil
+	end
+	local spawnEye = location + eyeHeight
+	for _, opponent in opponents do
+		local distance = (opponent.Position - location).Magnitude
+		if opponent.Enemy and distance < sightlineRange then
+			local eyeCover = Workspace:Raycast(opponent.Eye, spawnEye - opponent.Eye, ray)
+			local torsoCover = eyeCover and Workspace:Raycast(opponent.Eye, location - opponent.Eye, ray)
+			if not torsoCover then
+				-- A distant clear shot still matters. Fade the penalty across usable combat range.
+				score -= 35 * (1 - distance / sightlineRange) + math.max(0, 125 - distance) * 0.22
+				if score <= minimum then
+					return nil
+				end
+			end
+		end
+	end
+	return score
 end
 
 function MapService.GetSpawn(player, activePlayers)
@@ -164,32 +208,15 @@ function MapService.GetSpawn(player, activePlayers)
 	local best, bestScore, reserved, reservedScore
 	bestScore, reservedScore = -math.huge, -math.huge
 	for _, candidate in activeMap.Candidates do
-		local location = candidate.Frame.Position
-		local score = random:NextNumber(0, 3)
-		local occupied = false
-		for _, opponent in opponents do
-			local offset = opponent.Position - location
-			local distance = offset.Magnitude
-			if distance < 7 then
-				occupied = true
-				break
-			end
-			if opponent.Enemy then
-				score -= math.max(0, 115 - distance) * 0.18
-				if distance < 125 and not Workspace:Raycast(location, offset, activeMap.Ray) then
-					score -= 24 + (125 - distance) * 0.22
-				end
-			else
-				score += math.max(0, 70 - distance) * 0.035
-			end
-		end
-		if not occupied then
-			local elapsed = now - candidate.LastUsed
-			score -= math.max(0, 10 - elapsed) * 3
-			if elapsed >= 1.25 and score > bestScore then
-				best, bestScore = candidate, score
-			elseif elapsed < 1.25 and score > reservedScore then
+		local elapsed = now - candidate.LastUsed
+		local isReserved = elapsed < reservationSeconds
+		local minimum = if isReserved then reservedScore else bestScore
+		local score = scoreCandidate(candidate, opponents, elapsed, minimum, activeMap.Ray)
+		if score then
+			if isReserved then
 				reserved, reservedScore = candidate, score
+			else
+				best, bestScore = candidate, score
 			end
 		end
 	end

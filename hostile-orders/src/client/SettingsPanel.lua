@@ -31,6 +31,8 @@ local audioSettings = {
 	{ "MasterVolume", "Master volume", "masterVolume", volumeLevels, percent },
 	{ "MusicVolume", "Music volume", "musicVolume", volumeLevels, percent },
 	{ "EffectsVolume", "Effects volume", "effectsVolume", volumeLevels, percent },
+	{ "CampaignNarration", "Read campaign dialogue", "campaignNarration" },
+	{ "CampaignVoiceVolume", "Dialogue volume", "voiceVolume", volumeLevels, percent },
 }
 
 local sensitivityLevels = { 0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2 }
@@ -116,7 +118,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 	local function drawAudio()
 		local first
 		for index, row in ipairs(audioSettings) do
-			local control = settingRow(body, 0, (index - 1) * 58, row)
+			local x = if index <= 3 then 0 else 423
+			local control = settingRow(body, x, (index - 1) % 3 * 58, row)
 			first = first or control
 		end
 		return first

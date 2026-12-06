@@ -5,12 +5,14 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local Presentation = require(script.Parent.Presentation)
+local MatchResults = require(script.Parent.MatchResults)
 local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
 local SideModes = require(script.Parent.SideModes)
 local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
 local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
+local ZombiesLore = require(script.Parent.ZombiesLore)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
 local RangePanel = require(script.Parent.RangePanel)
@@ -24,6 +26,7 @@ local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local state = shared:WaitForChild("MatchState")
 local remotes = shared:WaitForChild("Remotes")
 local lobby = shared:FindFirstChild("LobbyAction") or remotes:WaitForChild("LobbyAction")
+local matchReceipt = MatchResults.observe(lobby)
 local Arsenal = require(shared:WaitForChild("Arsenal"))
 local ZombiesCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 local SettingsRules = require(shared:WaitForChild("SettingsRules"))
@@ -74,6 +77,9 @@ aimOverlay.ClipToDeviceSafeArea = false
 aimOverlay.ResetOnSpawn = false
 aimOverlay.DisplayOrder = 7
 aimOverlay.Parent = playerGui
+
+local flash = Presentation.frame(aimOverlay, "FlashEffect", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Text, 0.54)
+flash.Visible = false
 
 local reticle = Presentation.frame(aimOverlay, "Reticle", UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(24, 24), nil, 1)
 reticle.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -142,8 +148,6 @@ end)
 
 local matchNotice = Presentation.label(matchHud, "", UDim2.new(0.5, -200, 0, 63), UDim2.fromOffset(400, 22), 13, Color.Text, true)
 matchNotice.TextXAlignment = Enum.TextXAlignment.Center
-local flash = Presentation.frame(matchHud, "FlashEffect", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Text, 0.8)
-flash.Visible = false
 
 local panelShade = Presentation.frame(full, "MenuBackground", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Background, 0.05)
 local gradient = Instance.new("UIGradient")
@@ -225,6 +229,8 @@ local function settingChanged(settings)
 	player:SetAttribute("HOMasterVolume", settings.masterVolume)
 	player:SetAttribute("HOMusicVolume", settings.musicVolume)
 	player:SetAttribute("HOEffectsVolume", settings.effectsVolume)
+	player:SetAttribute("HOCampaignNarration", settings.campaignNarration)
+	player:SetAttribute("HOCampaignVoiceVolume", settings.voiceVolume)
 	player:SetAttribute("HOControllerVibration", settings.vibration)
 	fitPanel()
 end
@@ -582,32 +588,9 @@ end
 
 local function buildResults()
 	header("MATCH RESULTS", state:GetAttribute("Map") or "")
-	local summary = label("", 24, 119, 824, 52, 33, Color.Text, true)
-	local resultScore = label("", 24, 175, 824, 45, 22, Color.Accent, true)
-	local stats = label("", 24, 228, 824, 33, 17, Color.Muted)
-	local progress = label("", 24, 272, 824, 29, 15, Color.Muted)
-	preferredButton = menuButton("Scoreboard", "SCOREBOARD", 24, 366, 240, 50, function()
+	preferredButton, updatePanel = MatchResults.open(panelBody, player, state, lobby, matchReceipt, function()
 		navigate("Scoreboard")
 	end)
-	updatePanel = function()
-		local winner = state:GetAttribute("Winner") or ""
-		local outcomes = {
-			Rookwell = "Rookwell Defense Group wins",
-			Harrow = "Harrow Strategic Services wins",
-			Draw = "Draw",
-			Abandoned = "Match abandoned",
-		}
-		summary.Text = outcomes[winner] or "Match complete"
-		resultScore.Text = string.format("Rookwell  %02d     •     %02d  Harrow", state:GetAttribute("Rookwell") or 0, state:GetAttribute("Harrow") or 0)
-		stats.Text = string.format("Eliminations %d     Deaths %d     Assists %d", player:GetAttribute("Kills") or 0, player:GetAttribute("Deaths") or 0, player:GetAttribute("Assists") or 0)
-		local reward = player:GetAttribute("LastMatchRewardStatus")
-		local xp = player:GetAttribute("LastMatchXP")
-		local rewardText = type(xp) == "number" and xp > 0 and (xp .. " XP") or ""
-		if reward and reward ~= "" then
-			rewardText = rewardText ~= "" and (rewardText .. "  •  " .. reward) or reward
-		end
-		progress.Text = rewardText ~= "" and rewardText or "Returning to lobby after results"
-	end
 end
 
 local function buildScoreboard()
@@ -686,6 +669,9 @@ local function buildPause()
 			navigate("Loadouts")
 		end)
 	elseif activity == "Zombies" then
+		menuButton("ZombiesFieldRecords", "FIELD RECORDS", 374, 197, 332, 56, function()
+			navigate("ZombiesFieldRecords")
+		end)
 		local inviteButton = menuButton("ZombiesInvitePanel", "INVITE TO SQUAD", 24, 197, 332, 56, function()
 			navigate("ZombiesInvitePanel")
 		end)
@@ -793,6 +779,14 @@ local function buildZombies()
 	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
 end
 
+local function buildZombiesLore(mode)
+	local field = mode == "field"
+	header(if field then "FIELD RECORDS" else "ZOMBIES LORE ARCHIVE", if field then "CURRENT INVESTIGATION" else "COMPLETED INVESTIGATIONS", function()
+		navigate(if field then "Pause" else "ZombiesMenu")
+	end)
+	preferredButton, updatePanel = ZombiesLore.open(sideContext(), mode)
+end
+
 local function buildZombiesCrossQueue()
 	header("CROSS-SERVER ZOMBIES", "Public co-op with players across Roblox servers", function()
 		navigate("ZombiesMenu")
@@ -857,9 +851,9 @@ local function panelAction(action)
 		if overlay then
 			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
-			elseif overlay == "ZombiesInvitePanel" then
+			elseif overlay == "ZombiesInvitePanel" or overlay == "ZombiesFieldRecords" then
 				navigate("Pause")
-			elseif overlay == "ZombiesCrossQueue" then
+			elseif overlay == "ZombiesCrossQueue" or overlay == "ZombiesLoreArchive" then
 				navigate("ZombiesMenu")
 			elseif overlay == "Evidence" then
 				navigate("CampaignMenu")
@@ -933,6 +927,8 @@ local builders = {
 	ZombiesInbox = buildZombiesInbox,
 	ZombiesReconnect = buildZombiesReconnect,
 	ZombiesInvitePanel = buildZombiesInvitePanel,
+	ZombiesLoreArchive = function() buildZombiesLore("archive") end,
+	ZombiesFieldRecords = function() buildZombiesLore("field") end,
 	CampaignMenu = buildCampaign,
 	Evidence = buildEvidence,
 	Credits = buildCredits,
@@ -1143,7 +1139,10 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 		respawnDetail.Text = attacker and attacker ~= "" and ("Eliminated by " .. attacker) or ""
 	end
 	local flashUntil = character and character:GetAttribute("FlashUntil") or 0
-	flash.Visible = not playerSettings.get().reduceFlashes and alive and flashUntil > workspace:GetServerTimeNow()
+	flash.Visible = showCombatHud and alive == true and flashUntil > time
+	if flash.Visible then
+		flash.BackgroundColor3 = if playerSettings.get().reduceFlashes then Color3.fromRGB(28, 36, 42) else Color.Text
+	end
 	hit.Visible = alive and not hardcore and os.clock() < hitUntil
 end
 

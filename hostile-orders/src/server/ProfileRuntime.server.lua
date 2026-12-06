@@ -4,6 +4,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local ProfileService = require(script.Parent.ProfileService)
 local CombatService = require(script.Parent.CombatService)
+local Zombies = require(script.Parent.ZombiesService)
+local ZombiesLore = require(script.Parent.ZombiesLoreCatalog)
 
 local request = Instance.new("RemoteFunction")
 request.Name = "ProfileRequest"
@@ -17,12 +19,24 @@ request.OnServerInvoke = function(player, action, argument, payload)
 	if (requestTimes[player] or 0) > now then
 		return nil, "Please wait before trying again."
 	end
-	requestTimes[player] = now + ((settingsAction or action == "get") and 0.25 or 1)
+	local readOnly = action == "get" or action == "getZombiesLore"
+	requestTimes[player] = now + ((settingsAction or readOnly) and 0.25 or 1)
 
 	if action == "get" then
 		return ProfileService.snapshot(player)
 	elseif action == "getSettings" then
 		return ProfileService.getSettings(player)
+	elseif action == "getZombiesLore" then
+		if argument == "field" then
+			return Zombies.getFieldRecords(player)
+		elseif argument == "archive" then
+			local profile = ProfileService.get(player)
+			if profile then
+				return ZombiesLore.archive(profile.zombiesRecords)
+			end
+			return nil, "Your saved archive is still loading."
+		end
+		return nil, "Choose field records or the saved archive."
 	end
 	local match = shared:FindFirstChild("MatchState")
 	local activeMatch = player:GetAttribute("InMatch") and match and match:GetAttribute("Phase") == "Active"

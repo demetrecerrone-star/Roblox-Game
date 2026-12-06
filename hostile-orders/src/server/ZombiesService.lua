@@ -12,6 +12,7 @@ local Rules = require(shared:WaitForChild("ZombiesRules"))
 local Session = require(shared:WaitForChild("ZombiesSession"))
 local Combat = require(script.Parent:WaitForChild("CombatService"))
 local Infected = require(script.Parent:WaitForChild("ZombiesInfected"))
+local Lore = require(script.Parent:WaitForChild("ZombiesLoreCatalog"))
 local Maps = require(script.Parent:WaitForChild("ZombiesMap"))
 local Profiles = require(script.Parent:WaitForChild("ProfileService"))
 
@@ -127,6 +128,9 @@ local function reflect(run, player, now, summary)
 	attribute(player, "Powered", session.powered)
 	attribute(player, "Records", session.questRecordCount)
 	attribute(player, "QuestComplete", session.questComplete == true)
+	local stage, hint = Lore.progress(session)
+	attribute(player, "QuestStage", stage)
+	attribute(player, "QuestHint", hint)
 	attribute(player, "Roster", summary.roster)
 	attribute(player, "Alive", summary.alive)
 	attribute(player, "Ready", participant.state == "Alive" and participant.arrived ~= false and session.ready[player.UserId] == true)
@@ -398,7 +402,7 @@ local function populateStations(run)
 		prompt = addPrompt(run, record, label, "Recover", function(player)
 			if Session.collectRecord(session, player.UserId, index) then
 				prompt.Enabled = false
-				status(run, label .. " recovered")
+				status(run, label .. " recovered   •   Field Records in the menu")
 			else
 				status(run, "Restore facility power first.", player)
 			end
@@ -1060,6 +1064,14 @@ function Zombies.getLoadout(player)
 	}
 end
 
+function Zombies.getFieldRecords(player)
+	local run = sessions[player]
+	if not run then
+		return nil, "Field records are available during a Zombies run."
+	end
+	return Lore.field(run.session)
+end
+
 function Zombies.canDamageTarget(player, model)
 	local run = sessions[player]
 	return Zombies.isPlaying(player) and run.enemies[model] ~= nil
@@ -1208,7 +1220,7 @@ local function detach(run, player)
 	attribute(player, "Active", false)
 	attribute(player, "Coop", false)
 	attribute(player, "LateJoinOpen", false)
-	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice" } do
+	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice", "QuestStage", "QuestHint" } do
 		attribute(player, name, "")
 	end
 	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound", "OpenSeats" } do

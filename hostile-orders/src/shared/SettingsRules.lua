@@ -6,6 +6,7 @@ local defaults = table.freeze({
 	reduceFlashes = true,
 	reducedMotion = false,
 	subtitles = true,
+	campaignNarration = false,
 	lookSensitivity = 1,
 	aimSensitivity = 1,
 	scopeSensitivity = 1,

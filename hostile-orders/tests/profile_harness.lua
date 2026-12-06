@@ -5,6 +5,7 @@ local SettingsRules = require("./SettingsRules")
 local CamouflageCatalog = require("./CamouflageCatalog")
 local data = {}
 local failure = false
+local studio = false
 local ownerCount = 0
 local store = {}
 function store:UpdateAsync(key, update)
@@ -31,7 +32,7 @@ local services = {
 	HttpService = { GenerateGUID = function() ownerCount += 1; return "lease-" .. ownerCount end },
 	Players = players,
 	ReplicatedStorage = { WaitForChild = function() return shared end },
-	RunService = { IsStudio = function() return false end },
+	RunService = { IsStudio = function() return studio end },
 	TextService = textService,
 }
 local game = {
@@ -86,15 +87,19 @@ assert(first.validatePracticeLoadout(one, Arsenal.getPreset("class.assault")) ==
 local awardId = "recorded-match"
 local event = { outcome = "win", kills = 20 }
 assert(first.awardMatch(one, awardId, event))
+assert(first.getMatchRewardStatus(one, awardId) == "pending", "unwritten receipt was reported saved")
+assert(first.getMatchRewardStatus(one, "absent") == "unavailable")
 assert(first.snapshot(one).savePending)
 assert(not first.awardMatch(one, awardId, event), "duplicate recorded before save")
 assert(#deferred == 1)
 failure = true
 assert(not first.save(one), "save failure returned success")
+assert(first.getMatchRewardStatus(one, awardId) == "pending", "failed save changed receipt status")
 assert(first.snapshot(one).savePending, "failed write lost pending revision")
 assert(data["player:7"].profile.lifetimeStats.kills == 0, "failed save mutated stored profile")
 failure = false
 assert(first.save(one))
+assert(first.getMatchRewardStatus(one, awardId) == "saved", "saved receipt status was not confirmed")
 assert(not first.snapshot(one).savePending, "successful write did not advance revision")
 assert(data["player:7"].profile.lifetimeStats.kills == 20)
 assert(first.snapshot(one).playerRank >= 5, "custom classes should have unlocked")
@@ -108,9 +113,11 @@ assert(first.getLoadout(one, "class.custom.1").displayName == "filtered practice
 first.unload(one)
 assert(data["player:7"].lease == nil, "release failed to clear lease")
 assert(second.load(two))
+assert(second.getMatchRewardStatus(two, awardId) == "saved", "reloaded durable receipt was reported pending")
 assert(second.getLoadout(two, "class.custom.1").displayName == "filtered practice")
 assert(not second.awardMatch(two, awardId, event), "duplicate credited after reconnect")
 assert(second.resetCustomLoadout(two, 1))
+assert(second.getMatchRewardStatus(two, awardId) == "saved", "unrelated dirty mutation changed a saved receipt")
 assert(second.getLoadout(two, "class.custom.1").displayName == "Custom 1")
 local record = data["player:7"]
 record.lease = { owner = "other-server", expiresAt = os.time() + 120 }
@@ -188,4 +195,11 @@ assert(second.getWeaponCamouflage(artistRejoin, rifle) == nil)
 second.unload(artistRejoin)
 assert(data["player:11"].profile.equippedCosmetics[rifle] == nil)
 assert(data["player:11"].profile.ownedCosmetics[earnedCamo])
+studio = true
+local studioServer = server()
+local localPlayer = player(99)
+assert(studioServer.load(localPlayer))
+assert(studioServer.awardMatch(localPlayer, "studio", event))
+assert(studioServer.getMatchRewardStatus(localPlayer, "studio") == "session", "Studio XP displayed as durable")
+assert(studioServer.save(localPlayer) and data["player:99"] == nil, "Studio receipt reached the live datastore")
 print("Passed Hostile Orders profile persistence assertions using a mocked DataStore")

@@ -2,6 +2,7 @@
 -- characters, and the map and PvE runtime boundaries are simulated.
 local Config = require("./Config")
 local Arsenal = require("./Arsenal")
+local Progression = require("./Progression")
 local rules = require("./MatchRules")
 local queueRules = require("./QueueRules")
 local catalog = require("./ZombiesCatalog")
@@ -9,6 +10,7 @@ local catalog = require("./ZombiesCatalog")
 local function newRuntime()
 	local time = 10
 	local jobs, players, awards, parties = {}, {}, {}, {}
+	local profileData, saveStates, receipts = {}, {}, {}
 	local zombieStarts, failedPartyStarts = {}, 0
 
 	local function schedule(at, thread, args)
@@ -136,7 +138,7 @@ local function newRuntime()
 		BuildLobby = function() end,
 		Build = function() return arena end,
 		Destroy = function() end,
-		GetSpawn = function() return arena end,
+		GetSpawn = function(player) return if player.missingArenaSpawn then nil else arena end,
 		GetLobbySpawn = function() return lobby end,
 		IsInBounds = function(position) return position.inArena end,
 	}
@@ -262,8 +264,16 @@ local function newRuntime()
 			return player.zombiesDied
 		end,
 	}
+	local function getProfile(player)
+		if player:GetAttribute("ProfileStatus") ~= "Ready" then
+			return nil
+		end
+		local profile = profileData[player.UserId] or Progression.reconcile(nil)
+		profileData[player.UserId] = profile
+		return profile
+	end
 	local profiles = {
-		get = function(player) return if player:GetAttribute("ProfileStatus") == "Ready" then {} else nil end,
+		get = getProfile,
 		getOperator = function() return nil end,
 		getLoadout = function(_, classId) return Arsenal.getPreset(classId) end,
 		validatePracticeLoadout = function(_, supplied)
@@ -272,8 +282,17 @@ local function newRuntime()
 		end,
 		awardMatch = function(player, id, reward)
 			assert(player:GetAttribute("ProfileStatus") == "Ready", "reward given without ready profile")
-			table.insert(awards, { player = player, id = id, reward = reward })
-			return true, { playerXP = 100 }
+			local ok, receipt = Progression.awardMatch(getProfile(player), id, reward, reward.finishedAt)
+			if ok then
+				table.insert(awards, { player = player, id = id, reward = reward })
+				saveStates[player.UserId] = saveStates[player.UserId] or {}
+				saveStates[player.UserId][id] = "pending"
+			end
+			return ok, receipt
+		end,
+		getMatchRewardStatus = function(player, id)
+			local statuses = saveStates[player.UserId]
+			return (getProfile(player) and statuses and statuses[id]) or "unavailable"
 		end,
 	}
 	local crossUsers = {}
@@ -375,7 +394,10 @@ local function newRuntime()
 	}, { __index = getfenv() }))
 
 	local state = attributes({})
-	local remote = { OnServerEvent = event() }
+	local remote = { OnServerEvent = event(), FireClient = function(_, player, action, packet)
+		assert(action == "MatchReceipt")
+		table.insert(receipts, { player = player, packet = packet })
+	end }
 	local config = table.clone(Config)
 	config.VoteSeconds = 0.5
 	config.LoadSeconds = 3
@@ -395,7 +417,20 @@ local function newRuntime()
 	spawn(runtime.Start)
 	advance(time)
 
-	local fixture = { state = state, runtime = runtime, players = players, awards = awards, zombieStarts = zombieStarts }
+	local fixture = {
+		state = state, runtime = runtime, players = players, awards = awards, zombieStarts = zombieStarts, receipts = receipts,
+	}
+	function fixture.saveResult(player, id)
+		saveStates[player.UserId][id] = "saved"
+	end
+	function fixture.latestResult(player)
+		for index = #receipts, 1, -1 do
+			if receipts[index].player == player then
+				return receipts[index].packet
+			end
+		end
+		return nil
+	end
 	function fixture.failZombiesStarts(attempts)
 		failedPartyStarts = attempts
 	end
@@ -403,7 +438,7 @@ local function newRuntime()
 		return time
 	end
 	function fixture.add(id, profileStatus)
-		local player = attributes({ UserId = id, DisplayName = "Player " .. id, Parent = service, spawns = {} })
+		local player = attributes({ UserId = id, DisplayName = "Player " .. id, Parent = service, spawns = {}, streamRequests = {} })
 		player:SetAttribute("ProfileStatus", profileStatus or "Ready")
 		function player:LoadCharacterAsync()
 			local humanoid = { Health = 100, MaxHealth = 100, Died = event() }
@@ -421,7 +456,12 @@ local function newRuntime()
 			player.Character = character
 			table.insert(player.spawns, time)
 		end
-		function player:RequestStreamAroundAsync() end
+		function player:RequestStreamAroundAsync(position)
+			table.insert(self.streamRequests, position)
+			if position.inArena and self.failArenaStream then
+				error("Simulated arena streaming failure")
+			end
+		end
 		table.insert(players, player)
 		service.PlayerAdded:emit(player)
 		advance(time)
@@ -540,6 +580,18 @@ scenario.wait(2.9)
 assert(#victim.spawns == beforeDeath, "respawn happened before three seconds")
 scenario.wait(0.15)
 assert(#victim.spawns == beforeDeath + 1 and victim.Character.humanoid.Health == 100, "respawn did not restore Standard health")
+local streamRequestsBeforeRecovery = #victim.streamRequests
+victim.Character.root.Position = { inArena = false }
+victim.Character.root.AssemblyLinearVelocity = { falling = true }
+victim.failArenaStream = true
+scenario.wait(0.8)
+assert(victim.Character.root.Position.inArena and not victim.Character.root.AssemblyLinearVelocity.falling,
+	"out-of-bounds recovery did not reposition the current character and clear falling velocity")
+assert(#victim.streamRequests == streamRequestsBeforeRecovery + 1 and victim.streamRequests[#victim.streamRequests].inArena,
+	"out-of-bounds recovery did not request streaming at its new spawn")
+assert(#victim.spawns == beforeDeath + 1 and victim:GetAttribute("Deaths") == 1,
+	"out-of-bounds recovery incorrectly respawned the character or recorded a death")
+victim.failArenaStream = false
 
 for _ = 1, 6 do
 	scenario.runtime.OnElimination(attacker, victim, "weapon.ar.01")
@@ -548,11 +600,33 @@ assert(scenario.state:GetAttribute(attacker.Team.Name) == 5, "score exceeded the
 scenario.wait(0.25)
 scenario.phase("Results")
 assert(#scenario.awards == 10 and attacker:GetAttribute("LastMatchRewardStatus") == "Awarded")
+local matchId = scenario.state:GetAttribute("MatchId")
+local result = scenario.latestResult(attacker)
+assert(result.matchId == matchId and result.status == "pending" and result.outcome == "win")
+assert(result.playerXP == 900 and result.breakdown.eliminationXP == 500 and result.breakdown.victoryXP == 150)
+assert(result.rankBefore.rank == 1 and result.rankAfter.rank == 2 and result.rankAfter.xp == 400)
+assert(#result.weapons == 1 and result.weapons[1].id == "weapon.ar.01" and result.weapons[1].xp == 600)
+assert(scenario.latestResult(victim).playerXP == 250 and scenario.latestResult(victim).outcome == "loss")
+local packetCount = #scenario.receipts
+scenario.action(attacker, "GetMatchReceipt", matchId)
+assert(#scenario.receipts == packetCount + 1 and scenario.receipts[#scenario.receipts].player == attacker)
+scenario.saveResult(attacker, matchId)
 scenario.wait(1.2)
+assert(scenario.latestResult(attacker).status == "saved" and #scenario.awards == 10, "save or resend reapplied rewards")
 scenario.phase("Waiting")
 for _, player in ipairs(scenario.players) do
 	assert(player.Team == nil and not player:GetAttribute("InMatch"), "results did not restore lobby")
 end
+local oldDeparture = scenario.add(8, "Loading")
+assert(not scenario.latestResult(oldDeparture) and #scenario.awards == 10)
+oldDeparture:SetAttribute("ProfileStatus", "Ready")
+scenario.wait(0.05)
+local lateReceipt = scenario.latestResult(oldDeparture)
+assert(lateReceipt.matchId == matchId and lateReceipt.outcome == "abandoned" and lateReceipt.breakdown.completionXP == 0)
+assert(#scenario.awards == 11, "same-server reconnect did not apply retained result once")
+scenario.remove(oldDeparture)
+local returned = scenario.add(8)
+assert(scenario.latestResult(returned).matchId == matchId and #scenario.awards == 11, "repeat reconnect duplicated match application")
 
 local packing = newRuntime()
 local packed = {}
@@ -583,18 +657,40 @@ for id = 1, 10 do
 	timedOut[id] = timeout.add(id)
 end
 timeout.group({ timedOut[1], timedOut[2] })
+timedOut[2].failArenaStream = true
 for id, participant in ipairs(timedOut) do
 	if id ~= 2 then
 		timeout.action(participant, "Queue", "Standard")
 	end
 end
 timeout.await("Loading", 10)
+assert(timedOut[2].streamRequests[#timedOut[2].streamRequests].inArena, "stream failure was not exercised at the arena spawn")
 timeout.acknowledge(timedOut[2])
 timeout.await("Waiting", 35)
 assert(timeout.state:GetAttribute("QueueStandard") == 8, "loading failure did not requeue the ready players")
 assert(timedOut[1]:GetAttribute("QueueMode") == "" and timedOut[2]:GetAttribute("QueueMode") == "",
 	"loading failure split the party or immediately retried its failed client")
 assert(timedOut[1]:GetAttribute("QueueNotice") and timedOut[2]:GetAttribute("QueueNotice"))
+assert(not timedOut[2].Character.root.Position.inArena and not timedOut[2].streamRequests[#timedOut[2].streamRequests].inArena,
+	"stream timeout did not return the unready character to the lobby")
+
+local missingAnchor = newRuntime()
+local blockedPlayer = missingAnchor.add(1)
+blockedPlayer.missingArenaSpawn = true
+missingAnchor.action(blockedPlayer, "Queue", "Standard")
+for id = 2, 10 do
+	missingAnchor.action(missingAnchor.add(id), "Queue", "Standard")
+end
+missingAnchor.await("Loading", 10)
+assert(not blockedPlayer.Character.root.Position.inArena and blockedPlayer.Character:GetAttribute("LoadGeneration") == nil,
+	"the lobby fallback was marked as an arena spawn")
+assert(not blockedPlayer.streamRequests[#blockedPlayer.streamRequests].inArena, "the fallback did not stream the lobby")
+missingAnchor.acknowledge()
+missingAnchor.wait(0.25)
+assert(missingAnchor.state:GetAttribute("ReadyCount") == 9, "unplaced character counted toward arena readiness")
+missingAnchor.await("Waiting", 35)
+assert(missingAnchor.state:GetAttribute("QueueStandard") == 9 and not blockedPlayer:GetAttribute("InMatch"),
+	"the missing spawn did not defer only the unplaced player after the loading timeout")
 
 local hardcore = newRuntime()
 for id = 1, 10 do
@@ -615,9 +711,16 @@ end
 assert(teammate and not hardcore.runtime.CanDamage(checkedPlayer, teammate), "spawn protection missing")
 hardcore.wait(1.1)
 assert(hardcore.runtime.CanDamage(checkedPlayer, teammate), "Hardcore friendly fire is disabled")
-hardcore.wait(19.1)
+hardcore.wait(18.4)
+local reservedId = teammate.UserId
+hardcore.remove(teammate)
+hardcore.wait(0.7)
 hardcore.phase("Results")
-assert(hardcore.state:GetAttribute("Winner") == "Draw" and #hardcore.awards == 10, "timeout did not record a draw")
+assert(hardcore.state:GetAttribute("Winner") == "Draw" and #hardcore.awards == 9, "timeout did not record a draw")
+local resumedAtResults = hardcore.add(reservedId)
+local reservedReceipt = hardcore.latestResult(resumedAtResults)
+assert(reservedReceipt and reservedReceipt.outcome == "draw" and reservedReceipt.playerXP == 325
+	and reservedReceipt.breakdown.completionXP == 250 and #hardcore.awards == 10, "reserved disconnect lost completion credit")
 
 local side = newRuntime()
 local player = side.add(21)

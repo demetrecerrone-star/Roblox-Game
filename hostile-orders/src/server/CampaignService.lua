@@ -316,6 +316,7 @@ local function cinematic(session, stage)
 		end
 
 		local comfort = sceneCamera(session, zone, plan.comfort.position, plan.comfort.focus)
+		local cuePrefix = state.mission.number .. ":" .. phase .. ":"
 		for index, shot in plan.shots do
 			if not stillCurrent() then
 				return
@@ -326,7 +327,7 @@ local function cinematic(session, stage)
 				Cast.cue(rigs, shot.speaker, index)
 			end
 			setDisplay(session, plan.name, shot.text or (if opening then state.mission.briefing else ""), shot.speaker)
-			Screen.publish(camera, first, last, comfort, Workspace:GetServerTimeNow(), shot.duration, shot.fov)
+			Screen.publish(camera, first, last, comfort, Workspace:GetServerTimeNow(), shot.duration, shot.fov, cuePrefix .. (index - 1))
 			task.wait(shot.duration)
 		end
 

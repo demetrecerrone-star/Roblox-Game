@@ -57,6 +57,9 @@ end
 local player = createPlayer({ HOMasterVolume = 0.50, HOEffectsVolume = 0.40 })
 local remote = createPlayer({ InMatch = true })
 local matchState = fixture({ Phase = "Waiting", Mode = "Standard" })
+local world = { ChildAdded = signal(), Now = 100 }
+function world:FindFirstChild() return nil end
+function world:GetServerTimeNow() return self.Now end
 local services = {
 	Players = {
 		LocalPlayer = player,
@@ -71,6 +74,7 @@ local services = {
 		end,
 	},
 	SoundService = {},
+	Workspace = world,
 	RunService = { Heartbeat = signal() },
 	ContentProvider = { PreloadAsync = function(_, sounds) assert(#sounds == 8) end },
 }
@@ -148,4 +152,36 @@ assert(#played == 6, "disconnected player still emitted audio")
 player:SetAttribute("InMatch", false)
 assert(#played == 7 and openingMusic.IsPlaying)
 
-print("Audio client mock passed mix levels, staging, bounded positional playback, Hardcore feedback and disconnect cleanup")
+local markers = { Name = "HostileOrdersEquipment", ChildAdded = signal(), ChildRemoved = signal() }
+function markers:IsA(name) return name == "Folder" end
+function markers:GetChildren() return {} end
+world.ChildAdded:Fire(markers)
+local decoy = fixture({ DecoyReportPulse = 1, DecoyReportAt = world.Now })
+decoy.Name = "MatchDecoy"
+decoy.PrimaryPart = {}
+function decoy:IsA(name) return name == "Model" end
+markers.ChildAdded:Fire(decoy)
+assert(#played == 7, "A decoy leaked audio into the lobby.")
+player:SetAttribute("InMatch", true)
+world.Now += 0.02
+decoy:SetAttribute("DecoyReportAt", world.Now)
+assert(#played == 8 and played[8].Name == "HostileOrders_shot" and played[8].Parent == decoy.PrimaryPart)
+assert(played[8].SoundGroup == instances[1], "Decoy output bypassed the effects mixer.")
+world.Now += 1
+decoy:SetAttribute("DecoyReportAt", world.Now - 0.75)
+assert(#played == 8, "An already expired report replayed.")
+routing.clips.shot.granted = false
+decoy:SetAttribute("DecoyReportAt", world.Now)
+assert(#played == 8, "An ungranted decoy clip played.")
+routing.clips.shot.granted = true
+player:SetAttribute("InRange", true)
+world.Now += 0.08
+decoy:SetAttribute("DecoyReportAt", world.Now)
+assert(#played == 8, "A decoy leaked audio into practice.")
+player:SetAttribute("InRange", false)
+markers.ChildRemoved:Fire(decoy)
+world.Now += 0.08
+decoy:SetAttribute("DecoyReportAt", world.Now)
+assert(#played == 8, "A removed decoy still emitted audio.")
+
+print("Audio client mock passed mix levels, staging, bounded positional playback, scoped decoy reports, Hardcore feedback and disconnect cleanup")

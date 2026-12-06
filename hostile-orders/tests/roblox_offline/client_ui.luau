@@ -2,6 +2,7 @@
 local fs = require("@lune/fs")
 assert(fs.isDir("src/client"), "Run this test from hostile-orders/")
 local roblox = require("@lune/roblox")
+local LoreCatalog = require("../../src/server/ZombiesLoreCatalog")
 local service = {}
 local modules = {}
 local buttonActions = {}
@@ -50,7 +51,7 @@ function fakeInstance.new(class)
 				Activated = true, SelectionGained = true, SelectionLost = true, MouseEnter = true, MouseLeave = true,
 				InputBegan = true, InputEnded = true, JumpRequest = true, WindowFocusReleased = true, WindowFocused = true,
 				MenuOpened = true, CharacterRemoving = true, Heartbeat = true, PromptShown = true,
-				PromptHidden = true, FocusLost = true,
+				PromptHidden = true, FocusLost = true, OnClientEvent = true,
 			}
 			if eventNames[key] then
 				self.Events[key] = self.Events[key] or signal()
@@ -269,7 +270,8 @@ local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
-	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "RangePanel",
+	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
+	"MatchResults",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -303,6 +305,7 @@ local function runModule(descriptor)
 	return result
 end
 
+local fieldLore
 function profile:InvokeServer(action, slot, supplied)
 	self.LastAction = table.pack(action, slot, supplied)
 	local arsenal = runModule(shared.Arsenal)
@@ -324,6 +327,13 @@ function profile:InvokeServer(action, slot, supplied)
 		self.State.settings = assert(settingsRules.apply(self.State.settings, slot))
 	elseif action == "getSettings" then
 		return { settings = self.State.settings, savePending = false }
+	elseif action == "getZombiesLore" then
+		if slot == "archive" then
+			return LoreCatalog.archive(self.State.zombiesRecords)
+		elseif slot == "field" and fieldLore then
+			return LoreCatalog.field(fieldLore)
+		end
+		return nil, "Field records are available during a Zombies run."
 	elseif action == "selectOperator" then
 		self.State.selectedOperatorsByFaction[slot] = supplied
 	elseif action == "equipWeaponCamouflage" then
@@ -481,12 +491,17 @@ click("AudioSettings")
 click("MusicVolume")
 click("MusicVolume")
 click("EffectsVolume")
+click("CampaignNarration")
+click("CampaignVoiceVolume")
+click("CampaignVoiceVolume")
 click("SaveSettings")
 assert(profile.State.settings.fieldOfView == 85 and profile.State.settings.reducedMotion and profile.State.settings.toggleAim)
 assert(profile.State.settings.touchLeftHanded and profile.State.settings.touchScale > 1)
 assert(profile.State.settings.touchOffsets.fire.x > 0)
 assert(profile.State.settings.musicVolume == 0.20 and profile.State.settings.effectsVolume == 0)
 assert(player:GetAttribute("HOMasterVolume") == 1 and player:GetAttribute("HOMusicVolume") == 0.20 and player:GetAttribute("HOEffectsVolume") == 0)
+assert(profile.State.settings.campaignNarration and profile.State.settings.voiceVolume == 0.20)
+assert(player:GetAttribute("HOCampaignNarration") and player:GetAttribute("HOCampaignVoiceVolume") == 0.20)
 assert(screen:GetAttribute("ReducedMotion"))
 assert(profile.State.settings.vibration == false and player:GetAttribute("HOControllerVibration") == false)
 assert(profile.State.settings.lookSensitivity == 1.25 and profile.State.settings.aimSensitivity == 1.25)
@@ -578,6 +593,104 @@ service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 state:SetAttribute("Mode", "Hardcore")
 frame()
 assert(not cover.Reticle.Visible and not find("TeamMinimap").Visible and not find("Ammo").Visible)
+local veil = assert(cover:FindFirstChild("FlashEffect"))
+player.Character:SetAttribute("FlashUntil", time + 0.35)
+frame()
+assert(veil.Visible and veil.BackgroundColor3 == roblox.Color3.fromRGB(28, 36, 42),
+	"Reduced flashes must preserve the tactical impairment.")
+for _ = 1, 4 do frame() end
+assert(not veil.Visible, "Flashbang veil outlasted the server expiry.")
+
+state:SetAttribute("MatchId", "test-result-13")
+state:SetAttribute("Phase", "Results")
+state:SetAttribute("Winner", "Rookwell")
+state:SetAttribute("Rookwell", 50)
+state:SetAttribute("Harrow", 27)
+state:SetAttribute("Remaining", 7)
+player:SetAttribute("Kills", 6)
+player:SetAttribute("Deaths", 1)
+player:SetAttribute("Assists", 2)
+player:SetAttribute("LastMatchId", "stale-result")
+player:SetAttribute("LastMatchXP", 99999)
+player:SetAttribute("LastMatchRewardStatus", "Awarded")
+player:SetAttribute("LastMatchSaveStatus", "saved")
+lobby.OnClientEvent:Fire("MatchReceipt", { matchId = "stale-result", playerXP = 99999, status = "saved" })
+frame()
+action("GetMatchReceipt")
+assert(find("ResultsWinner").Text == "Rookwell Defense Group wins")
+assert(find("ResultsCountdown").Text == "Lobby in 7s")
+assert(find("ResultsSaveStatus").Text == "Waiting for the match receipt…")
+assert(find("ResultsTotalXP").Text == "MATCH REWARDS")
+assert(not find("XPValueeliminationXP").Visible)
+auditMenu("Post-match Results")
+player:SetAttribute("LastMatchId", "test-result-13")
+player:SetAttribute("LastMatchXP", 1100)
+player:SetAttribute("LastMatchSaveStatus", "pending")
+frame()
+assert(find("ResultsTotalXP").Text == "+1100 MATCH XP")
+assert(not find("XPValueeliminationXP").Visible, "A summary does not fabricate reward lines while receipt is in flight.")
+
+local receipt = {
+	matchId = "test-result-13",
+	status = "pending",
+	outcome = "win",
+	playerXP = 1100,
+	breakdown = { eliminationXP = 600, assistXP = 100, completionXP = 250, victoryXP = 150, drawXP = 0 },
+	rankBefore = { rank = 5, xp = 300, xpRequired = 700 },
+	rankAfter = { rank = 6, xp = 700, xpRequired = 750 },
+	unlocks = { { id = "unlock-example", name = "Mock earned attachment", kind = "attachment" } },
+	weapons = {
+		{ id = "a", name = "Weapon A", xp = 175, levelBefore = 1, levelAfter = 2, xpBefore = 210, xpAfter = 85 },
+		{ id = "b", name = "Weapon B", xp = 375, levelBefore = 2, levelAfter = 3, xpBefore = 120, xpAfter = 10 },
+		{ id = "c", name = "Weapon C", xp = 100, levelBefore = 8, levelAfter = 8, xpBefore = 100, xpAfter = 200 },
+		{ id = "d", name = "Weapon D", xp = 30, levelBefore = 30, levelAfter = 30, xpBefore = 0, xpAfter = 0, appliedXP = 0 },
+	},
+	challenges = { { id = "challenge-example", name = "Complete matches", cadence = "daily", before = 1, after = 2, target = 2, completed = true } },
+	kills = 6,
+	deaths = 1,
+	assists = 2,
+}
+lobby.OnClientEvent:Fire("MatchReceipt", receipt)
+frame()
+assert(find("ResultsTotalXP").Text == "+1100 MATCH XP")
+assert(find("XPValueeliminationXP").Visible and find("XPValueeliminationXP").Text == "+600 XP")
+assert(find("XPValuedrawXP").Text == "+0 XP")
+assert(find("ResultsRank").Text == "Rank 5 → 6" and find("ResultsRankXP").Text == "700 / 750 rank XP")
+assert(find("ResultsSaveStatus").Text == "Applied   •   Profile save pending")
+assert(find("ResultsItemName1").Text == "Mock earned attachment")
+click("ResultsTabweapons")
+assert(find("ResultsItemName1").Text == "Weapon B" and find("ResultsItemValue1").Text == "+375 XP")
+click("ResultsNext")
+assert(find("ResultsItemName1").Text == "Weapon D" and find("ResultsPage").Text == "Page 2 / 2")
+assert(find("ResultsItemDetail1").Text == "Level 30   •   0 XP applied")
+click("ResultsTabchallenges")
+assert(find("ResultsItemValue1").Text == "1 → 2 / 2")
+local savedReceipt = table.clone(receipt)
+savedReceipt.status = "saved"
+lobby.OnClientEvent:Fire("MatchReceipt", savedReceipt)
+frame()
+assert(find("ResultsSaveStatus").Text == "Saved to profile")
+lobby.OnClientEvent:Fire("MatchReceipt", receipt)
+frame()
+assert(find("ResultsSaveStatus").Text == "Saved to profile", "A stale pending receipt cannot replace saved status")
+click("Scoreboard")
+assert(find("Rows"))
+click("Back")
+assert(find("ResultsTotalXP").Text == "+1100 MATCH XP")
+state:SetAttribute("MatchId", "unavailable-result")
+lobby.OnClientEvent:Fire("MatchReceipt", { matchId = "unavailable-result", status = "unavailable" })
+frame()
+assert(find("ResultsSaveStatus").Text == "Match rewards unavailable")
+assert(not find("XPValueeliminationXP").Visible and find("ResultsTotalXP").Text == "MATCH REWARDS")
+state:SetAttribute("MatchId", "session-result")
+lobby.OnClientEvent:Fire("MatchReceipt", {
+	matchId = "session-result", status = "session", playerXP = 250, appliedPlayerXP = 0,
+	rankBefore = { rank = 100, xp = 0, xpRequired = 0 },
+	rankAfter = { rank = 100, xp = 0, xpRequired = 0 },
+})
+frame()
+assert(find("ResultsSaveStatus").Text == "Applied for this playtest session")
+assert(find("ResultsRankXP").Text == "Max rank   •   0 XP applied" and not find("ResultsRankTrack").Visible)
 
 player:SetAttribute("InMatch", false)
 state:SetAttribute("Phase", "Waiting")
@@ -784,6 +897,17 @@ assert(not find("ZombiesReconnectOffer").Visible)
 click("ComingSoon")
 click("ZombiesMenu")
 auditMenu("Zombies")
+profile.State.zombiesRecords.quarantine_zero = { questComplete = true }
+click("ZombiesLoreArchive")
+auditMenu("Zombies Lore Archive")
+assert(profile.LastAction[1] == "getZombiesLore" and profile.LastAction[2] == "archive")
+assert(find("LoreProgress").Text == "1/3 sites archived")
+click("LoreRecord1")
+assert(find("LoreTitle").Text == "Intake Record" and find("LoreBody").Text:find("Fourteen people"))
+click("LoreMap2")
+assert(not find("LoreRecord1").Visible and find("LoreBody").Text:find("unlock"))
+input("Back")
+assert(find("ZombiesLoreArchive"))
 assert(not find("ZombiesQueue1").Visible, "The public queue stays hidden until the server enables it.")
 state:SetAttribute("ZombiesPublicQueueAvailable", true)
 state:SetAttribute("ZombiesPublicQueueCount", 1)
@@ -877,7 +1001,33 @@ click("Play2")
 action("ZombiesStart", "dead_freight")
 player:SetAttribute("ZombiesActive", true)
 player:SetAttribute("ZombiesPhase", "Preparation")
+player:SetAttribute("ZombiesSessionId", "lore-fixture")
+player:SetAttribute("ZombiesQuestHint", "Recover the field records   •   1/3")
+player:SetAttribute("ZombiesQuestStage", "Records")
+player:SetAttribute("ZombiesRecords", 1)
+local zombiesMaps = runModule(shared.ZombiesCatalog)
+fieldLore = {
+	id = "lore-fixture", map = zombiesMaps.MapById.dead_freight, powered = true,
+	zones = { [4] = true }, questRecordCount = 1, questRecords = { [3] = true },
+}
 frame()
+input("Pause")
+click("ZombiesFieldRecords")
+auditMenu("Zombies Field Records")
+assert(profile.LastAction[1] == "getZombiesLore" and profile.LastAction[2] == "field")
+assert(find("LoreHint").Text:find("1/3") and find("LoreRecord1").Text == "Departure Manifest" and not find("LoreRecord2").Visible)
+click("LoreRecord1")
+assert(find("LoreBody").Text:find("evacuation roster"))
+fieldLore.questRecords[1] = true
+fieldLore.questRecordCount = 2
+player:SetAttribute("ZombiesRecords", 2)
+player:SetAttribute("ZombiesQuestHint", "Recover the field records   •   2/3")
+frame()
+assert(find("LoreRecord1").Text == "Inbound Manifest" and find("LoreTitle").Text == "Departure Manifest",
+	"always keep the selected record when the squad recovers a lower-index entry")
+input("Back")
+click("Resume")
+fieldLore = nil
 input("ActivityPrimary")
 action("ZombiesReady")
 player:SetAttribute("ZombiesPhase", "ExtractionVote")
@@ -1016,4 +1166,4 @@ click("TestInRange")
 action("Range")
 assert(lobby.LastAction[2].primaryId == "weapon.ar.01" and #lobby.LastAction[2].attachments["weapon.ar.01"] == 1)
 assert(profile.LastAction == beforePractice, "testing a draft must not save the class")
-print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, native first-person look tuning, compact landscape and Xbox menu focus, touch layout, settings audio, viewport weapon/attachment/operator and earned camouflage, range, Zombies local and cross-server queues, invitations, reconnect and spectating, and Campaign cinematic/skip/next.")
+print("Offline client fixture passed: title, 5v5 queue, map vote, readiness, both HUD rules, touch and gamepad routing, party invite, persisted settings, native first-person look tuning, compact landscape and Xbox menu focus, authoritative post-match receipts, touch layout, settings audio, viewport weapon/attachment/operator and earned camouflage, range, Zombies local and cross-server queues, invitations, reconnect and spectating, and Campaign cinematic/skip/next.")

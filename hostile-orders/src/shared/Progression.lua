@@ -24,6 +24,16 @@ local operatorIds = {
 	["faction.harrow"] = { "operator.graves", "operator.sable", "operator.slate", "operator.nyx", "operator.flint" },
 }
 
+local milestoneNames = {
+	[10] = "Patrol Gloves", [20] = "Alternate Headgear", [30] = "Field Uniform Variant", [40] = "Faction Patch Set",
+	[50] = "Veteran Outfit", [60] = "Alternate Vest", [70] = "Winter Uniform", [80] = "Industrial Uniform",
+	[90] = "Elite Field Outfit", [100] = "Command Outfit",
+}
+local categoryNames = {
+	ar = "Assault Rifles", smg = "Submachine Guns", shotgun = "Shotguns", lmg = "Light Machine Guns",
+	marksman = "Marksman Rifles", sniper = "Sniper Rifles", pistol = "Pistols", launcher = "Launchers", melee = "Melee",
+}
+
 function Progression.getOperator(profile, factionId)
 	local factionOperators = operatorIds[factionId]
 	if not factionOperators then
@@ -260,6 +270,50 @@ local function recordReceipt(receipts, id, now)
 	end
 end
 
+local function rankSnapshot(profile)
+	return { rank = profile.playerRank, xp = profile.rankXP, xpRequired = Progression.rankXPRequired(profile.playerRank) }
+end
+
+local function appliedXP(startLevel, startXP, finalLevel, finalXP, required)
+	local applied = finalXP - startXP
+	for level = startLevel, finalLevel - 1 do
+		applied += required(level)
+	end
+	return applied
+end
+
+local function rankUnlocks(profile, previouslyUnlocked, previousCosmetics)
+	local unlocks = {}
+	for kind, catalog in pairs({ weapon = Arsenal.Weapons, perk = Arsenal.Perks, equipment = Arsenal.Equipment }) do
+		for _, item in ipairs(catalog) do
+			if profile.unlockedIds[item.id] and not previouslyUnlocked[item.id] then
+				unlocks[#unlocks + 1] = { id = item.id, name = item.displayName, kind = kind, rank = item.unlockRank }
+			end
+		end
+	end
+	if profile.unlockedIds["feature.custom-classes"] and not previouslyUnlocked["feature.custom-classes"] then
+		unlocks[#unlocks + 1] = { id = "feature.custom-classes", name = "Custom Classes", kind = "feature", rank = 5 }
+	end
+	for id in pairs(profile.ownedCosmetics) do
+		if profile.ownedCosmetics[id] == true and not previousCosmetics[id] then
+			local milestone = tonumber(string.match(id, "^cosmetic%.operator%.milestone%.(%d+)$"))
+			local tier, asset = string.match(id, "^camouflage%.(%l+)%.(.+)$")
+			local weapon = asset and Arsenal.getWeapon(asset)
+			local tierName = tier and (string.upper(string.sub(tier, 1, 1)) .. string.sub(tier, 2))
+			if milestone and milestoneNames[milestone] then
+				unlocks[#unlocks + 1] = { id = id, name = milestoneNames[milestone], kind = "cosmetic", rank = milestone }
+			elseif id == "camouflage.blackout" then
+				unlocks[#unlocks + 1] = { id = id, name = "Blackout", kind = "camouflage" }
+			elseif tier == "platinum" and categoryNames[asset] then
+				unlocks[#unlocks + 1] = { id = id, name = "Platinum " .. categoryNames[asset], kind = "camouflage" }
+			elseif weapon and tierName then
+				unlocks[#unlocks + 1] = { id = id, name = weapon.displayName .. " " .. tierName, kind = "camouflage" }
+			end
+		end
+	end
+	return unlocks
+end
+
 function Progression.awardMatch(profile, matchId, awards, now)
 	if type(matchId) ~= "string" or #matchId == 0 or #matchId > 100 or type(awards) ~= "table" then
 		return false, "Invalid match award."
@@ -279,6 +333,10 @@ function Progression.awardMatch(profile, matchId, awards, now)
 	end
 
 	recordReceipt(profile.matchReceipts, matchId, now)
+	local rankBefore = rankSnapshot(profile)
+	local previouslyUnlocked = table.clone(profile.unlockedIds)
+	local previousCosmetics = table.clone(profile.ownedCosmetics)
+	local previousChallenges = Challenges.list(profile, now)
 
 	local totals = {
 		kills = count(awards.kills, 50),
@@ -292,11 +350,19 @@ function Progression.awardMatch(profile, matchId, awards, now)
 		profile.lifetimeStats[key] += value
 	end
 
-	local playerXP = totals.kills * 100 + totals.assists * 50 + totals.matches * 250
-	playerXP += totals.wins * 150 + totals.draws * 75
+	local breakdown = {
+		eliminationXP = totals.kills * 100,
+		assistXP = totals.assists * 50,
+		completionXP = totals.matches * 250,
+		victoryXP = totals.wins * 150,
+		drawXP = totals.draws * 75,
+	}
+	local playerXP = breakdown.eliminationXP + breakdown.assistXP + breakdown.completionXP + breakdown.victoryXP + breakdown.drawXP
 	awardPlayerXP(profile, playerXP)
 
 	local weaponXP = {}
+	local weapons = {}
+	local attachments = {}
 	if type(awards.weapons) == "table" then
 		local killsRemaining, assistsRemaining = totals.kills, totals.assists
 		for _, weapon in ipairs(Arsenal.Weapons) do
@@ -308,10 +374,31 @@ function Progression.awardMatch(profile, matchId, awards, now)
 				killsRemaining -= kills
 				assistsRemaining -= assists
 				local used = weaponEvents.used == true or kills + assists > 0
-				local xp = kills * 100 + assists * 50 + (completed and used and 100 or 0)
+				local eliminationXP, assistXP, completionXP = kills * 100, assists * 50, (completed and used and 100 or 0)
+				local xp = eliminationXP + assistXP + completionXP
 				if xp > 0 then
+					local before = profile.weaponProgressById[id]
+					local levelBefore, xpBefore = before and before.level or 1, before and before.xp or 0
 					awardWeaponXP(profile, id, xp)
+					local after = profile.weaponProgressById[id]
 					weaponXP[id] = xp
+					weapons[#weapons + 1] = {
+						id = id, name = weapon.displayName, xp = xp,
+						eliminationXP = eliminationXP, assistXP = assistXP, completionXP = completionXP,
+						levelBefore = levelBefore, xpBefore = xpBefore, levelAfter = after.level, xpAfter = after.xp,
+						appliedXP = appliedXP(levelBefore, xpBefore, after.level, after.xp, Progression.weaponXPRequired),
+					}
+					for _, attachmentId in ipairs(weapon.compatibleAttachmentIds) do
+						local level = weapon.attachmentUnlockRanks[attachmentId]
+						if levelBefore < level and level <= after.level then
+							local attachment = Arsenal.getAttachment(attachmentId)
+							attachments[#attachments + 1] = {
+								id = id .. ":" .. attachmentId,
+								weaponId = id, attachmentId = attachmentId,
+								name = weapon.displayName .. " · " .. attachment.displayName, kind = "attachment",
+							}
+						end
+					end
 					updateMastery(profile, id, kills, completed)
 					totals[weapon.category] = (totals[weapon.category] or 0) + kills
 				end
@@ -322,7 +409,30 @@ function Progression.awardMatch(profile, matchId, awards, now)
 	if completed then
 		Challenges.creditMatch(profile, totals, math.min(finishedAt, now), now)
 	end
-	return true, { playerXP = playerXP, weaponXP = weaponXP }
+	local challenges = {}
+	for _, challenge in ipairs(previousChallenges) do
+		local progress = count(profile.challengeProgress[challenge.id], challenge.target)
+		challenges[#challenges + 1] = {
+			id = challenge.id, name = challenge.name, cadence = challenge.cadence,
+			before = challenge.progress, after = progress, target = challenge.target,
+			completed = challenge.progress < challenge.target and progress == challenge.target,
+		}
+	end
+	local unlocks = rankUnlocks(profile, previouslyUnlocked, previousCosmetics)
+	table.sort(unlocks, function(a, b)
+		return (a.rank or math.huge) < (b.rank or math.huge) or (a.rank == b.rank and a.id < b.id)
+	end)
+	for _, attachment in ipairs(attachments) do
+		unlocks[#unlocks + 1] = attachment
+	end
+	local rankAfter = rankSnapshot(profile)
+	return true, {
+		matchId = matchId, outcome = outcome, playerXP = playerXP, weaponXP = weaponXP,
+		kills = totals.kills, deaths = totals.deaths, assists = totals.assists,
+		breakdown = breakdown, rankBefore = rankBefore, rankAfter = rankAfter,
+		appliedPlayerXP = appliedXP(rankBefore.rank, rankBefore.xp, rankAfter.rank, rankAfter.xp, Progression.rankXPRequired),
+		unlocks = unlocks, weapons = weapons, challenges = challenges,
+	}
 end
 
 function Progression.awardZombies(profile, rewardId, event, now)

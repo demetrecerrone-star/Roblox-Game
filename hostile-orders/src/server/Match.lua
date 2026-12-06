@@ -22,6 +22,9 @@ local PUBLIC_ZOMBIES_MIN = 2
 local PUBLIC_ZOMBIES_MAX = 4
 local PUBLIC_ZOMBIES_FILL_SECONDS = 12
 local PUBLIC_ZOMBIES_RETRY_SECONDS = 5
+local MATCH_RESULT_LIFETIME = 86400
+local MATCH_RESULT_CHECK_SECONDS = 1
+local MATCH_RESULT_WATCH_SECONDS = 60
 
 local function now()
 	return workspace:GetServerTimeNow()
@@ -49,6 +52,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 	local clientReady = {}
 	local recentActions = {}
 	local waitingForProfile = {}
+	local matchResultsByUser = {}
+	local lastResultShown = {}
 	local publicZombiesQueue = {}
 	local publicZombiesFillAt = 0
 	local publicZombiesRetryAt = 0
@@ -56,6 +61,117 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 	local current
 	local cross
 	local reconnect
+
+	local function sendReceipt(player, result, status)
+		if player.Parent ~= Players then
+			return
+		end
+		local receipt = table.clone(result.receipt or result.summary)
+		receipt.status = status
+		result.status = status
+		if result.finishedClock >= (lastResultShown[player] or 0)
+			and (not entries[player] or (current and current.id == receipt.matchId)) then
+			lastResultShown[player] = result.finishedClock
+			setAttributes(player, {
+				LastMatchId = receipt.matchId,
+				LastMatchXP = receipt.playerXP or 0,
+				LastMatchRewardStatus = if result.receipt and status ~= "unavailable" then "Awarded" else "Unavailable",
+				LastMatchSaveStatus = status,
+			})
+		end
+		lobbyAction:FireClient(player, "MatchReceipt", receipt)
+	end
+
+	local function watchMatchSave(player, result)
+		if result.watcher == player then
+			return
+		end
+		result.watcher = player
+		task.spawn(function()
+			local deadline = math.min(result.expiresAt, now() + MATCH_RESULT_WATCH_SECONDS)
+			while result.watcher == player and player.Parent == Players and now() < deadline do
+				task.wait(MATCH_RESULT_CHECK_SECONDS)
+				if result.watcher ~= player or player.Parent ~= Players then
+					break
+				end
+				local status = Profiles.getMatchRewardStatus(player, result.summary.matchId)
+				if status ~= "pending" then
+					sendReceipt(player, result, status)
+					break
+				end
+			end
+			if result.watcher == player then
+				result.watcher = nil
+			end
+		end)
+	end
+
+	local function deliverMatchResult(player, result)
+		local id = result.summary.matchId
+		local status = Profiles.getMatchRewardStatus(player, id)
+		if status == "unavailable" and Profiles.get(player) then
+			local awarded, receipt = Profiles.awardMatch(player, id, result.awards)
+			if awarded then
+				result.receipt = receipt
+				status = Profiles.getMatchRewardStatus(player, id)
+			end
+		end
+		sendReceipt(player, result, status)
+		if status == "pending" then
+			watchMatchSave(player, result)
+		end
+	end
+
+	local function deliverRecentMatchResults(player, onlyMatchId)
+		local results = matchResultsByUser[player.UserId]
+		if not results then
+			return
+		end
+		if onlyMatchId then
+			local result = results.byId[onlyMatchId]
+			if result then
+				deliverMatchResult(player, result)
+			end
+			return
+		end
+		for _, id in ipairs(results.order) do
+			local result = results.byId[id]
+			if result then
+				deliverMatchResult(player, result)
+			end
+		end
+	end
+
+	local function retainMatchResult(userId, result)
+		local results = matchResultsByUser[userId]
+		if not results then
+			results = { order = {}, byId = {} }
+			matchResultsByUser[userId] = results
+		end
+		-- Only unresolved rewards and the latest completed result need to be
+		-- delivered on reconnect. Durable statistics are already in the profile.
+		for index = #results.order, 1, -1 do
+			local previous = results.order[index]
+			local status = results.byId[previous].status
+			if status == "saved" or status == "session" then
+				results.byId[previous] = nil
+				table.remove(results.order, index)
+			end
+		end
+		local id = result.summary.matchId
+		results.order[#results.order + 1] = id
+		results.byId[id] = result
+		task.delay(MATCH_RESULT_LIFETIME, function()
+			local index = table.find(results.order, id)
+			if index then
+				results.byId[id] = nil
+				table.remove(results.order, index)
+				if #results.order == 0 then
+					matchResultsByUser[userId] = nil
+				end
+			end
+		end)
+	end
 
 	local function queueCounts()
 		for mode, queue in modes do
@@ -302,6 +418,15 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		return current ~= nil and current.phase == "Active" and entries[player] ~= nil
 	end
 
+	local function requestSpawnStream(player, character, position)
+		local generation = spawnGeneration[player]
+		task.spawn(function()
+			if player.Parent == Players and player.Character == character and spawnGeneration[player] == generation then
+				pcall(player.RequestStreamAroundAsync, player, position, 3)
+			end
+		end)
+	end
+
 	local function spawnCharacter(player)
 		local generation = (spawnGeneration[player] or 0) + 1
 		spawnGeneration[player] = generation
@@ -335,15 +460,14 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			local inArena = entry and match and match.mapId
 			local target = if inArena then Maps.GetSpawn(player, activePlayers()) else
 				Campaign.getSpawn(player) or Zombies.getSpawn(player) or Range.getSpawn(player)
+			local foundArenaSpawn = inArena and target ~= nil
 			target = target or Maps.GetLobbySpawn(player)
 			if target then
 				character:PivotTo(target)
-				if inArena and (match.phase == "Loading" or match.phase == "Countdown") then
+				if foundArenaSpawn and (match.phase == "Loading" or match.phase == "Countdown") then
 					character:SetAttribute("LoadGeneration", generation)
 				end
-				task.spawn(function()
-					pcall(player.RequestStreamAroundAsync, player, target.Position, 3)
-				end)
+				requestSpawnStream(player, character, target.Position)
 			end
 			local campaignFaction = player:GetAttribute("CampaignFaction")
 			local faction = if entry then entry.team else campaignFaction or "Rookwell"
@@ -477,6 +601,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			LastAttacker = "",
 			LastMatchXP = 0,
 			LastMatchRewardStatus = "",
+			LastMatchId = "",
+			LastMatchSaveStatus = "",
 		})
 	end
 
@@ -612,6 +738,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		setAttributes(state, {
 			Phase = "Waiting",
 			Mode = "",
+			MatchId = "",
 			Map = "",
 			MapId = "",
 			Remaining = 0,
@@ -675,7 +802,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			state:SetAttribute("Vote" .. index, candidate)
 			state:SetAttribute("VoteCount" .. index, 0)
 		end
-		setAttributes(state, { Mode = mode, Winner = "", Rookwell = 0, Harrow = 0 })
+		setAttributes(state, { MatchId = match.id, Mode = mode, Winner = "", Rookwell = 0, Harrow = 0 })
 		setPhase(match, "MapVote", config.VoteSeconds)
 		local function stillFull()
 			return hasFullRoster(match)
@@ -773,6 +900,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 							if safe then
 								root.AssemblyLinearVelocity = Vector3.zero
 								character:PivotTo(safe)
+								requestSpawnStream(player, character, safe.Position)
 							end
 						end
 					end
@@ -781,22 +909,27 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			end
 		until winner
 
-		setPhase(match, "Results", config.ResultsSeconds)
+		local finishedAt, finishedClock = os.time(), now()
 		state:SetAttribute("Winner", winner)
+		setPhase(match, "Results", config.ResultsSeconds)
 		for _, record in match.roster do
-			local player = record.player
-			if player and player.Parent == Players then
-				local outcome = if winner == "Abandoned" then "abandoned" elseif winner == "Draw" then "draw" elseif winner == record.team then "win" else "loss"
-				local awarded, award = Profiles.awardMatch(player, match.id, {
-					outcome = outcome,
-					kills = record.kills,
-					assists = record.assists,
-					deaths = record.deaths,
-					finishedAt = os.time(),
-					weapons = record.weapons,
-				})
-				player:SetAttribute("LastMatchXP", if awarded then award.playerXP else 0)
-				player:SetAttribute("LastMatchRewardStatus", if awarded then "Awarded" else "Unavailable")
+			local present = record.player and record.player.Parent == Players
+			local reserved = record.disconnectedAt and finishedClock - record.disconnectedAt < config.ReconnectSeconds
+			local outcome = if winner == "Abandoned" or not (present or reserved) then "abandoned"
+				elseif winner == "Draw" then "draw" elseif winner == record.team then "win" else "loss"
+			local summary = {
+				matchId = match.id, outcome = outcome, kills = record.kills, assists = record.assists, deaths = record.deaths,
+			}
+			local awards = table.clone(summary)
+			awards.finishedAt = finishedAt
+			awards.weapons = record.weapons
+			local result = {
+				summary = summary, awards = awards, finishedClock = finishedClock, expiresAt = finishedClock + MATCH_RESULT_LIFETIME,
+			}
+			retainMatchResult(record.userId, result)
+			local player = present and record.player or Players:GetPlayerByUserId(record.userId)
+			if player then
+				deliverMatchResult(player, result)
 			end
 		end
 		waitPhase(match, config.ResultsSeconds)
@@ -907,6 +1040,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		})
 		cross.arrive(player)
 		reconnect.arrive(player)
+		if Profiles.get(player) then
+			deliverRecentMatchResults(player)
+		end
 		if resumeActivity(player) then
 			return
 		end
@@ -915,14 +1051,12 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			local function checkProfile()
 				if Profiles.get(player) then
 					stopWaitingForProfile(player)
+					deliverRecentMatchResults(player)
 					resumeActivity(player)
 				end
 			end
 			waitingForProfile[player] = player:GetAttributeChangedSignal("ProfileStatus"):Connect(checkProfile)
 			checkProfile()
-			task.delay(math.max(config.ReconnectSeconds, ZombieCatalog.ReconnectSeconds), function()
-				stopWaitingForProfile(player)
-			end)
 		end
 	end
 
@@ -949,6 +1083,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		spawnGeneration[player] = nil
 		clientReady[player] = nil
 		recentActions[player] = nil
+		lastResultShown[player] = nil
 	end
 
 	local function startZombies(player, mapId, coOp)
@@ -1052,7 +1187,13 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			return
 		end
 		recentActions[player] = now() + 0.15
-		if action == "Queue" and type(argument) == "string" and modes[argument] and unassigned(player) then
+		if action == "GetMatchReceipt" then
+			if type(argument) == "string" and #argument <= 100 then
+				deliverRecentMatchResults(player, argument)
+			elseif not argument and current and current.phase == "Results" then
+				deliverRecentMatchResults(player, current.id)
+			end
+		elseif action == "Queue" and type(argument) == "string" and modes[argument] and unassigned(player) then
 			queueParty(player, argument)
 		elseif action == "Leave" and unassigned(player) then
 			leaveQueue(player)
@@ -1176,6 +1317,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			Maps.BuildLobby()
 			setAttributes(state, {
 				Phase = "Waiting",
+				MatchId = "",
 				Remaining = 0,
 				Rookwell = 0,
 				Harrow = 0,

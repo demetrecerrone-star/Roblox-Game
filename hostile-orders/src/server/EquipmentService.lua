@@ -8,6 +8,7 @@ local EquipmentService = {}
 
 local COLOR_IMPACT = Color3.fromRGB(235, 171, 84)
 local COLOR_TACTICAL = Color3.fromRGB(155, 190, 198)
+local DECOY_DURATION = 6
 
 local function effectPart(parent, name, position, size, color)
 	local part = Instance.new("Part")
@@ -33,7 +34,7 @@ local function effectOrb(parent, position, color, size, lifetime, transparency)
 	return orb
 end
 
-local function equipmentProp(parent, id, position)
+local function equipmentProp(parent, id, position, decoyReports)
 	local model = WeaponPresentation.BuildEquipment(id)
 	if not model then
 		return nil
@@ -45,6 +46,11 @@ local function equipmentProp(parent, id, position)
 	end
 	model:ScaleTo(2.4)
 	model:PivotTo(CFrame.new(position))
+	if decoyReports then
+		model.Name = "MatchDecoy"
+		model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+		model:SetAttribute("DecoyReportPulse", 0)
+	end
 	model.Parent = parent
 	return model
 end
@@ -310,12 +316,17 @@ function EquipmentService.Create(context, damage, getActor)
 				remember(smokeSource, actor, true)
 				Debris:AddItem(smokeSource, 7)
 			elseif id == "equipment.decoy" then
-				local source = equipmentProp(folder, id, position)
+				local source = equipmentProp(folder, id, position, true)
 				remember(source, actor, true)
-				Debris:AddItem(source, 6)
+				Debris:AddItem(source, DECOY_DURATION)
+				local ends = now + DECOY_DURATION
 				task.spawn(function()
 					local duration = 0.36
-					while source.Parent do
+					local reports = 0
+					while source.Parent and context.IsActive(actor.player) and Workspace:GetServerTimeNow() < ends do
+						reports += 1
+						source:SetAttribute("DecoyReportAt", Workspace:GetServerTimeNow())
+						source:SetAttribute("DecoyReportPulse", reports)
 						local center = position + Vector3.yAxis * 0.75
 						local streak = effectPart(folder, "DecoyTrace", center + look * 2.5, Vector3.new(0.045, 0.045, 5),
 							Color3.fromRGB(241, 195, 126))

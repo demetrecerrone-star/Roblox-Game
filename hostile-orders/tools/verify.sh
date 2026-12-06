@@ -9,7 +9,7 @@ for test_file in tests/*.luau; do
   luau "$test_file"
 done
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
-for suite in audio_client campaign_cast campaign_geometry campaign_runtime character_motion client_ui combat controller_feedback infected_motion map_geometry operators range_runtime weapon_actions weapon_presentations zombies_cross zombies_geometry zombies_reconnect zombies_runtime; do
+for suite in audio_client campaign_cast campaign_dialogue campaign_geometry campaign_runtime character_motion client_ui combat controller_feedback equipment infected_motion map_geometry map_spawn_safety operators range_runtime weapon_actions weapon_presentations zombies_cross zombies_geometry zombies_reconnect zombies_runtime; do
   lune run "tests/roblox_offline/$suite.luau"
 done
 rojo build default.project.json -o "$output"
@@ -23,7 +23,7 @@ items = {(item.get("class"), item.findtext('./Properties/string[@name="Name"]'))
 assert ("Script", "Foundation") in items
 assert {
     ("LocalScript", name)
-    for name in ("ArenaReady", "Camera", "CharacterMotion", "ControllerFeedback", "GameAudio", "MatchHud",
+    for name in ("ArenaReady", "Camera", "CampaignDialogue", "CharacterMotion", "ControllerFeedback", "GameAudio", "MatchHud",
                  "WeaponView", "ZombiesMotion")
 } <= items
 assert {
@@ -33,8 +33,8 @@ assert {
                  "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "CampaignLayouts",
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "SettingsRules", "CamouflageCatalog",
                  "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
-                 "WeaponActions", "RangePanel", "ResponsiveLayout", "ZombiesCrossRules", "ZombiesCrossService",
-                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService")
+                 "WeaponActions", "RangePanel", "ResponsiveLayout", "MatchResults", "ZombiesCrossRules", "ZombiesCrossService",
+                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog")
 } <= items
 print("Place XML contains the expected scripts and modules.")
 PY

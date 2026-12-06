@@ -42,6 +42,7 @@ local function destroyDrive(state)
 	if state.drive then
 		state.drive:Destroy()
 		state.drive = nil
+		state.driveVelocity = nil
 	end
 end
 
@@ -56,6 +57,7 @@ local function drive(state, velocity)
 	actuator.VectorVelocity = velocity
 	actuator.Parent = state.root
 	state.drive = actuator
+	state.driveVelocity = velocity
 end
 
 local function setState(state, movement, now)
@@ -117,10 +119,15 @@ local function updateState(state, now)
 			speed = 11
 		end
 	end
-	if now < (state.character:GetAttribute("StunnedUntil") or 0) then
-		speed *= 0.8
+	local stunScale = if now < (state.character:GetAttribute("StunnedUntil") or 0) then 0.8 else 1
+	if state.drive then
+		local velocity = state.driveVelocity
+		local adjusted = Vector3.new(velocity.X * stunScale, velocity.Y, velocity.Z * stunScale)
+		if state.drive.VectorVelocity ~= adjusted then
+			state.drive.VectorVelocity = adjusted
+		end
 	end
-	speed *= state.character:GetAttribute("MobilityScale") or 1
+	speed *= stunScale * (state.character:GetAttribute("MobilityScale") or 1)
 	setState(state, movement, now)
 	state.humanoid.WalkSpeed = speed
 	state.humanoid.CameraOffset = Vector3.new(0, offset, 0)
@@ -184,7 +191,7 @@ local function slide(state, now)
 	state.sprint = false
 	state.tactical = false
 	state.traversal = "Slide"
-	state.traversalEnds = now + (state.character:GetAttribute("perk.momentum") and 0.52 or 0.45)
+	state.traversalEnds = now + 0.45 * (state.character:GetAttribute("perk.momentum") and 1.15 or 1)
 	drive(state, horizontal(motion) * 26 - Vector3.yAxis * 3)
 end
 
@@ -225,7 +232,7 @@ local function vault(state, now)
 	state.sprint = false
 	state.tactical = false
 	state.traversal = rise >= 3.5 and "Mantle" or "Vault"
-	state.traversalEnds = now + (state.character:GetAttribute("perk.parkour") and 0.17 or 0.2)
+	state.traversalEnds = now + 0.2 / (state.character:GetAttribute("perk.parkour") and 1.20 or 1)
 	state.character:PivotTo(placement)
 	state.root.AssemblyLinearVelocity = Vector3.zero
 end

@@ -182,6 +182,9 @@ function SideModes.zombiesMenu(context)
 		end
 		return true, string.format("Your party of %d will deploy together.", size)
 	end
+	menuButton(context.panel, "ZombiesLoreArchive", "LORE ARCHIVE", 203, 22, 137, 44, function()
+		context.navigate("ZombiesLoreArchive")
+	end)
 	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 569, 22, 150, 44, function()
 		context.navigate("Party")
 	end)
@@ -616,10 +619,13 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				waiting = false
 			end
 			local objective = player:GetAttribute("ZombiesObjective")
+			local questHint = player:GetAttribute("ZombiesQuestHint")
 			local remaining = player:GetAttribute("ZombiesRemaining") or 0
 			local input = UserInputService.PreferredInput
 			local suffix = input == Enum.PreferredInput.Gamepad and "  •  D-PAD RIGHT" or (input == Enum.PreferredInput.KeyboardAndMouse and "  •  J" or "")
-			notice.Text = objective and objective ~= "" and objective or "Survive the next wave"
+			local generalNotice = objective == nil or objective == "" or objective == "Standard wave" or objective == "Special wave"
+			notice.Text = if generalNotice and type(questHint) == "string" and questHint ~= ""
+				then questHint else (objective and objective ~= "" and objective or "Survive the next wave")
 			notice.TextColor3 = Color.Text
 			if state == "Eliminated" then
 				local target, candidateCount = spectate(false)

@@ -227,10 +227,31 @@ function ProfileService.awardMatch(player, matchId, awards)
 	end
 	local ok, result = Progression.awardMatch(profile, matchId, awards, os.time())
 	if ok then
-		markChanged(player, sessions[player])
+		local session = sessions[player]
+		markChanged(player, session)
+		local revisions = session.matchRewardRevisions or {}
+		session.matchRewardRevisions = revisions
+		for id, revision in pairs(revisions) do
+			if revision <= session.savedRevision or not profile.matchReceipts[id] then
+				revisions[id] = nil
+			end
+		end
+		revisions[matchId] = session.revision
 		task.defer(ProfileService.save, player)
 	end
 	return ok, result
+end
+
+function ProfileService.getMatchRewardStatus(player, matchId)
+	local profile = ProfileService.get(player)
+	if not profile or not profile.matchReceipts[matchId] then
+		return "unavailable"
+	elseif not store then
+		return "session"
+	end
+	local session = sessions[player]
+	local revision = session.matchRewardRevisions and session.matchRewardRevisions[matchId]
+	return if revision and revision > session.savedRevision then "pending" else "saved"
 end
 
 function ProfileService.awardZombies(player, rewardId, event)

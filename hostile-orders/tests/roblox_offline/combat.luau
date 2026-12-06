@@ -47,8 +47,12 @@ local function advance(duration)
 	end
 	heartbeat:Fire(duration)
 end
+local lastMovementDrive
 local function object(kind)
 	local value = { Name = kind, Destroying = events() }
+	if kind == 'LinearVelocity' then
+		lastMovementDrive = value
+	end
 	function value:Destroy()
 		self.Destroying:Fire()
 		self.Parent = nil
@@ -470,7 +474,14 @@ move('Sprint', true)
 assert(state() == 'Sprint' and humanoid.WalkSpeed == 24)
 move('Slide')
 assert(state() == 'Slide')
-advance(0.55)
+local slideVelocity = lastMovementDrive.VectorVelocity
+attacker.Character:SetAttribute('StunnedUntil', seconds + 0.20)
+advance(0.07)
+assert(state() == 'Slide' and math.abs(lastMovementDrive.VectorVelocity.Z - slideVelocity.Z * 0.8) < 0.001)
+assert(lastMovementDrive.VectorVelocity.Y == slideVelocity.Y)
+advance(0.14)
+assert(lastMovementDrive.VectorVelocity == slideVelocity)
+advance(0.34)
 assert(state() == 'Crouch' and humanoid.WalkSpeed == 10)
 move('TacticalSprint', true)
 assert(state() == 'TacticalSprint' and humanoid.WalkSpeed == 28)
@@ -486,7 +497,14 @@ move('WallRun', 1)
 assert(state() == 'WallRun' and attacker.Character:GetAttribute('WallRunSide') == 1)
 assert(attacker.Character:GetAttribute('MovementStartAt') == seconds)
 assert(attacker.Character:GetAttribute('MovementFinishAt') > seconds)
-advance(0.7)
+local wallVelocity = lastMovementDrive.VectorVelocity
+attacker.Character:SetAttribute('StunnedUntil', seconds + 0.17)
+advance(0.06)
+assert(state() == 'WallRun' and math.abs(lastMovementDrive.VectorVelocity.Z - wallVelocity.Z * 0.8) < 0.001)
+assert(lastMovementDrive.VectorVelocity.Y == wallVelocity.Y)
+advance(0.13)
+assert(lastMovementDrive.VectorVelocity == wallVelocity)
+advance(0.51)
 assert(state() == 'Sprint' and attacker.Character:GetAttribute('WallRunSide') == 0)
 assert(attacker.Character:GetAttribute('MovementFinishAt') == 0)
 move('WallRun', 1)

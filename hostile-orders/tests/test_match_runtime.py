@@ -8,7 +8,10 @@ class MatchRuntimeTests(unittest.TestCase):
         run_luau_service(
             "Match.lua",
             "match_harness.lua",
-            ("Config.lua", "Arsenal.lua", "MatchRules.lua", "QueueRules.lua", "ZombiesCatalog.lua"),
+            (
+                "Config.lua", "Arsenal.lua", "MatchRules.lua", "QueueRules.lua", "ZombiesCatalog.lua",
+                "Progression.lua", "ChallengeRules.lua",
+            ),
         )
 
 

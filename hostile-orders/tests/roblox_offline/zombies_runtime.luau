@@ -4,6 +4,7 @@ local Arsenal = require("../../src/shared/Arsenal")
 local Catalog = require("../../src/shared/ZombiesCatalog")
 local Rules = require("../../src/shared/ZombiesRules")
 local Session = require("../../src/shared/ZombiesSession")
+local Progression = require("../../src/shared/Progression")
 
 local function signal()
 	local callbacks = {}
@@ -73,7 +74,15 @@ function workspace:Raycast()
 	return nil
 end
 local players = instance("Players")
+players.PlayerRemoving = signal()
+local shared = instance("Folder")
+shared.WaitForChild = function(_, name) return name end
 local rewards = {}
+local profiles = {}
+local function profile(player)
+	profiles[player.UserId] = profiles[player.UserId] or assert(Progression.reconcile(nil))
+	return profiles[player.UserId]
+end
 local token = 0
 local services = {
 	Workspace = workspace,
@@ -84,9 +93,7 @@ local services = {
 		token += 1
 		return "offline-" .. token
 	end },
-	ReplicatedStorage = { WaitForChild = function()
-		return { WaitForChild = function(_, name) return name end }
-	end },
+	ReplicatedStorage = { WaitForChild = function() return shared end },
 }
 local dependencies = {
 	Arsenal = Arsenal, ZombiesCatalog = Catalog, ZombiesRules = Rules, ZombiesSession = Session,
@@ -96,13 +103,15 @@ local dependencies = {
 		Restock = function() return true end,
 	},
 	ProfileService = {
-		get = function(player) return if player.ProfileLoading then nil else {} end,
+		get = function(player) return if player.ProfileLoading then nil else profile(player) end,
 		awardZombies = function(player, id, record)
 			if player.BlockZombiesRewards then
 				return false, "unavailable"
 			end
 			local account = rewards[player.UserId] or {}
 			assert(record.rewardId == id and record.playerId == player.UserId and not account[id])
+			local applied, reason = Progression.awardZombies(profile(player), id, record, record.finishedAt)
+			assert(applied, reason)
 			account[id] = record
 			rewards[player.UserId] = account
 			return true
@@ -113,7 +122,12 @@ local rawLoader
 rawLoader = fixture.serverModuleLoader(workspace, {
 	game = { GetService = function(_, name) return services[name] end },
 	Instance = { new = instance },
-	script = { Parent = { WaitForChild = function(_, name) return name end } },
+	script = { Parent = {
+		WaitForChild = function(_, name) return name end,
+		ProfileService = "ProfileService", CombatService = "CombatService", ZombiesService = "ZombiesService",
+		ZombiesLoreCatalog = "ZombiesLoreCatalog",
+	} },
+	os = { clock = function() return workspace.Now end, time = os.time },
 	require = function(name) return dependencies[name] or rawLoader(name) end,
 	RaycastParams = { new = function() return {} end },
 	Random = { new = function() return { NextNumber = function() return 0.9 end } end },
@@ -563,3 +577,107 @@ assert(service.start(waiting, "silent_ridge"))
 assert(not service.invite(waiting, closer))
 service.stop(waiting)
 print("Zombie squad invites passed explicit consent, starter loadout, account receipts, 90-second reserves, cap races and the round-five cutoff.")
+
+rawLoader("ProfileRuntime.server")
+local profileRequest = assert(shared:FindFirstChild("ProfileRequest"))
+local function read(player, mode)
+	advance(0.3)
+	return profileRequest.OnServerInvoke(player, "getZombiesLore", mode)
+end
+
+local function usePrompt(terrain, name, player, nearby)
+	local station = assert(terrain:FindFirstChild(name))
+	local prompt = assert(station:FindFirstChildOfClass("ProximityPrompt"))
+	if nearby then
+		player.Character.Root.Position = station.Position + roblox.Vector3.new(0, 1, 1)
+	end
+	prompt.Triggered:Fire(player)
+	return prompt
+end
+
+for mapIndex, map in Catalog.Maps do
+	local reader = newPlayer(1500 + mapIndex * 10)
+	local teammate = newPlayer(reader.UserId + 1)
+	local visitor = newPlayer(reader.UserId + 2)
+	assert(service.startParty({ reader, teammate }, map.id, respawn))
+	bind(reader)
+	bind(teammate)
+	local storyArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+	local geometry = assert(storyArena:FindFirstChild("Environment"))
+	local stations = assert(storyArena:FindFirstChild("Stations"))
+	assert(reader:GetAttribute("ZombiesQuestStage") == "Access")
+	local before = assert(read(reader, "field"))
+	assert(before.mode == "field" and before.maps[1].mapId == map.id and #before.maps[1].records == 0)
+	assert(not read(visitor, "field"), "a lobby user cannot read another squad's field records")
+	local locked = assert(read(reader, "archive"))
+	assert(not locked.maps[mapIndex].unlocked and #locked.maps[mapIndex].records == 0 and locked.maps[mapIndex].summary == nil)
+	assert(not read(reader, map.id), "remote must only expose the two permitted scopes")
+	local firstRecordPrompt = usePrompt(stations, map.records[1], reader, true)
+	assert(firstRecordPrompt.Enabled ~= false and reader:GetAttribute("ZombiesRecords") == 0)
+	for round = 1, 3 do
+		assert(service.ready(reader) and service.ready(teammate))
+		advance(0.6)
+		assert(playCurrentWave(storyArena, reader) == Rules.roundPlan(round, 2).total)
+		local teammateCredits = teammate:GetAttribute("ZombiesCredits")
+		local firstZone = round * 2
+		for zone = firstZone, math.min(firstZone + 1, #map.zones) do
+			local gate = assert(geometry:FindFirstChild(map.zones[zone] .. " Gate"))
+			usePrompt(geometry, gate.Name, reader, true)
+			assert(gate.Destroyed, "funded quest route did not open")
+		end
+		assert(teammate:GetAttribute("ZombiesCredits") == teammateCredits, "squad unlocks must charge only the buyer")
+	end
+
+	assert(reader:GetAttribute("ZombiesQuestStage") == "Power")
+	local switch1 = usePrompt(stations, map.powerInteractions[1], reader, true)
+	assert(switch1.Enabled == false and not reader:GetAttribute("ZombiesPowered"))
+	usePrompt(stations, map.powerInteractions[2], teammate, true)
+	advance(0.2)
+	assert(reader:GetAttribute("ZombiesPowered") and reader:GetAttribute("ZombiesQuestStage") == "Records")
+	reader.Character.Root.Position = service.getSpawn(reader).Position
+	usePrompt(stations, map.records[1], reader, false)
+	assert(reader:GetAttribute("ZombiesRecords") == 0, "records still require proximity")
+
+	usePrompt(stations, map.records[3], reader, true)
+	local teammateRead = assert(read(teammate, "field"))
+	assert(#teammateRead.maps[1].records == 1 and teammateRead.maps[1].records[1].title == map.records[3])
+	local record = teammateRead.maps[1].records[1]
+	assert(type(record.source) == "string" and #record.body > 80)
+	assert(teammate:GetAttribute("ZombiesRecords") == 1)
+	usePrompt(stations, map.records[3], teammate, true)
+	assert(teammate:GetAttribute("ZombiesRecords") == 1, "duplicate prompts must not count twice")
+	usePrompt(stations, map.records[1], teammate, true)
+	usePrompt(stations, map.records[2], reader, true)
+	advance(0.2)
+	assert(reader:GetAttribute("ZombiesQuestStage") == "Transmit")
+	assert(#assert(read(reader, "field")).maps[1].records == 3)
+	assert(not assert(read(teammate, "archive")).maps[mapIndex].unlocked,
+		"recovering files alone must not unlock a durable archive")
+	usePrompt(stations, "Evidence Terminal", reader, true)
+	assert(reader:GetAttribute("ZombiesQuestStage") == "Defend")
+	assert(reader:GetAttribute("ZombiesQuestHint"):find("wave 4"))
+
+	teammate.BlockZombiesRewards = true
+	assert(service.ready(reader) and service.ready(teammate))
+	advance(0.6)
+	assert(playCurrentWave(storyArena, reader) == Rules.roundPlan(4, 2).total)
+	advance(2.1)
+	assert(reader:GetAttribute("ZombiesQuestComplete") and reader:GetAttribute("ZombiesQuestStage") == "Complete")
+	local unlocked = assert(read(reader, "archive")).maps[mapIndex]
+	assert(unlocked.unlocked and #unlocked.records == 3 and #unlocked.summary > 50)
+	assert(profile(reader).claimedRewardIds[map.rewardId] == true)
+	assert(not assert(read(teammate, "archive")).maps[mapIndex].unlocked,
+		"one account's archived rewards must not change another account's state")
+	assert(not assert(read(visitor, "archive")).maps[mapIndex].unlocked)
+	teammate.BlockZombiesRewards = false
+	advance(2.1)
+	assert(assert(read(teammate, "archive")).maps[mapIndex].unlocked)
+	assert(rewards[reader.UserId][map.rewardId].zombiesXP == 1000 and rewards[teammate.UserId][map.rewardId].zombiesXP == 1000)
+
+	service.stop(reader)
+	service.stop(teammate)
+	assert(not read(reader, "field"))
+	local returningReader = newPlayer(reader.UserId)
+	assert(assert(read(returningReader, "archive")).maps[mapIndex].unlocked, "the archive must follow the stored account after a session")
+end
+print("All three Zombies quest prompt chains passed stage feedback, shared field reads, normal wave completion, independent saved archives, and reward retry.")

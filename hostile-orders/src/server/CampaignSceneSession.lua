@@ -7,6 +7,7 @@ local packetFields = {
 	"CampaignCameraStartedAt",
 	"CampaignCameraDuration",
 	"CampaignCameraFov",
+	"CampaignDialogueCue",
 }
 
 local function nextRevision(player)
@@ -19,7 +20,7 @@ function Screen.begin(player, root)
 	return session
 end
 
-function Screen.publish(session, first, last, comfort, startedAt, seconds, fov)
+function Screen.publish(session, first, last, comfort, startedAt, seconds, fov, dialogueCue)
 	if session.finished then
 		return false
 	end
@@ -30,6 +31,7 @@ function Screen.publish(session, first, last, comfort, startedAt, seconds, fov)
 	player:SetAttribute(packetFields[4], startedAt)
 	player:SetAttribute(packetFields[5], seconds)
 	player:SetAttribute(packetFields[6], fov)
+	player:SetAttribute(packetFields[7], if dialogueCue then string.format("%s:%.4f:%.3f", dialogueCue, startedAt, seconds) else nil)
 	player:SetAttribute("CampaignCameraActive", true)
 	nextRevision(player)
 	return true

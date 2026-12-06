@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
+local Workspace = game:GetService("Workspace")
 
 local player = Players.LocalPlayer
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
@@ -123,6 +124,51 @@ local function play(key, parent, voices)
 	sound.TimePosition = 0
 	sound:Play()
 	pair.cursor = 3 - index
+end
+
+local decoys = {}
+local function watchDecoy(source)
+	if source.Name ~= "MatchDecoy" or not source:IsA("Model") or decoys[source] then
+		return
+	end
+	local voices = {}
+	local heard = -math.huge
+	local function emit()
+		local emitted = source:GetAttribute("DecoyReportAt")
+		if type(emitted) ~= "number" or emitted <= heard then
+			return
+		end
+		heard = emitted
+		local activity, phase = catalog.activity(player, matchState)
+		local age = Workspace:GetServerTimeNow() - emitted
+		if activity == "Match" and phase == "Active" and age >= -0.10 and age < 0.60 and source.PrimaryPart then
+			play("shot", source.PrimaryPart, voices)
+		end
+	end
+	decoys[source] = source:GetAttributeChangedSignal("DecoyReportAt"):Connect(emit)
+	emit()
+end
+
+local function watchEquipment(folder)
+	if folder.Name ~= "HostileOrdersEquipment" or not folder:IsA("Folder") then
+		return
+	end
+	folder.ChildAdded:Connect(watchDecoy)
+	folder.ChildRemoved:Connect(function(source)
+		if decoys[source] then
+			decoys[source]:Disconnect()
+			decoys[source] = nil
+		end
+	end)
+	for _, source in folder:GetChildren() do
+		watchDecoy(source)
+	end
+end
+
+Workspace.ChildAdded:Connect(watchEquipment)
+local equipment = Workspace:FindFirstChild("HostileOrdersEquipment")
+if equipment then
+	watchEquipment(equipment)
 end
 
 local function watchPlayer(source)
