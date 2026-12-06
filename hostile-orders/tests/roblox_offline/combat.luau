@@ -321,9 +321,10 @@ print('Combat mock passed: loadout, invalid aim, cadence, friendly-fire rules, p
 local zombie = player('Survivor', nil)
 zombie.activity = 'pve'
 zombie.mode = 'Zombies'
-testLoadouts[zombie] = { primaryId = 'weapon.pistol.01' }
+testLoadouts[zombie] = { primaryId = 'weapon.pistol.01', id = 'class.assault' }
 players.PlayerAdded:Fire(zombie)
 assert(zombie.Character:GetAttribute('SecondaryAvailable') == false)
+assert(zombie.Character:GetAttribute('DeployedClassId') == nil)
 assert(combat.GetEquippedSlot(zombie) == 1)
 workspaceMock.hit = nil
 fire(zombie)
@@ -351,8 +352,9 @@ print('Zombies combat mock passed: starter slot, purchase capacity, ammo carryov
 
 local tester = player('RangeTester', nil)
 tester.activity = 'range'
-testLoadouts[tester] = { primaryId = 'weapon.ar.01', perkIds = { 'perk.fleetfoot' } }
+testLoadouts[tester] = { id = 'class.assault', primaryId = 'weapon.ar.01', perkIds = { 'perk.fleetfoot' } }
 players.PlayerAdded:Fire(tester)
+assert(tester.Character:GetAttribute('DeployedClassId') == 'class.assault')
 local reserveAtStart = tester.Character:GetAttribute('Reserve')
 workspaceMock.hit = nil
 for _ = 1, 30 do
@@ -404,8 +406,10 @@ fire(tester)
 local exactCharacter = tester.Character
 assert(exactCharacter:GetAttribute('perk.fleetfoot') == true)
 testLoadouts[tester].perkIds = { 'perk.rapid-load' }
+testLoadouts[tester].id = 'class.custom.1'
 assert(combat.RefreshRangeLoadout(tester) and tester.Character == exactCharacter)
 assert(exactCharacter:GetAttribute('perk.fleetfoot') == nil and exactCharacter:GetAttribute('perk.rapid-load') == true)
+assert(exactCharacter:GetAttribute('DeployedClassId') == 'class.custom.1')
 assert(combat.GetEquippedSlot(tester) == 1 and ammo(tester) == 29)
 remote.OnServerEvent:Fire(tester, 'Reload')
 local rapidReloadEnds = exactCharacter:GetAttribute('ReloadFinishAt')
@@ -444,6 +448,22 @@ advance(burstInterval + 0.001)
 assert(rangeStats[tester].shots == burstStart + 3 and ammo(tester) == exactCharacter:GetAttribute('Magazine') - 3)
 assert(rangeStats[tester].hits == 1 and used == usedBefore)
 print('Firing Range passed: unlimited reserve, unchanged cadence, per-bullet accuracy, isolated progression, and instant perk/loadout refresh')
+
+local deployment = player('DeploymentTester', 'Harrow')
+testLoadouts[deployment] = arsenal.getPreset('class.assault')
+players.PlayerAdded:Fire(deployment)
+local previousKit = deployment.Character
+assert(previousKit:GetAttribute('DeployedClassId') == 'class.assault')
+deployment:SetAttribute('ClassId', 'class.recon')
+local recon = arsenal.getPreset('class.recon')
+testLoadouts[deployment] = recon
+assert(not combat.RefreshRangeLoadout(deployment))
+assert(previousKit:GetAttribute('DeployedClassId') == 'class.assault' and previousKit:GetAttribute('WeaponId') == 'weapon.ar.01')
+deployment.Character = model('DeploymentRespawn')
+deployment.CharacterAdded:Fire(deployment.Character)
+assert(deployment.Character:GetAttribute('DeployedClassId') == recon.id)
+assert(deployment.Character:GetAttribute('WeaponId') == recon.primaryId)
+print('Class deployment passed: queued choice stays separate from the equipped kit until a new character spawns')
 
 services.CollectionService = { HasTag = function() return false end }
 local movementLoad = luau.load(fs.readFile(base .. 'server/MovementService.lua'))

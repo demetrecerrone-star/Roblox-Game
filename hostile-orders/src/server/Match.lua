@@ -18,6 +18,7 @@ local ZombiesReconnect = require(script.Parent:WaitForChild("ZombiesReconnectSer
 local ZombieCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 
 local Match = {}
+local STARTER_CLASS_ID = "class.assault"
 local PUBLIC_ZOMBIES_MIN = 2
 local PUBLIC_ZOMBIES_MAX = 4
 local PUBLIC_ZOMBIES_FILL_SECONDS = 12
@@ -590,8 +591,15 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		player:SetAttribute("InRange", false)
 		player.Team = teams[record.team]
 		player.Neutral = false
+		local notice = ""
+		if not Profiles.getLoadout(player, record.classId, modeId(player)) then
+			record.classId = STARTER_CLASS_ID
+			notice = "That class is unavailable for this match. Assault is selected."
+		end
 		setAttributes(player, {
 			InMatch = true,
+			ClassId = record.classId,
+			ClassSelectionNotice = notice,
 			Kills = record.kills,
 			Deaths = record.deaths,
 			Assists = record.assists,
@@ -612,6 +620,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			player = player,
 			team = team,
 			queuedAt = queuedAt,
+			classId = player:GetAttribute("ClassId") or STARTER_CLASS_ID,
 			kills = 0,
 			deaths = 0,
 			assists = 0,
@@ -1033,7 +1042,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			ZombiesQueueCount = 0,
 			ZombiesQueueStartsAt = 0,
 			ZombiesQueueNotice = "",
-			ClassId = "class.assault",
+			ClassId = STARTER_CLASS_ID,
+			ClassSelectionNotice = "",
+			ClassSelectionRevision = 0,
 			Kills = 0,
 			Deaths = 0,
 			Assists = 0,
@@ -1182,6 +1193,27 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		spawnCharacter(player)
 	end
 
+	local function selectClass(player, classId)
+		local notice = ""
+		if Zombies.isActive(player) or Campaign.isActive(player) then
+			notice = "Choose a class in the lobby, Team Deathmatch, or the firing range."
+		elseif type(classId) ~= "string" or not Profiles.getLoadout(player, classId, modeId(player)) then
+			notice = "Choose an unlocked class for this playlist."
+		else
+			player:SetAttribute("ClassId", classId)
+			local record = entries[player]
+			if record then
+				record.classId = classId
+			elseif Range.isAssigned(player) then
+				Range.setLoadout(player, nil)
+				player:SetAttribute("RangeNotice", "")
+				if refreshRangeLoadout then refreshRangeLoadout(player) end
+			end
+		end
+		player:SetAttribute("ClassSelectionNotice", notice)
+		player:SetAttribute("ClassSelectionRevision", (player:GetAttribute("ClassSelectionRevision") or 0) + 1)
+	end
+
 	local function onLobbyAction(player, action, argument, secondary)
 		if type(action) ~= "string" or (recentActions[player] or 0) > now() then
 			return
@@ -1211,13 +1243,8 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			entries[player].vote = argument
 			player:SetAttribute("VoteMap", argument)
 			updateVotes(current)
-		elseif action == "Class" and type(argument) == "string" and Profiles.getLoadout(player, argument, modeId(player)) then
-			player:SetAttribute("ClassId", argument)
-			if Range.isAssigned(player) then
-				Range.setLoadout(player, nil)
-				player:SetAttribute("RangeNotice", "")
-				if refreshRangeLoadout then refreshRangeLoadout(player) end
-			end
+		elseif action == "Class" then
+			selectClass(player, argument)
 		elseif action == "Range" and (unassigned(player) or Range.isAssigned(player)) then
 			startRange(player, argument)
 		elseif action == "RangeConfigure" and Range.isAssigned(player) then
@@ -1307,11 +1334,11 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		OnRangeShot = Range.recordShot,
 		GetLoadout = function(player)
 			if Campaign.isActive(player) then
-				return Arsenal.getPreset("class.assault")
+				return Arsenal.getPreset(STARTER_CLASS_ID)
 			end
 			return Range.getLoadout(player) or Zombies.getLoadout(player)
 				or Profiles.getLoadout(player, player:GetAttribute("ClassId"), modeId(player))
-				or Arsenal.getPreset("class.assault")
+				or Arsenal.getPreset(STARTER_CLASS_ID)
 		end,
 		Start = function()
 			Maps.BuildLobby()

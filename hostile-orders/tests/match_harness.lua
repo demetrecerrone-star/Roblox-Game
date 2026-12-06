@@ -275,7 +275,22 @@ local function newRuntime()
 	local profiles = {
 		get = getProfile,
 		getOperator = function() return nil end,
-		getLoadout = function(_, classId) return Arsenal.getPreset(classId) end,
+		getLoadout = function(player, classId, mode)
+			local preset = Arsenal.getPreset(classId)
+			if preset then
+				return preset
+			end
+			local slot = type(classId) == "string" and string.match(classId, "^class%.custom%.([1-5])$")
+			local profile = slot and getProfile(player)
+			if profile and profile.unlockedIds["feature.custom-classes"] then
+				local loadout = Progression.validateLoadout(profile, profile.customLoadouts[slot] or Arsenal.Presets[1], mode)
+				if loadout then
+					loadout.id = classId
+					return loadout
+				end
+			end
+			return nil
+		end,
 		validatePracticeLoadout = function(_, supplied)
 			if supplied == "valid-practice-draft" then return Arsenal.Presets[3] end
 			return nil, "Invalid practice draft."
@@ -419,6 +434,7 @@ local function newRuntime()
 
 	local fixture = {
 		state = state, runtime = runtime, players = players, awards = awards, zombieStarts = zombieStarts, receipts = receipts,
+		profile = getProfile,
 	}
 	function fixture.saveResult(player, id)
 		saveStates[player.UserId][id] = "saved"
@@ -454,6 +470,7 @@ local function newRuntime()
 				root.Position = target.Position
 			end
 			player.Character = character
+			player.spawnClass = runtime.GetLoadout(player).id
 			table.insert(player.spawns, time)
 		end
 		function player:RequestStreamAroundAsync(position)
@@ -552,12 +569,24 @@ scenario.action(roster[10], "Ready", roster[10].Character:GetAttribute("LoadGene
 scenario.await("Active", 12)
 
 local returningTeam = roster[3].Team
+local returningProfile = scenario.profile(roster[3])
+returningProfile.unlockedIds["feature.custom-classes"] = true
+returningProfile.customLoadouts["1"] = table.clone(Arsenal.Presets[2])
+scenario.action(roster[3], "Class", "class.custom.1")
+assert(roster[3]:GetAttribute("ClassId") == "class.custom.1" and roster[3].spawnClass == "class.assault")
 scenario.remove(roster[3])
 roster[3] = scenario.add(3, "Loading")
 assert(not scenario.runtime.IsActive(roster[3]), "unloaded player skipped reconnect profile check")
 roster[3]:SetAttribute("ProfileStatus", "Ready")
 scenario.wait(0.05)
 assert(scenario.runtime.IsActive(roster[3]) and roster[3].Team == returningTeam, "reserved reconnect did not restore team")
+assert(roster[3]:GetAttribute("ClassId") == "class.custom.1" and roster[3].spawnClass == "class.custom.1", "reconnect lost the queued class")
+returningProfile.unlockedIds["feature.custom-classes"] = nil
+scenario.remove(roster[3])
+roster[3] = scenario.add(3)
+assert(scenario.runtime.IsActive(roster[3]) and roster[3].spawnClass == "class.assault")
+assert(roster[3]:GetAttribute("ClassId") == "class.assault" and roster[3]:GetAttribute("ClassSelectionNotice") ~= "",
+	"reconnect did not revalidate the retained class")
 
 local backfilledTeam = roster[8].Team
 scenario.remove(roster[8])
@@ -574,12 +603,28 @@ assert(scenario.state:GetAttribute("QueueStandard") == 0)
 
 local attacker, victim = roster[1], roster[6]
 local beforeDeath = #victim.spawns
+local inLife = victim.Character
+assert(victim:GetAttribute("ClassSelectionRevision") == 0)
+scenario.action(victim, "Class", "class.custom.5")
+local invalidClassNotice = victim:GetAttribute("ClassSelectionNotice")
+assert(victim:GetAttribute("ClassId") == "class.assault" and invalidClassNotice ~= "")
+assert(victim:GetAttribute("ClassSelectionRevision") == 1)
+scenario.wait(0.16)
+scenario.action(victim, "Class", "class.custom.5")
+assert(victim:GetAttribute("ClassSelectionNotice") == invalidClassNotice and victim:GetAttribute("ClassSelectionRevision") == 2)
+scenario.wait(0.16)
+scenario.action(victim, "Class", "class.recon")
+assert(victim:GetAttribute("ClassId") == "class.recon" and victim:GetAttribute("ClassSelectionNotice") == "")
+assert(victim:GetAttribute("ClassSelectionRevision") == 3)
+assert(victim.Character == inLife and victim.spawnClass == "class.assault" and #victim.spawns == beforeDeath,
+	"class selection replaced the deployed kit mid-life")
 scenario.die(victim)
 assert(victim:GetAttribute("RespawnAt") > 0 and victim:GetAttribute("Deaths") == 1, "active death did not schedule respawn")
 scenario.wait(2.9)
 assert(#victim.spawns == beforeDeath, "respawn happened before three seconds")
 scenario.wait(0.15)
 assert(#victim.spawns == beforeDeath + 1 and victim.Character.humanoid.Health == 100, "respawn did not restore Standard health")
+assert(victim.spawnClass == "class.recon", "queued class was not applied to the respawn")
 local streamRequestsBeforeRecovery = #victim.streamRequests
 victim.Character.root.Position = { inArena = false }
 victim.Character.root.AssemblyLinearVelocity = { falling = true }
@@ -701,6 +746,16 @@ hardcore.acknowledge()
 hardcore.await("Active", 10)
 local checkedPlayer = hardcore.players[1]
 assert(checkedPlayer.Character.humanoid.Health == 30 and hardcore.runtime.GetMode(checkedPlayer) == "Hardcore")
+local hardcoreProfile = hardcore.profile(checkedPlayer)
+hardcoreProfile.unlockedIds["feature.custom-classes"] = true
+hardcoreProfile.unlockedIds["equipment.stim"] = true
+local stimClass = table.clone(Arsenal.Presets[1])
+stimClass.tacticalId = "equipment.stim"
+hardcoreProfile.customLoadouts["1"] = stimClass
+hardcore.action(checkedPlayer, "Class", "class.custom.1")
+assert(checkedPlayer:GetAttribute("ClassId") == "class.custom.1")
+assert(hardcore.runtime.GetLoadout(checkedPlayer).tacticalId == "equipment.flashbang",
+	"queued class bypassed Hardcore tactical validation")
 local teammate
 for _, candidate in ipairs(hardcore.players) do
 	if candidate ~= checkedPlayer and candidate.Team == checkedPlayer.Team then
@@ -749,6 +804,7 @@ assert(player:GetAttribute("ClassId") == "class.assault", "practice draft change
 side.wait(0.2)
 side.action(player, "Class", Arsenal.Presets[2].id)
 assert(side.runtime.GetLoadout(player) == Arsenal.Presets[2] and #player.spawns == rangeSpawns and player.rangeRefreshes == 2)
+assert(player:GetAttribute("ClassId") == Arsenal.Presets[2].id and player:GetAttribute("ClassSelectionNotice") == "")
 side.wait(0.2)
 side.action(player, "ExitRange")
 assert(not player:GetAttribute("InRange") and not player.Character.root.Position.range)
@@ -758,6 +814,9 @@ assert(side.runtime.GetMode(player) == "Campaign" and player.Character.root.Posi
 side.wait(0.2)
 side.action(player, "ZombiesStart", "quarantine_zero")
 assert(side.runtime.GetMode(player) == "Campaign", "Zombies replaced an active Campaign")
+side.wait(0.16)
+side.action(player, "Class", Arsenal.Presets[1].id)
+assert(player:GetAttribute("ClassId") == Arsenal.Presets[2].id and player:GetAttribute("ClassSelectionNotice") ~= "")
 side.die(player)
 side.wait(3.05)
 assert(player.campaignRetries == 1 and player.Character.root.Position.campaign, "Campaign death did not restore checkpoint")
@@ -766,6 +825,9 @@ assert(side.runtime.GetMode(player) == "Standard" and not player.Character.root.
 side.wait(0.2)
 side.action(player, "ZombiesStart", "quarantine_zero")
 assert(side.runtime.GetMode(player) == "Zombies" and player.Character.root.Position.zombies)
+side.wait(0.16)
+side.action(player, "Class", Arsenal.Presets[1].id)
+assert(player:GetAttribute("ClassId") == Arsenal.Presets[2].id and player:GetAttribute("ClassSelectionNotice") ~= "")
 local zombieSpawnCount = #player.spawns
 side.die(player)
 side.wait(3.05)

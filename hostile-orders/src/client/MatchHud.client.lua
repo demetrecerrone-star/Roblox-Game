@@ -9,6 +9,7 @@ local MatchResults = require(script.Parent.MatchResults)
 local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
+local DeploymentClasses = require(script.Parent.DeploymentClasses)
 local SideModes = require(script.Parent.SideModes)
 local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
 local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
@@ -195,6 +196,7 @@ local characterDeathAt
 local render
 local loadoutEditor
 local closeTouchEditor
+local deploymentBack
 
 local function inMatch()
 	return player:GetAttribute("InMatch") == true
@@ -346,6 +348,11 @@ local function navigate(name)
 	end
 	overlay = name
 	render()
+end
+
+local function openDeployment(fromPause)
+	deploymentBack = if fromPause then "Pause" else nil
+	navigate("Deployment")
 end
 
 local function header(title, detail, backAction)
@@ -680,7 +687,11 @@ local function buildPause()
 	end)
 	if not activity then
 		menuButton("ChangeClass", "CHANGE CLASS", 24, 197, 332, 56, function()
-			navigate("Loadouts")
+			if practicing then
+				navigate("Loadouts")
+			else
+				openDeployment(true)
+			end
 		end)
 	elseif activity == "Zombies" then
 		menuButton("ZombiesFieldRecords", "FIELD RECORDS", 374, 197, 332, 56, function()
@@ -708,6 +719,21 @@ local function buildPause()
 	if practicing then
 		updatePanel = RangePanel.mount(panelBody, player, lobby)
 	end
+end
+
+local function buildDeployment()
+	header("CHANGE CLASS", "Choose your loadout for the next spawn.", function()
+		navigate(deploymentBack)
+	end)
+	preferredButton = panelBody:FindFirstChild("Back")
+	loadoutEditor = DeploymentClasses.open({
+		parent = panelBody, player = player, shared = shared, arsenal = Arsenal, lobby = lobby,
+		focus = function(target)
+			preferredButton = target
+			focusMenu()
+		end,
+	})
+	updatePanel = loadoutEditor.refresh
 end
 
 local function buildSettings()
@@ -877,7 +903,9 @@ local function panelAction(action)
 			return true
 		end
 		if overlay then
-			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
+			if overlay == "Deployment" then
+				navigate(deploymentBack)
+			elseif overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
 			elseif overlay == "ZombiesInvitePanel" or overlay == "ZombiesFieldRecords" then
 				navigate("Pause")
@@ -900,6 +928,14 @@ local function panelAction(action)
 	if activity and (action == "Primary" or action == "Secondary") then
 		local handler = action == "Primary" and sidePrimary or sideSecondary
 		return renderedPage == nil and handler()
+	end
+	if action == "Secondary" and renderedPage == nil and inMatch() and state:GetAttribute("Phase") == "Active" then
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if (humanoid and humanoid.Health <= 0) or (not humanoid and (player:GetAttribute("RespawnAt") or 0) > 0) then
+			openDeployment(false)
+			return true
+		end
 	end
 	if inRange() or activity then
 		if action == "Pause" and not SideModes.interlude(player, activity) then
@@ -937,6 +973,13 @@ end)
 pauseButton.Selectable = false
 pauseButton.TextSize = 12
 
+local respawnClass = Presentation.button(respawn, "RespawnClass", "CHANGE CLASS", UDim2.new(0.5, 0, 1, -24), UDim2.new(0.76, 0, 0, 37), function()
+	panelAction("Secondary")
+end)
+respawnClass.AnchorPoint = Vector2.new(0.5, 0.5)
+respawnClass.Selectable = false
+respawnClass.TextSize = 13
+
 local builders = {
 	Title = buildTitle,
 	Lobby = buildLobby,
@@ -947,6 +990,7 @@ local builders = {
 	Results = buildResults,
 	Scoreboard = buildScoreboard,
 	Pause = buildPause,
+	Deployment = buildDeployment,
 	Settings = buildSettings,
 	Modes = buildModes,
 	ZombiesMenu = buildZombies,
@@ -1131,7 +1175,11 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	mapPanel.Position, mapPanel.Size = UDim2.fromOffset(layout.pad, 8), UDim2.fromOffset(layout.mapSize, layout.mapSize)
 	health.Position, health.Size = UDim2.fromOffset(layout.healthX, layout.healthY), UDim2.fromOffset(layout.healthWidth, 49)
 	ammo.Position, ammo.Size = UDim2.fromOffset(layout.ammoX, layout.ammoY), UDim2.fromOffset(layout.ammoWidth, 49)
-	respawn.Size = UDim2.fromOffset(math.max(1, math.min(308, viewport.X - 22)), 82)
+	respawnClass.Visible = showCombatHud and joined and phase == "Active" and not alive and not activity
+	local preferredInput = UserInputService.PreferredInput
+	respawnClass.Text = if preferredInput == Enum.PreferredInput.Gamepad then "D-PAD LEFT  CHANGE CLASS"
+		elseif preferredInput == Enum.PreferredInput.KeyboardAndMouse then "K  CHANGE CLASS" else "CHANGE CLASS"
+	respawn.Size = UDim2.fromOffset(math.max(1, math.min(308, viewport.X - 22)), respawnClass.Visible and 124 or 82)
 	matchNotice.Position, matchNotice.Size = UDim2.fromOffset(layout.noticeX, activity and 155 or 61), UDim2.fromOffset(layout.noticeWidth, 22)
 	matchNotice.Visible = matchNotice.Text ~= ""
 	reticle.Visible = showCombatHud and alive and not hardcore and not character:GetAttribute("Aiming")

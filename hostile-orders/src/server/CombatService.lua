@@ -361,6 +361,7 @@ function CombatService.Start(context)
 		end
 		if rangePlayer(player) then
 			applyLoadoutPerks(actor, loadout.perkIds)
+			actor.character:SetAttribute("DeployedClassId", loadout.id)
 		end
 		actor.character:SetAttribute("SecondaryAvailable", actor.slots[2] ~= false)
 		if not actor.slots[selectedSlot] then
@@ -593,6 +594,9 @@ function CombatService.Start(context)
 			applyLoadoutPerks(actor, loadout.perkIds)
 			setReload(actor, false)
 			equip(actor, 1)
+			if not isPvE then
+				character:SetAttribute("DeployedClassId", loadout.id)
+			end
 
 			local lastHealth = humanoid.Health
 			humanoid.HealthChanged:Connect(function(newHealth)

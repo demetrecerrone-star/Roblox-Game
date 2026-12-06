@@ -284,7 +284,7 @@ for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
-	"MatchResults", "TouchHudEditor",
+	"MatchResults", "TouchHudEditor", "DeploymentClasses",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -308,7 +308,8 @@ local function runModule(descriptor)
 		require = runModule,
 		task = workspaceTask,
 		script = descriptor,
-		os = if descriptor.Name == "Controls" then setmetatable({ clock = function() return time end }, { __index = os }) else os,
+		os = if descriptor.Name == "Controls" or descriptor.Name == "DeploymentClasses"
+			then setmetatable({ clock = function() return time end }, { __index = os }) else os,
 	}, {
 		__index = function(_, key)
 			return roblox[key] or getfenv()[key]
@@ -688,6 +689,82 @@ service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
 service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
 frame()
 assert(find("TouchActions").Visible and find("TouchFIRE").Text == "FIRE")
+do
+	local roster = runModule(shared.Arsenal)
+	local assault, nextClass = roster.Presets[1], roster.Presets[2]
+	local olderClass = table.clone(assault)
+	olderClass.displayName = nil
+	local priorCustomSlot = profile.State.customLoadouts["5"]
+	profile.State.customLoadouts["5"] = olderClass
+	player:SetAttribute("ClassId", assault.id)
+	player:SetAttribute("ClassSelectionRevision", 0)
+	player.Character:SetAttribute("DeployedClassId", assault.id)
+	click("Pause")
+	click("ChangeClass")
+	auditMenu("Deployment class picker")
+	assert(find("DeployedClass").Text:find(assault.displayName, 1, true))
+	assert(find("DeployPreset2").Text:find(roster.getWeapon(nextClass.primaryId).displayName, 1, true))
+	assert(find("DeployCustom5").Selectable and find("DeployCustom5").Text:find("Custom 5", 1, true),
+		"Older custom classes without a saved name still need a usable selection.")
+	local previousKit = player.Character:GetAttribute("WeaponId")
+	click("DeployPreset2")
+	action("Class", nextClass.id)
+	frame()
+	assert(find("NextSpawnClass").Text:find(assault.displayName, 1, true), "A local button press must not claim confirmation.")
+	player:SetAttribute("ClassId", nextClass.id)
+	player:SetAttribute("ClassSelectionRevision", 1)
+	frame()
+	assert(find("NextSpawnClass").Text:find(nextClass.displayName, 1, true))
+	assert(find("DeployedClass").Text:find(assault.displayName, 1, true) and player.Character:GetAttribute("WeaponId") == previousKit)
+	click("DeployPreset3")
+	action("Class", roster.Presets[3].id)
+	player:SetAttribute("ClassSelectionNotice", "This class is unavailable.")
+	player:SetAttribute("ClassSelectionRevision", 2)
+	frame()
+	assert(find("DeploymentStatus").Text:find("This class is unavailable.", 1, true))
+	click("DeployPreset3")
+	assert(find("DeploymentStatus").Text:find("Requesting", 1, true))
+	player:SetAttribute("ClassSelectionRevision", 3)
+	frame()
+	assert(find("DeploymentStatus").Text:find("This class is unavailable.", 1, true), "An identical denial needs a fresh acknowledgement.")
+	player:SetAttribute("ClassSelectionNotice", "")
+	click("DeployPreset3")
+	for _ = 1, 29 do frame() end
+	assert(find("DeploymentStatus").Text:find("try again", 1, true), "A missing reply should leave visible retry feedback.")
+	assert(find("NextSpawnClass").Text:find(nextClass.displayName, 1, true), "An unconfirmed request must not replace the queued class.")
+	profile.State.customLoadouts["5"] = priorCustomSlot
+	click("Back")
+	assert(find("Resume"), "Backing out of class selection from Pause should return to Pause.")
+	click("Resume")
+
+	humanoid.Health = 0
+	player:SetAttribute("RespawnAt", time + 3)
+	frame()
+	assert(find("RespawnClass").Visible, "Touch players need a class shortcut on the redeployment screen.")
+	click("RespawnClass")
+	assert(find("DeploymentClasses") and not find("MatchHud").Visible)
+	input("Back")
+	assert(not find("DeploymentClasses") and find("RespawnClass").Visible)
+
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+	assert(find("RespawnClass").Text:find("D-PAD LEFT", 1, true))
+	input("ActivitySecondary")
+	local picker = assert(find("DeploymentClasses"))
+	assert(service.GuiService.SelectedObject and service.GuiService.SelectedObject:IsDescendantOf(picker),
+		"Using the controller shortcut must focus a class.")
+	humanoid.Health = 100
+	player:SetAttribute("RespawnAt", 0)
+	player.Character:SetAttribute("DeployedClassId", nextClass.id)
+	frame()
+	assert(find("DeployedClass").Text:find(nextClass.displayName, 1, true), "The picker should follow the server's deployed class change.")
+	input("Back")
+	assert(not find("RespawnClass").Visible and not find("DeploymentClasses"))
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+end
 do
 	local safe = find("Screen")
 	local original = safe.AbsoluteSize
