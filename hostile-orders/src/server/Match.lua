@@ -503,6 +503,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			humanoid.MaxHealth = getVitalStats(player)
 			humanoid.Health = humanoid.MaxHealth
 			humanoid.WalkSpeed = config.WalkSpeed
+			if entry then
+				humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			end
 			character:SetAttribute("SpawnProtectedUntil", now() + config.SpawnProtectionSeconds)
 			Zombies.bindCharacter(player, character)
 			setAttributes(player, { RespawnAt = 0, LastAttacker = "" })

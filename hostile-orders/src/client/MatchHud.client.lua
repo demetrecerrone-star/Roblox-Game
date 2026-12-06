@@ -19,6 +19,7 @@ local ZombiesRecords = require(script.Parent.ZombiesRecords)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
 local TeamMinimap = require(script.Parent.TeamMinimap)
+local TeammateMarkers = require(script.Parent.TeammateMarkers)
 local RangePanel = require(script.Parent.RangePanel)
 local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
@@ -96,6 +97,7 @@ hit.TextXAlignment = Enum.TextXAlignment.Center
 hit.Visible = false
 
 local mapPanel, updateMinimap = TeamMinimap.mount(matchHud, player, state)
+local updateTeammateMarkers = TeammateMarkers.mount(playerGui, player, state)
 
 local health = Presentation.frame(matchHud, "Health", UDim2.new(0, 16, 1, -66), UDim2.fromOffset(118, 49), Color.Background, 0.16)
 Presentation.stroke(health)
@@ -409,10 +411,15 @@ local function buildTitle()
 	preferredButton.TextSize = 19
 	local prompt = Presentation.label(menu, "", UDim2.fromOffset(26, 263), UDim2.fromOffset(176, 26), 13, Color.Muted)
 	prompt.TextXAlignment = Enum.TextXAlignment.Center
+	local build = Presentation.label(menu, "", UDim2.fromOffset(26, 294), UDim2.fromOffset(176, 20), 12, Color.Muted, true)
+	build.Name = "TitleBuildVersion"
+	build.TextXAlignment = Enum.TextXAlignment.Center
 	updatePanel = function()
 		accent.Visible = not artwork.IsLoaded
 		fallback.Visible = accent.Visible
 		prompt.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then "Press A to play" else ""
+		local version = state:GetAttribute("PlaceVersion")
+		build.Text = if type(version) == "number" then (if version > 0 then string.format("Build %d", version) else "Local build") else ""
 	end
 end
 
@@ -639,7 +646,7 @@ local function buildPause()
 	local practicing = inRange()
 	local activity = SideModes.active(player)
 	local title = practicing and "FIRING RANGE" or (activity and string.upper(activity) or "MATCH MENU")
-	local detail = practicing and "Practice sessions award no XP." or "The session continues while this menu is open."
+	local detail = practicing and "Movement course behind the firing line  •  No XP" or "The session continues while this menu is open."
 	header(title, detail, function()
 		navigate(nil)
 	end)
@@ -1052,6 +1059,7 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	end
 	aimOverlay.Enabled = showCombatHud
 	if not matchHud.Visible then
+		updateTeammateMarkers(false)
 		updateSideHud(nil)
 		if not joined or phase ~= "Active" then
 			table.clear(recentEliminations)
@@ -1191,6 +1199,8 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	end
 	local flashUntil = character and character:GetAttribute("FlashUntil") or 0
 	flash.Visible = showCombatHud and alive == true and flashUntil > time
+	updateTeammateMarkers(showCombatHud and alive == true and joined and phase == "Active" and not practicing and not activity
+		and not flash.Visible and not GuiService.MenuIsOpen)
 	if flash.Visible then
 		flash.BackgroundColor3 = if playerSettings.get().reduceFlashes then Color3.fromRGB(28, 36, 42) else Color.Text
 	end

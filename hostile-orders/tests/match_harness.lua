@@ -451,6 +451,7 @@ local function newRuntime()
 			return folder()
 		end },
 		Vector3 = { zero = {} },
+		Enum = { HumanoidDisplayDistanceType = { None = "None" } },
 		warn = function() end,
 		task = {
 			spawn = spawn,
@@ -621,6 +622,9 @@ scenario.phase("Loading")
 assert(scenario.state:GetAttribute("ReadyCount") == 9, "wrong-generation client acknowledgement accepted")
 scenario.action(roster[10], "Ready", roster[10].Character:GetAttribute("LoadGeneration"))
 scenario.await("Active", 12)
+for _, member in ipairs(roster) do
+	assert(member.Character.humanoid.DisplayDistanceType == "None", "Team Deathmatch must suppress default avatar name and health displays")
+end
 
 local scoreboard = assert(scenario.state:FindFirstChild("ScoreboardRoster"))
 assert(scoreboard:GetAttribute("MatchId") == scenario.state:GetAttribute("MatchId") and #scoreboard.children == 10)

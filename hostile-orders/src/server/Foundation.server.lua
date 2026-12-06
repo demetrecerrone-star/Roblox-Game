@@ -25,6 +25,7 @@ harrow.TeamColor = BrickColor.new("Earth green")
 harrow.AutoAssignable = false
 
 local state = child("Folder", "MatchState", shared)
+state:SetAttribute("PlaceVersion", game.PlaceVersion)
 local remotes = child("Folder", "Remotes", shared)
 local lobbyAction = child("RemoteEvent", "LobbyAction", remotes)
 local combatRemote = child("RemoteEvent", "CombatAction", remotes)

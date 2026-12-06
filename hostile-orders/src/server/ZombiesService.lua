@@ -110,6 +110,16 @@ local function counts(session)
 	return { roster = roster, alive = alive, ready = ready, yes = yes, no = no, reserves = reserves }
 end
 
+local function reviveTiming(run, playerId)
+	for targetId, hold in run.reviveHolds do
+		local attempt = run.session.revives[targetId]
+		if attempt and (targetId == playerId or attempt.medicId == playerId) then
+			return hold.startedAt, attempt.endsAt, if targetId == playerId then "Receiving" else "Giving"
+		end
+	end
+	return 0, 0, ""
+end
+
 local function reflect(run, player, now, summary)
 	local session = run.session
 	local participant = getPlayerState(run, player)
@@ -120,8 +130,15 @@ local function reflect(run, player, now, summary)
 	attribute(player, "Health", math.ceil(participant.health))
 	attribute(player, "MaxHealth", participant.maxHealth)
 	attribute(player, "State", participant.state)
-	local deadline = if participant.state == "Downed" and session.phase ~= "Ended" then participant.downedUntil else session.phaseEndsAt
+	local bleedout = participant.state == "Downed" and session.phase ~= "Ended" and participant.downedUntil or nil
+	local deadline = bleedout or session.phaseEndsAt
 	attribute(player, "Remaining", if deadline then math.max(0, math.ceil(deadline - now)) else 0)
+	attribute(player, "PhaseEndsAt", session.phaseEndsAt or 0)
+	attribute(player, "BleedoutEndsAt", bleedout or 0)
+	local reviveStartedAt, reviveEndsAt, reviveRole = reviveTiming(run, player.UserId)
+	attribute(player, "ReviveStartedAt", reviveStartedAt)
+	attribute(player, "ReviveEndsAt", reviveEndsAt)
+	attribute(player, "ReviveRole", reviveRole)
 	attribute(player, "Result", session.result or "")
 	attribute(player, "SelfRevives", participant.selfRevives)
 	attribute(player, "Enemies", session.enemyCount + run.extractionEnemies)
@@ -603,11 +620,13 @@ local function holdRevive(run, medic, target)
 	if not medicRoot then
 		return
 	end
-	if Session.beginRevive(run.session, medic.UserId, target.UserId, clock()) then
+	local now = clock()
+	if Session.beginRevive(run.session, medic.UserId, target.UserId, now) then
 		run.reviveHolds[target.UserId] = {
 			medic = medic,
 			medicPosition = medicRoot.Position,
 			targetPosition = targetRoot.Position,
+			startedAt = now,
 		}
 	end
 end
@@ -1220,10 +1239,11 @@ local function detach(run, player)
 	attribute(player, "Active", false)
 	attribute(player, "Coop", false)
 	attribute(player, "LateJoinOpen", false)
-	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice", "QuestStage", "QuestHint" } do
+	for _, name in { "SessionId", "Map", "MapId", "Phase", "State", "Result", "Notice", "Objective", "VoteChoice", "QuestStage", "QuestHint", "ReviveRole" } do
 		attribute(player, name, "")
 	end
-	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound", "OpenSeats" } do
+	for _, name in { "Roster", "Alive", "ReadyCount", "VotesExtract", "VotesStay", "Reserves", "RespawnRound", "OpenSeats",
+		"Remaining", "PhaseEndsAt", "BleedoutEndsAt", "ReviveStartedAt", "ReviveEndsAt" } do
 		attribute(player, name, 0)
 	end
 	attribute(player, "Ready", false)

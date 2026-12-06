@@ -134,7 +134,7 @@ rawLoader = fixture.serverModuleLoader(workspace, {
 	task = { spawn = function(callback) callback() end, delay = function() end },
 })
 
-local damageNext, coopTest
+local damageNext, damageAmount, coopTest
 local productionInfected = rawLoader("ZombiesInfected")
 dependencies.ZombiesInfected = {
 	spawn = productionInfected.spawn,
@@ -144,8 +144,9 @@ dependencies.ZombiesInfected = {
 		end
 		enemy.lastMoveAt = time
 		if damageNext and (damageNext - target).Magnitude < 0.01 then
-			damageNext = nil
-			return 500
+			local hit = damageAmount or 500
+			damageNext, damageAmount = nil, nil
+			return hit
 		end
 		return nil
 	end,
@@ -282,11 +283,14 @@ assert(service.ready(leader))
 advance(0.2)
 assert(leader:GetAttribute("ZombiesReadyCount") == 1)
 assert(leader:GetAttribute("ZombiesPhase") == "Preparation")
+assert(leader:GetAttribute("ZombiesPhaseEndsAt") > workspace.Now and leader:GetAttribute("ZombiesBleedoutEndsAt") == 0)
+assert(leader:GetAttribute("ZombiesPhaseEndsAt") == medic:GetAttribute("ZombiesPhaseEndsAt"))
 for _, player in { medic, lost, returning } do
 	assert(service.ready(player))
 end
 advance(0.6)
 assert(leader:GetAttribute("ZombiesRoster") == 4 and medic:GetAttribute("ZombiesPhase") == "Wave")
+assert(medic:GetAttribute("ZombiesPhaseEndsAt") == 0, "the ready deadline must clear as combat starts")
 
 local firstEnemy = assert(findInfected(firstCoopArena))
 assert(service.canDamageTarget(leader, firstEnemy) and service.canDamageTarget(medic, firstEnemy))
@@ -310,25 +314,47 @@ damageNext = leaderRoot.Position
 advance(0.2)
 advance(0.2)
 assert(leader:GetAttribute("ZombiesState") == "Downed" and not service.isPlaying(leader))
+local bleedout = leader:GetAttribute("ZombiesBleedoutEndsAt")
+assert(bleedout > workspace.Now and bleedout <= workspace.Now + Catalog.BleedoutSeconds)
+assert(leader:GetAttribute("ZombiesPhaseEndsAt") == 0 and medic:GetAttribute("ZombiesBleedoutEndsAt") == 0)
 assert(not service.selfRevive(leader))
 local prompt = assert(leaderRoot:FindFirstChild("ZombiesRevive"))
 prompt.PromptButtonHoldBegan:Fire(outsider)
 advance(4.1)
 assert(leader:GetAttribute("ZombiesState") == "Downed")
+assert(leader:GetAttribute("ZombiesReviveEndsAt") == 0 and outsider:GetAttribute("ZombiesReviveEndsAt") == 0)
 prompt.PromptButtonHoldBegan:Fire(medic)
+advance(0.2)
+assert(leader:GetAttribute("ZombiesReviveRole") == "Receiving" and medic:GetAttribute("ZombiesReviveRole") == "Giving")
+local startedAt = leader:GetAttribute("ZombiesReviveStartedAt")
+local endsAt = leader:GetAttribute("ZombiesReviveEndsAt")
+assert(endsAt - startedAt == Catalog.ReviveSeconds and medic:GetAttribute("ZombiesReviveEndsAt") == endsAt)
+assert(leader:GetAttribute("ZombiesBleedoutEndsAt") == bleedout, "revive must not replace the bleedout deadline")
 medicRoot.Position += roblox.Vector3.new(3, 0, 0)
-advance(4.1)
+advance(0.2)
 assert(leader:GetAttribute("ZombiesState") == "Downed")
+assert(leader:GetAttribute("ZombiesReviveEndsAt") == 0 and medic:GetAttribute("ZombiesReviveRole") == "", "movement must clear the revive")
 medicRoot.Position -= roblox.Vector3.new(3, 0, 0)
 prompt.PromptButtonHoldBegan:Fire(medic)
 advance(1)
 prompt.PromptButtonHoldEnded:Fire(medic)
-advance(4)
+advance(0.2)
 assert(leader:GetAttribute("ZombiesState") == "Downed")
+assert(leader:GetAttribute("ZombiesReviveRole") == "" and medic:GetAttribute("ZombiesReviveEndsAt") == 0, "release must clear the revive")
+prompt.PromptButtonHoldBegan:Fire(medic)
+advance(0.2)
+assert(leader:GetAttribute("ZombiesReviveRole") == "Receiving")
+damageNext, damageAmount = medicRoot.Position, 5
+advance(0.2)
+advance(0.2)
+assert(damageNext == nil and leader:GetAttribute("ZombiesReviveRole") == "" and medic:GetAttribute("ZombiesReviveEndsAt") == 0,
+	"damage to the medic must clear the revive without completing it")
 prompt.PromptButtonHoldBegan:Fire(medic)
 advance(4.1)
 assert(leader:GetAttribute("ZombiesState") == "Alive" and service.isPlaying(leader))
 assert(leader:GetAttribute("ZombiesHealth") == 75)
+assert(leader:GetAttribute("ZombiesBleedoutEndsAt") == 0 and leader:GetAttribute("ZombiesReviveEndsAt") == 0
+	and medic:GetAttribute("ZombiesReviveRole") == "")
 assert(not leaderRoot:FindFirstChild("ZombiesRevive"))
 assert(service.onPlayerDeath(lost))
 assert(lost:GetAttribute("ZombiesState") == "Eliminated" and lost:GetAttribute("ZombiesRespawnRound") == 2)
@@ -452,6 +478,58 @@ local function playCurrentWave(arenaModel, player)
 		end
 	end
 	error("The offline Zombies wave failed to end.")
+end
+
+do
+	local survivor, downed = newPlayer(880), newPlayer(881)
+	assert(service.startParty({ survivor, downed }, "quarantine_zero", respawn))
+	bind(survivor)
+	bind(downed)
+	local extractionArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+	for round = 1, 9 do
+		assert(service.ready(survivor) and service.ready(downed))
+		advance(0.6)
+		assert(playCurrentWave(extractionArena, survivor) == Rules.roundPlan(round, 2).total)
+	end
+	assert(service.ready(survivor) and service.ready(downed))
+	advance(0.6)
+	local eliminated = 0
+	local planned = Rules.roundPlan(10, 2).total
+	for _ = 1, 160 do
+		local enemy = findInfected(extractionArena)
+		if enemy then
+			if eliminated == planned - 1 then
+				downed.Character.Root.Position = enemy:GetPivot().Position + roblox.Vector3.new(0, 0, 1)
+				damageNext = downed.Character.Root.Position
+				advance(0.2)
+				assert(downed:GetAttribute("ZombiesState") == "Downed")
+			end
+			local hit, defeated = service.damageTarget(survivor, enemy, 10000, Catalog.StarterFirearm)
+			assert(hit and defeated)
+			eliminated += 1
+		end
+		advance(0.6)
+		if survivor:GetAttribute("ZombiesPhase") == "ExtractionVote" then
+			break
+		end
+	end
+	assert(eliminated == planned and downed:GetAttribute("ZombiesPhase") == "ExtractionVote")
+	local voteDeadline = downed:GetAttribute("ZombiesPhaseEndsAt")
+	local bleedout = downed:GetAttribute("ZombiesBleedoutEndsAt")
+	assert(voteDeadline == workspace.Now + Catalog.VoteSeconds and bleedout > voteDeadline)
+	assert(survivor:GetAttribute("ZombiesPhaseEndsAt") == voteDeadline)
+	assert(service.voteExtraction(survivor, true) and service.voteExtraction(downed, true))
+	advance(0.2)
+	assert(downed:GetAttribute("ZombiesPhase") == "Extraction")
+	assert(downed:GetAttribute("ZombiesPhaseEndsAt") == workspace.Now + Catalog.ExtractionSeconds
+		and downed:GetAttribute("ZombiesBleedoutEndsAt") == bleedout)
+	advance(bleedout - workspace.Now + 0.2)
+	assert(downed:GetAttribute("ZombiesState") == "Eliminated" and downed:GetAttribute("ZombiesBleedoutEndsAt") == 0)
+	assert(survivor:GetAttribute("ZombiesPhase") == "Extraction" and survivor:GetAttribute("ZombiesPhaseEndsAt") > workspace.Now)
+	service.stop(downed)
+	assert(downed:GetAttribute("ZombiesPhaseEndsAt") == 0 and downed:GetAttribute("ZombiesReviveEndsAt") == 0)
+	service.stop(survivor)
+	print("Zombies runtime passed an actual round-10 vote and extraction with independent bleedout and phase deadlines.")
 end
 
 local squadLead, squadMate = newPlayer(201), newPlayer(202)

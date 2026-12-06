@@ -119,6 +119,47 @@ assert(Range.setLoadout(player, draft))
 local practiceTarget = assert(named(booth, "Practice Target 2"))
 local otherTarget = assert(named(otherBooth, "Practice Target 2"))
 local collision = { FilterDescendantsInstances = { booth, otherBooth } }
+local boothCollision = { FilterDescendantsInstances = { booth } }
+local roomOrigin = playerSpawn - Vector3.new(0, 4, 27)
+local entrance = roomOrigin + Vector3.new(0, 3.15, 37)
+assert(not workspace:Raycast(entrance, Vector3.new(0, 0, 64), boothCollision),
+	"Players must have a clear central route between the firing line and the course")
+assert(not workspace:Raycast(entrance + Vector3.new(0, 2.5, 0), Vector3.new(0, 0, 8), boothCollision),
+	"The opening must have clearance for a standing avatar")
+for _, depth in { 39.9, 40.1, 50, 70, 101 } do
+	local floor = assert(workspace:Raycast(roomOrigin + Vector3.new(0, 4, depth), Vector3.new(0, -5, 0), boothCollision))
+	assert(floor.Position.Y == roomOrigin.Y and floor.Normal.Y == 1, "The route must have a continuous, level floor")
+end
+
+local function checkTraversal(name, expectedMantle)
+	local obstacle = assert(named(booth, name))
+	local center = obstacle.CFrame.Position
+	local approach = Vector3.new(center.X, roomOrigin.Y + 3.15, center.Z - obstacle.Size.Z * 0.5 - 4)
+	local hit = assert(workspace:Raycast(approach - Vector3.new(0, 1.25, 0), Vector3.new(0, 0, 5), boothCollision))
+	assert(hit.Instance == obstacle and obstacle.Attributes.Vaultable == true)
+	local beyond = hit.Position + Vector3.new(0, 0, 1.2)
+	local top = assert(workspace:Raycast(beyond + Vector3.new(0, 8, 0), Vector3.new(0, -9, 0), boothCollision))
+	local rise = top.Position.Y - roomOrigin.Y
+	assert(top.Instance == obstacle and rise >= 0.8 and rise <= 6.5 and (rise >= 3.5) == expectedMantle)
+	local raised = Vector3.new(beyond.X, top.Position.Y + 3.15, beyond.Z)
+	assert(not workspace:Raycast(approach, Vector3.new(0, rise + 1.6, 0), boothCollision))
+	local launch = Vector3.new(approach.X, raised.Y, approach.Z)
+	assert(not workspace:Raycast(launch, raised - launch, boothCollision))
+	assert(not workspace:Raycast(raised, Vector3.new(0, 1.6, 0), boothCollision))
+	assert(#workspace:GetPartBoundsInBox(CFrame.new(raised), Vector3.new(2.1, 2.8, 1.7), boothCollision) == 0)
+end
+
+checkTraversal("Vault Barrier", false)
+checkTraversal("Mantle Platform", true)
+local runWall = assert(named(booth, "Wall Run Panel"))
+for _, depth in { 59, 73, 87 } do
+	local side = assert(workspace:Raycast(roomOrigin + Vector3.new(3.2, 6, depth), Vector3.new(3.5, 0, 0), boothCollision))
+	assert(side.Instance == runWall and side.Normal.X == -1 and math.abs(side.Normal.Y) < 0.25)
+end
+assert(runWall.Attributes.WallRunnable and runWall.Attributes.HostileOrdersWallRun)
+local slideStart = roomOrigin + Vector3.new(13.5, 2, 53)
+assert(not workspace:Raycast(slideStart, Vector3.new(0, 0, 42), boothCollision), "The slide lane must remain clear")
+assert(named(booth, "MOVEMENT COURSE").Children[1].Children[1].Text == "MOVEMENT COURSE")
 local practiceAim = practiceTarget.PrimaryPart.CFrame.Position - playerSpawn
 local validHit = assert(workspace:Raycast(playerSpawn, practiceAim, collision))
 assert(validHit.Instance.Name == "Torso" and validHit.Instance.Parent == practiceTarget)
@@ -211,4 +252,4 @@ assert(Range.getSpawn(player).Position == playerSpawn and Range.getLoadout(playe
 assert(player.Attributes.RangeMovement == "Stationary" and player.Attributes.RangeTargetHealth == Config.StandardHealth)
 Range.remove(player)
 assert(listenerCount() == 0)
-print("Firing range cases passed: collision isolation, clean respawn generations, presets, motion and finite session statistics.")
+print("Firing range cases passed: collision isolation, presets, motion, session statistics, and vault, mantle, wall-run and slide course geometry.")

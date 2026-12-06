@@ -281,7 +281,7 @@ for _, kind in ipairs(kinds) do
 end
 local client = create("Folder", "Client")
 for _, name in ipairs({
-	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap",
+	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap", "TeammateMarkers",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords", "RangePanel",
 	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses",
@@ -305,6 +305,7 @@ local function runModule(descriptor)
 		workspace = world,
 		UserSettings = function() return { GameSettings = nativeInputSettings } end,
 		Instance = fakeInstance,
+		RaycastParams = { new = function() return {} end },
 		require = runModule,
 		task = workspaceTask,
 		script = descriptor,
@@ -486,6 +487,14 @@ end
 assert(service.GuiService.SelectedObject.Name == "Continue")
 local titleArt = assert(find("BlackHarborTitleArtwork"))
 local titleFallback = assert(find("TitleFallback"))
+local titleVersion = assert(find("TitleBuildVersion"))
+assert(titleVersion.Text == "")
+state:SetAttribute("PlaceVersion", 22)
+frame()
+assert(titleVersion.Text == "Build 22", "The title should show the server's place revision.")
+state:SetAttribute("PlaceVersion", 0)
+frame()
+assert(titleVersion.Text == "Local build")
 assert(titleArt.Image == "rbxthumb://type=GameThumbnail&id=140058432352225&w=768&h=432")
 assert(titleFallback.Visible)
 titleArt.IsLoaded = true
@@ -727,6 +736,108 @@ do
 	allyCharacter:Destroy()
 	rootPart.Position = roblox.Vector3.zero
 	world.CurrentCamera.CFrame = originalCamera
+	frame()
+end
+do
+	local blockedBy
+	local projected = true
+	local camera = world.CurrentCamera
+	function camera:WorldToViewportPoint()
+		return roblox.Vector3.new(25, 30, 45), projected
+	end
+	function world:Raycast(origin, _, params)
+		assert(origin == camera.CFrame.Position and params.FilterType == roblox.Enum.RaycastFilterType.Exclude)
+		assert(params.FilterDescendantsInstances[1] == player.Character and params.FilterDescendantsInstances[2] == camera)
+		return blockedBy and { Instance = blockedBy }
+	end
+	local function spawnTeammate()
+		local ally = create("Model", "MarkerTarget", world)
+		local life = create("Humanoid", "Humanoid", ally)
+		life.Health = 100
+		local head = create("Part", "Head", ally)
+		head.Position = roblox.Vector3.new(0, 1, -45)
+		partner.Character = ally
+		return ally, life, head
+	end
+	local function marker()
+		return playerGui:FindFirstChild("HostileOrdersTeammateMarker")
+	end
+	local ally, life, head = spawnTeammate()
+	partner.Team = create("Team", "Harrow")
+	partner:SetAttribute("InMatch", true)
+	frame()
+	assert(not marker(), "Enemy players cannot receive a marker.")
+	partner.Team = team
+	partner:SetAttribute("InMatch", false)
+	frame()
+	assert(not marker(), "Only active match participants can receive a marker.")
+	partner:SetAttribute("InMatch", true)
+	frame()
+	local badge = assert(marker())
+	assert(badge.Enabled and badge.Adornee == head and badge.AlwaysOnTop == false and #badge:GetChildren() == 2)
+	local wall = create("Part", "Precinct Wall", map)
+	blockedBy = wall
+	frame()
+	assert(not badge.Enabled, "The line of sight check hides allies behind cover.")
+	blockedBy = head
+	frame()
+	assert(badge.Enabled, "The ally's own geometry is a valid line of sight hit.")
+	blockedBy = nil
+	projected = false
+	frame()
+	assert(not badge.Enabled, "Off-screen characters must not render markers.")
+	projected = true
+	head.Position = roblox.Vector3.new(0, 1, -120)
+	frame()
+	assert(not badge.Enabled, "Long-distance ally positions must not render markers.")
+	head.Position = roblox.Vector3.new(0, 1, -45)
+	state:SetAttribute("Mode", "Hardcore")
+	frame()
+	assert(badge.Enabled and not find("TeamMinimap").Visible and not cover.Reticle.Visible,
+		"Hardcore retains the ally cue with its reduced HUD.")
+	state:SetAttribute("Mode", "Standard")
+	player.Character:SetAttribute("FlashUntil", time + 1)
+	frame()
+	assert(not marker(), "A flash should also obscure ally identification.")
+	player.Character:SetAttribute("FlashUntil", 0)
+	frame()
+	assert(marker().Enabled)
+	input("Pause")
+	assert(not marker() and find("Resume"), "Menus must hide the ally marker.")
+	click("Resume")
+	assert(marker().Enabled)
+	humanoid.Health = 0
+	frame()
+	assert(not marker(), "Eliminated viewers cannot see ally markers.")
+	humanoid.Health = 100
+	life.Health = 0
+	frame()
+	assert(not marker(), "An eliminated teammate cannot have an overhead marker.")
+	ally:Destroy()
+	partner.Character = nil
+	partner:SetAttribute("InMatch", false)
+	frame()
+	assert(not marker())
+	local returned, _, newHead = spawnTeammate()
+	partner:SetAttribute("InMatch", true)
+	frame()
+	assert(marker().Enabled and marker().Adornee == newHead, "Reconnect and respawn bind to the new head only.")
+	state:SetAttribute("MapId", "whiteout")
+	frame()
+	assert(not marker(), "A stale streamed arena cannot provide a line of sight.")
+	state:SetAttribute("MapId", "black_harbor")
+	frame()
+	assert(marker().Enabled)
+	player:SetAttribute("InRange", true)
+	frame()
+	assert(not marker(), "Markers belong to Team Deathmatch only.")
+	player:SetAttribute("InRange", false)
+	partner.Team, partner.Character = nil, nil
+	partner:SetAttribute("InMatch", false)
+	returned:Destroy()
+	wall:Destroy()
+	world.Raycast = nil
+	camera.WorldToViewportPoint = nil
 	frame()
 end
 local beforeInspect = combat.LastAction
@@ -1701,6 +1812,7 @@ player:SetAttribute("ZombiesPhase", "Preparation")
 player:SetAttribute("ZombiesState", "Alive")
 player:SetAttribute("ZombiesReady", false)
 player:SetAttribute("ZombiesReadyCount", 1)
+player:SetAttribute("ZombiesPhaseEndsAt", time + 10)
 partner:SetAttribute("ZombiesActive", true)
 partner:SetAttribute("ZombiesSessionId", "sample-coop")
 partner:SetAttribute("ZombiesState", "Alive")
@@ -1709,7 +1821,9 @@ partner.Character = create("Model", "PartnerCharacter", world)
 local teammateHumanoid = create("Humanoid", "Humanoid", partner.Character)
 teammateHumanoid.Health = 75
 frame()
-assert(find("SurvivalTeam").Visible and string.find(find("Survivor1").Text, "READY", 1, true))
+local survivorRow = assert(find("Survivor1"))
+assert(find("SurvivalTeam").Visible and survivorRow:FindFirstChild("SurvivorCondition").Text == "READY")
+assert(string.find(find("ActivityNotice").Text, "1/2 ready", 1, true) and string.find(find("ActivityNotice").Text, "10s", 1, true))
 player:SetAttribute("ZombiesLateJoinOpen", true)
 player:SetAttribute("ZombiesOpenSeats", 2)
 input("Pause")
@@ -1728,16 +1842,91 @@ assert(not find("WaveReady").Visible)
 player:SetAttribute("ZombiesPhase", "Wave")
 player:SetAttribute("ZombiesState", "Downed")
 player:SetAttribute("ZombiesAlive", 1)
+player:SetAttribute("ZombiesPhaseEndsAt", 0)
+player:SetAttribute("ZombiesBleedoutEndsAt", time + 23)
+player:SetAttribute("ZombiesRemaining", 99)
 frame()
 assert(not cover.Enabled and find("SurvivalTeam").Visible and not find("ActivityPrimary"), "Co-op downed state preserves the active world HUD.")
+assert(string.find(find("ActivityNotice").Text, "Bleedout 23s", 1, true) and not find("ZombiesReviveTrack").Visible)
+player:SetAttribute("ZombiesReviveRole", "Receiving")
+player:SetAttribute("ZombiesReviveStartedAt", time - 1)
+player:SetAttribute("ZombiesReviveEndsAt", time + 3)
+player:SetAttribute("ZombiesPhase", "ExtractionVote")
+player:SetAttribute("ZombiesPhaseEndsAt", time + 8)
+frame()
+local reviveTrack = assert(find("ZombiesReviveTrack"))
+assert(reviveTrack.Visible and find("ZombiesReviveFill").Size.X.Scale > 0.25)
+assert(string.find(find("ActivityNotice").Text, "Vote ends in 8s", 1, true) and string.find(find("ActivityNotice").Text, "Bleedout 23s", 1, true))
+assert(string.find(find("ActivityNotice").Text, "REVIVING 3s", 1, true))
+assert(find("WaveReady").Visible and find("VoteStay").Visible)
+local inputBefore = service.UserInputService.PreferredInput
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+frame()
+click("VoteStay")
+action("ZombiesExtraction", false)
+assert(reviveTrack.Visible)
+service.UserInputService.PreferredInput = inputBefore
+service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+input("ActivityPrimary")
+action("ZombiesExtraction", true)
+player:SetAttribute("ZombiesReviveRole", "")
+player:SetAttribute("ZombiesReviveEndsAt", 0)
+frame()
+assert(not reviveTrack.Visible and string.find(find("ActivityNotice").Text, "Bleedout 23s", 1, true))
+player:SetAttribute("ZombiesPhase", "Extraction")
+player:SetAttribute("ZombiesPhaseEndsAt", time + 60)
+frame()
+assert(string.find(find("ActivityNotice").Text, "Extraction ends in 60s", 1, true))
+assert(string.find(find("ActivityNotice").Text, "Bleedout 23s", 1, true))
 player:SetAttribute("ZombiesState", "Eliminated")
+player:SetAttribute("ZombiesBleedoutEndsAt", 0)
 player:SetAttribute("ZombiesRespawnRound", 3)
 frame()
 assert(screen:GetAttribute("ZombiesSpectateId") == partner.UserId and world.CurrentCamera.CameraSubject == teammateHumanoid)
 player:SetAttribute("ZombiesState", "Alive")
 frame()
 assert(screen:GetAttribute("ZombiesSpectateId") == 0 and world.CurrentCamera.CameraSubject == humanoid)
+do
+	local originalName = partner.DisplayName
+	partner.DisplayName = "A long teammate display name that needs truncation"
+	partner:SetAttribute("ZombiesState", "Downed")
+	partner:SetAttribute("ZombiesBleedoutEndsAt", time + 18)
+	partner:SetAttribute("ZombiesReviveRole", "Receiving")
+	partner:SetAttribute("ZombiesReviveStartedAt", time - 2)
+	partner:SetAttribute("ZombiesReviveEndsAt", time + 2)
+	player:SetAttribute("ZombiesReviveRole", "Giving")
+	player:SetAttribute("ZombiesReviveStartedAt", time - 2)
+	player:SetAttribute("ZombiesReviveEndsAt", time + 2)
+	local hud = assert(find("MatchHud"))
+	local viewport = hud.AbsoluteSize
+	local previousHand = screen:GetAttribute("TouchLeftHanded")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	for _, leftHanded in ipairs({ false, true }) do
+		screen:SetAttribute("TouchLeftHanded", leftHanded)
+		hud.AbsoluteSize = roblox.Vector2.new(480, 224)
+		frame()
+		local condition = survivorRow:FindFirstChild("SurvivorCondition")
+		assert(condition.Text == "REVIVE 2s" and survivorRow:FindFirstChild("SurvivorName").Text == partner.DisplayName)
+		assert(condition.Size.X.Offset == 68 and condition.Position.X.Scale == 1, "teammate condition must stay pinned to its own column")
+		assert(reviveTrack.Visible and find("ZombiesReviveFill").Size.X.Scale > 0.5)
+		assert(string.find(find("ActivityNotice").Text, "Reviving teammate", 1, true))
+		assert(reviveTrack.Position.X.Offset >= 0 and reviveTrack.Position.X.Offset + reviveTrack.Size.X.Offset <= 480)
+	end
+	partner:SetAttribute("ZombiesReviveEndsAt", 0)
+	player:SetAttribute("ZombiesReviveEndsAt", 0)
+	frame()
+	assert(not reviveTrack.Visible and survivorRow:FindFirstChild("SurvivorCondition").Text == "DOWN 18s")
+	partner:SetAttribute("ZombiesState", "Alive")
+	partner.DisplayName = originalName
+	hud.AbsoluteSize = viewport
+	screen:SetAttribute("TouchLeftHanded", previousHand)
+	service.UserInputService.PreferredInput = inputBefore
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+end
 player:SetAttribute("ZombiesPhase", "ExtractionVote")
+player:SetAttribute("ZombiesPhaseEndsAt", time + 15)
 player:SetAttribute("ZombiesVoteChoice", "Stay")
 player:SetAttribute("ZombiesVotesStay", 1)
 frame()

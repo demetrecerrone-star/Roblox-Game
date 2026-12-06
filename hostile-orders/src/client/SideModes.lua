@@ -477,6 +477,21 @@ function SideModes.buildCinematic(context, interlude)
 	end
 end
 
+local function zombiesCountdown(player, attribute, now)
+	local deadline = player:GetAttribute(attribute)
+	return if type(deadline) == "number" then math.max(0, math.ceil(deadline - now))
+		else math.max(0, math.ceil(player:GetAttribute("ZombiesRemaining") or 0))
+end
+
+local function reviveProgress(player, now)
+	local startedAt = player:GetAttribute("ZombiesReviveStartedAt")
+	local endsAt = player:GetAttribute("ZombiesReviveEndsAt")
+	if type(startedAt) == "number" and type(endsAt) == "number" and endsAt > now and endsAt > startedAt then
+		return math.ceil(endsAt - now), math.clamp((now - startedAt) / (endsAt - startedAt), 0, 1)
+	end
+	return nil, 0
+end
+
 function SideModes.buildInterlude(context, mode, interlude)
 	local player = context.player
 	local detail = menuLabel(context.panel, "", 24, 111, 816, 184, 22, Color.Text)
@@ -519,7 +534,9 @@ function SideModes.buildInterlude(context, mode, interlude)
 	end
 	return primary or secondary, function()
 		if mode == "Zombies" then
-			local remaining = player:GetAttribute("ZombiesRemaining") or 0
+			local now = workspace:GetServerTimeNow()
+			local phaseRemaining = zombiesCountdown(player, "ZombiesPhaseEndsAt", now)
+			local bleedout = zombiesCountdown(player, "ZombiesBleedoutEndsAt", now)
 			if primary and interlude == "Downed" then
 				primary.Visible = (player:GetAttribute("ZombiesSelfRevives") or 0) > 0
 			end
@@ -530,10 +547,16 @@ function SideModes.buildInterlude(context, mode, interlude)
 				local stay = player:GetAttribute("ZombiesVotesStay") or 0
 				primary.Text = choice == "Extract" and "VOTED TO EXTRACT" or "VOTE TO EXTRACT"
 				secondary.Text = choice == "Stay" and "VOTED TO STAY" or "KEEP SURVIVING"
-				extra.Text = string.format("Extract %d    •    Stay %d    •    %ds remaining", extract, stay, math.ceil(math.max(0, remaining)))
+				extra.Text = string.format("Extract %d    •    Stay %d    •    Vote ends in %ds", extract, stay, phaseRemaining)
+				if player:GetAttribute("ZombiesState") == "Downed" then
+					extra.Text ..= string.format("    •    Bleedout in %ds", bleedout)
+				end
 			elseif interlude == "Downed" then
 				detail.Text = primary.Visible and "Use your self-revive to return to the fight." or "Your self-revive has been used."
-				extra.Text = string.format("Bleedout  %ds", math.ceil(math.max(0, remaining)))
+				extra.Text = string.format("Bleedout in %ds", bleedout)
+				if player:GetAttribute("ZombiesPhase") == "Extraction" then
+					extra.Text ..= string.format("    •    Extraction ends in %ds", phaseRemaining)
+				end
 			else
 				local result = player:GetAttribute("ZombiesResult")
 				local resultLabels = { Extracted = "Extraction complete", Defeat = "Defeated", Abandoned = "Session ended" }
@@ -570,11 +593,22 @@ function SideModes.mountHud(parent, player, lobby, screen)
 	teamHeading.Name = "SurvivalTeamHeading"
 	local rows = {}
 	for i = 1, 3 do
-		local row = menuLabel(team, "", 9, 25 + (i - 1) * 19, 165, 18, 12, Color.Muted)
-		row.Name = "Survivor" .. i
-		rows[i] = row
+		local row = Presentation.frame(team, "Survivor" .. i, UDim2.fromOffset(9, 25 + (i - 1) * 19),
+			UDim2.new(1, -18, 0, 18), nil, 1)
+		local name = menuLabel(row, "", 0, 0, 90, 18, 12, Color.Muted)
+		name.Name = "SurvivorName"
+		name.Size = UDim2.new(1, -72, 1, 0)
+		local condition = menuLabel(row, "", 0, 0, 68, 18, 12, Color.Muted, true)
+		condition.Name = "SurvivorCondition"
+		condition.Position = UDim2.new(1, -68, 0, 0)
+		condition.TextXAlignment = Enum.TextXAlignment.Right
+		rows[i] = { frame = row, name = name, condition = condition }
 	end
 	local teamFooter = menuLabel(team, "", 9, 86, 165, 16, 11, Color.Muted)
+	local reviveTrack = Presentation.frame(parent, "ZombiesReviveTrack", UDim2.fromOffset(0, 105),
+		UDim2.fromOffset(0, 3), Color.Border)
+	local reviveFill = Presentation.frame(reviveTrack, "ZombiesReviveFill", UDim2.fromOffset(0, 0), UDim2.fromScale(0, 1), Color.Accent)
+	reviveTrack.Visible = false
 	local waiting = false
 	local watching = 0
 
@@ -651,14 +685,14 @@ function SideModes.mountHud(parent, player, lobby, screen)
 	stay.Selectable = false
 	stay.Visible = false
 
-	local function updateTeam(phase, roster, members)
-		team.Visible = roster > 1
+	local function updateTeam(phase, roster, members, now)
+		local reserves = player:GetAttribute("ZombiesReserves") or 0
+		team.Visible = roster > 1 or reserves > 0
 		if not team.Visible then
 			return
 		end
 		local alive = player:GetAttribute("ZombiesAlive") or roster
 		teamHeading.Text = string.format("TEAM   %d / %d ACTIVE", alive, roster)
-		local reserves = player:GetAttribute("ZombiesReserves") or 0
 		teamFooter.Text = reserves > 0 and string.format("%d reconnecting", reserves) or ""
 		local teamSize = math.floor(math.min(183, parent.AbsoluteSize.X * 0.29))
 		local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
@@ -671,13 +705,14 @@ function SideModes.mountHud(parent, player, lobby, screen)
 		teamFooter.Size = UDim2.new(1, -18, 0, 16)
 		for index, row in ipairs(rows) do
 			local member = members[index]
-			row.Visible = member ~= nil
-			row.Size = UDim2.new(1, -18, 0, 18)
+			row.frame.Visible = member ~= nil
 			if member then
 				local state = member:GetAttribute("ZombiesState")
 				local suffix
 				if state == "Downed" then
-					suffix = string.format("DOWN %ds", member:GetAttribute("ZombiesRemaining") or 0)
+					local revival = if member:GetAttribute("ZombiesReviveRole") == "Receiving" then reviveProgress(member, now) else nil
+					suffix = if revival then string.format("REVIVE %ds", revival)
+						else string.format("DOWN %ds", zombiesCountdown(member, "ZombiesBleedoutEndsAt", now))
 				elseif state == "Eliminated" then
 					suffix = "OUT"
 				elseif phase == "Preparation" then
@@ -685,8 +720,9 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				else
 					suffix = string.format("%d HP", member:GetAttribute("ZombiesHealth") or 0)
 				end
-				row.Text = member.DisplayName .. "   •   " .. suffix
-				row.TextColor3 = state == "Downed" and Color.Warning or Color.Muted
+				row.name.Text = member.DisplayName
+				row.condition.Text = suffix
+				row.condition.TextColor3 = state == "Downed" and Color.Warning or Color.Muted
 			end
 		end
 	end
@@ -696,6 +732,7 @@ function SideModes.mountHud(parent, player, lobby, screen)
 		ready.Visible = false
 		stay.Visible = false
 		team.Visible = false
+		reviveTrack.Visible = false
 		ready.Position = UDim2.new(0.5, -112, 0, 112)
 		ready.Size = UDim2.fromOffset(224, 43)
 		if mode ~= "Zombies" or player:GetAttribute("ZombiesState") ~= "Eliminated" then
@@ -708,7 +745,8 @@ function SideModes.mountHud(parent, player, lobby, screen)
 			local phase = player:GetAttribute("ZombiesPhase")
 			local state = player:GetAttribute("ZombiesState")
 			local roster = player:GetAttribute("ZombiesRoster") or 1
-			updateTeam(phase, roster, teammates(player))
+			local now = workspace:GetServerTimeNow()
+			updateTeam(phase, roster, teammates(player), now)
 			local viewport = parent.AbsoluteSize
 			local left = team.Visible and team.Position.X.Offset == 12 and 24 + team.Size.X.Offset or 12
 			local right = team.Visible and team.Position.X.Offset ~= 12 and viewport.X - team.Size.X.Offset - 24 or viewport.X - 12
@@ -721,7 +759,21 @@ function SideModes.mountHud(parent, player, lobby, screen)
 			end
 			local objective = player:GetAttribute("ZombiesObjective")
 			local questHint = player:GetAttribute("ZombiesQuestHint")
-			local remaining = player:GetAttribute("ZombiesRemaining") or 0
+			local phaseRemaining = zombiesCountdown(player, "ZombiesPhaseEndsAt", now)
+			local bleedout = zombiesCountdown(player, "ZombiesBleedoutEndsAt", now)
+			local reviveRole = player:GetAttribute("ZombiesReviveRole")
+			local reviveSeconds, progress = reviveProgress(player, now)
+			local receiving = state == "Downed" and reviveRole == "Receiving" and reviveSeconds
+			local giving = state == "Alive" and reviveRole == "Giving" and reviveSeconds
+			if giving or receiving then
+				reviveTrack.Visible = true
+				reviveTrack.Position = UDim2.fromOffset(noticeX, 104)
+				reviveTrack.Size = UDim2.fromOffset(noticeWidth, 3)
+				reviveFill.Size = UDim2.fromScale(progress, 1)
+			end
+			local downedStatus = if receiving
+				then string.format("REVIVING %ds   •   Bleedout %ds", receiving, bleedout)
+				else string.format("DOWNED   •   Bleedout %ds", bleedout)
 			local input = UserInputService.PreferredInput
 			local suffix = input == Enum.PreferredInput.Gamepad and "  •  D-PAD RIGHT" or (input == Enum.PreferredInput.KeyboardAndMouse and "  •  J" or "")
 			local generalNotice = objective == nil or objective == "" or objective == "Standard wave" or objective == "Special wave"
@@ -741,8 +793,11 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				local choice = player:GetAttribute("ZombiesVoteChoice")
 				local leftSuffix = input == Enum.PreferredInput.Gamepad and "  /  ←" or (input == Enum.PreferredInput.KeyboardAndMouse and "  /  K" or "")
 				local rightSuffix = input == Enum.PreferredInput.Gamepad and "  /  →" or (input == Enum.PreferredInput.KeyboardAndMouse and "  /  J" or "")
-				local downed = state == "Downed" and "DOWNED  •  " or ""
-				notice.Text = string.format("%sExtraction vote   •   %d extract   •   %d stay   •   %ds", downed, extract, keepGoing, remaining)
+				notice.Text = string.format("Vote ends in %ds   •   %d extract / %d stay", phaseRemaining, extract, keepGoing)
+				if state == "Downed" then
+					notice.Text ..= "\n" .. downedStatus
+					notice.TextColor3 = Color.Warning
+				end
 				ready.Visible = true
 				stay.Visible = true
 				local optionWidth = math.min(168, (noticeWidth - 8) * 0.5)
@@ -753,8 +808,12 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				stay.Text = (choice == "Stay" and "VOTED TO STAY" or "KEEP SURVIVING") .. leftSuffix
 			elseif state == "Downed" then
 				notice.TextColor3 = Color.Warning
-				local assistance = (player:GetAttribute("ZombiesAlive") or 0) > 0 and "Teammates can revive you" or "Waiting for a revive"
-				notice.Text = string.format("DOWNED   •   %s   •   %ds", assistance, remaining)
+				notice.Text = downedStatus
+				if phase == "Extraction" then
+					notice.Text ..= string.format("\nExtraction ends in %ds", phaseRemaining)
+				elseif not receiving and (player:GetAttribute("ZombiesAlive") or 0) > 0 then
+					notice.Text ..= "\nTeammates can revive you"
+				end
 				ready.Visible = (player:GetAttribute("ZombiesSelfRevives") or 0) > 0
 				ready.Text = "SELF-REVIVE" .. suffix
 			elseif phase == "Preparation" then
@@ -762,11 +821,21 @@ function SideModes.mountHud(parent, player, lobby, screen)
 				local playerReady = confirmed == true or (confirmed == nil and waiting)
 				local count = player:GetAttribute("ZombiesReadyCount") or (playerReady and 1 or 0)
 				local active = player:GetAttribute("ZombiesAlive") or roster
-				notice.Text = string.format("Prepare for the next wave   •   %d/%d ready   •   %ds", count, active, remaining)
+				notice.Text = string.format("Prepare for the next wave   •   %d/%d ready   •   %ds", count, active, phaseRemaining)
 				ready.Visible = not playerReady
 				ready.Text = (roster > 1 and "READY" or "START WAVE") .. suffix
 			elseif phase == "Extraction" then
-				notice.Text ..= string.format("   •   %ds", remaining)
+				notice.Text ..= string.format("   •   %ds", phaseRemaining)
+			end
+			if giving then
+				local progressText = string.format("Reviving teammate   •   %ds", giving)
+				if phase == "ExtractionVote" or phase == "Preparation" then
+					notice.Text ..= "\n" .. progressText
+				elseif phase == "Extraction" then
+					notice.Text = string.format("Extraction ends in %ds\n%s", phaseRemaining, progressText)
+				else
+					notice.Text = progressText
+				end
 			end
 		elseif mode == "Campaign" then
 			local x, width = ResponsiveLayout.centered(parent.AbsoluteSize.X, 508, 12, parent.AbsoluteSize.X - 12)
