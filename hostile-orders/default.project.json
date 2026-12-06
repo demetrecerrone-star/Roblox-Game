@@ -1,1 +1,34 @@
-{"name":"HostileOrders","tree":{"$className":"DataModel","ReplicatedStorage":{"HostileOrders":{"$path":"src/shared"}},"ServerScriptService":{"HostileOrders":{"$path":"src/server"}},"StarterPlayer":{"StarterPlayerScripts":{"HostileOrders":{"$path":"src/client"}}}}}
+{
+  "name": "HostileOrders",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "HostileOrders": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "HostileOrders": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "HostileOrders": {
+          "$path": "src/client"
+        }
+      },
+      "StarterCharacterScripts": {
+        "$path": "src/character"
+      },
+      "$properties": {
+        "LoadCharacterAppearance": false
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "StreamingEnabled": true
+      }
+    }
+  }
+}

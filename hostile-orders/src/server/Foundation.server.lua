@@ -1,23 +1,38 @@
-local Players=game:GetService("Players")
-local Teams=game:GetService("Teams")
-local config=require(game:GetService("ReplicatedStorage"):WaitForChild("HostileOrders"):WaitForChild("Config"))
-local function team(name,color)
- local t=Instance.new("Team")
- t.Name=name; t.TeamColor=BrickColor.new(color); t.AutoAssignable=false; t.Parent=Teams
- return t
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Teams = game:GetService("Teams")
+
+local shared = ReplicatedStorage:WaitForChild("HostileOrders")
+local Config = require(shared:WaitForChild("Config"))
+local Match = require(script.Parent:WaitForChild("Match"))
+local CombatService = require(script.Parent:WaitForChild("CombatService"))
+local MovementService = require(script.Parent:WaitForChild("MovementService"))
+
+Players.CharacterAutoLoads = false
+
+local function child(className, name, parent)
+	local instance = Instance.new(className)
+	instance.Name = name
+	instance.Parent = parent
+	return instance
 end
-local rook=team("Rookwell","Navy blue")
-local harrow=team("Harrow","Earth green")
-Players.RespawnTime=config.RespawnSeconds
-local function setup(p)
- local a,b=#rook:GetPlayers(),#harrow:GetPlayers()
- if math.min(a,b)<config.TeamSize then p.Team=a<=b and rook or harrow else p.Neutral=true end
- local function character(c)
-  local h=c:WaitForChild("Humanoid")
-  h.MaxHealth=config.StandardHealth; h.Health=h.MaxHealth; h.WalkSpeed=config.WalkSpeed
- end
- p.CharacterAdded:Connect(character)
- if p.Character then task.spawn(character,p.Character) end
-end
-Players.PlayerAdded:Connect(setup)
-for _,p in Players:GetPlayers() do setup(p) end
+
+local rookwell = child("Team", "Rookwell", Teams)
+rookwell.TeamColor = BrickColor.new("Navy blue")
+rookwell.AutoAssignable = false
+local harrow = child("Team", "Harrow", Teams)
+harrow.TeamColor = BrickColor.new("Earth green")
+harrow.AutoAssignable = false
+
+local state = child("Folder", "MatchState", shared)
+local remotes = child("Folder", "Remotes", shared)
+local lobbyAction = child("RemoteEvent", "LobbyAction", remotes)
+local combatRemote = child("RemoteEvent", "CombatAction", remotes)
+local movementRemote = child("RemoteEvent", "MovementAction", remotes)
+
+local context = Match.create(Config, state, lobbyAction, rookwell, harrow)
+context.CombatRemote = combatRemote
+context.MovementRemote = movementRemote
+CombatService.Start(context)
+MovementService.Start(context)
+context.Start()

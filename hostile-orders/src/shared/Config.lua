@@ -1,1 +1,22 @@
-return table.freeze({TeamSize=5,KillLimit=50,MatchSeconds=480,RespawnSeconds=3,WalkSpeed=16,SprintSpeed=24,StandardHealth=100,HardcoreHealth=30})
+return table.freeze({
+	TeamSize = 5,
+	KillLimit = 50,
+	MatchSeconds = 480,
+	RespawnSeconds = 3,
+	VoteSeconds = 15,
+	LoadSeconds = 45,
+	CountdownSeconds = 5,
+	ResultsSeconds = 12,
+	ReconnectSeconds = 60,
+	EmptyTeamSeconds = 30,
+	BackfillTimeCutoff = 90,
+	BackfillScoreCutoff = 40,
+	SpawnProtectionSeconds = 1,
+	WalkSpeed = 16,
+	SprintSpeed = 24,
+	TacticalSprintSpeed = 28,
+	StandardHealth = 100,
+	HardcoreHealth = 30,
+	RegenDelay = 5,
+	RegenPerSecond = 20,
+})

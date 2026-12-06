@@ -1,0 +1,2 @@
+-- Named Health so Roblox uses this script in place of its built-in regeneration.
+-- CombatService owns regeneration for the active mode.

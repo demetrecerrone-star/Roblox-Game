@@ -121,4 +121,29 @@ check(Progression.claimChallenge(mastery, challenges[1].id, now), "completed rew
 check(not Progression.claimChallenge(mastery, challenges[1].id, now), "duplicate challenge credited")
 check(not Progression.claimChallenge(mastery, challenges[1].id, now + 86400 * 8), "expired challenge credited")
 
+local zombies = Progression.reconcile(nil)
+local wave = {
+	mapId = "quarantine_zero",
+	rewardId = "survival-test:round:1",
+	zombiesXP = 100,
+	round = 1,
+	weaponXP = { [primary.id] = 900 },
+	weaponKills = { [primary.id] = 100 },
+}
+check(Progression.awardZombies(zombies, wave.rewardId, wave, now), "valid Zombies wave denied")
+check(zombies.zombiesXP == 100 and zombies.rankXP == 0, "Zombies player rank mixed with multiplayer")
+check(zombies.weaponProgressById[primary.id].level == 2 and zombies.weaponProgressById[primary.id].xp == 250, "weapon XP cap failed")
+check(zombies.masteryById[primary.id].zombiesKills == 100 and zombies.masteryById[primary.id].kills == 0, "Zombies mastery mixed with multiplayer")
+check(zombies.ownedCosmetics["camouflage.zombies.ash." .. primary.id], "Zombies Ash mastery missing")
+check(not Progression.awardZombies(zombies, wave.rewardId, wave, now), "duplicate Zombies wave credited")
+local quest = {
+	mapId = "quarantine_zero",
+	rewardId = "cosmetic.zombies.quarantine_zero.calling_card",
+	zombiesXP = 1000,
+	firstQuest = true,
+}
+check(Progression.awardZombies(zombies, quest.rewardId, quest, now), "valid Zombies quest denied")
+check(zombies.ownedCosmetics[quest.rewardId] and zombies.zombiesRecords.quarantine_zero.questComplete, "Zombies quest not recorded")
+check(not Progression.awardZombies(zombies, quest.rewardId, quest, now + 86400 * 20), "duplicate Zombies quest credited after receipt expiry")
+
 print(string.format("Passed %d Hostile Orders catalog and progression assertions", checked))

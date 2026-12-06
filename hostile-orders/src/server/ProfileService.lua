@@ -230,6 +230,19 @@ function ProfileService.awardMatch(player, matchId, awards)
 	return ok, result
 end
 
+function ProfileService.awardZombies(player, rewardId, event)
+	local profile = ProfileService.get(player)
+	if not profile then
+		return false, "unavailable"
+	end
+	local ok, status = Progression.awardZombies(profile, rewardId, event, os.time())
+	if ok then
+		markChanged(player, sessions[player])
+		task.defer(ProfileService.save, player)
+	end
+	return ok, status
+end
+
 function ProfileService.claimChallenge(player, id)
 	local profile = ProfileService.get(player)
 	if not profile then
@@ -306,6 +319,9 @@ function ProfileService.snapshot(player)
 		selectedOperatorsByFaction = deepCopy(profile.selectedOperatorsByFaction),
 		ownedCosmetics = deepCopy(profile.ownedCosmetics),
 		lifetimeStats = deepCopy(profile.lifetimeStats),
+		zombiesRank = profile.zombiesRank,
+		zombiesXP = profile.zombiesXP,
+		zombiesRecords = deepCopy(profile.zombiesRecords),
 		challenges = Progression.getChallenges(profile, os.time()),
 		savePending = sessions[player].savedRevision < sessions[player].revision,
 	}

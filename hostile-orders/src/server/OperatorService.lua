@@ -1,0 +1,211 @@
+local OperatorService = {}
+
+local function rgb(red, green, blue)
+	return Color3.fromRGB(red, green, blue)
+end
+
+local palettes = {
+	["faction.rookwell"] = {
+		Trim = rgb(31, 43, 58), Plate = rgb(51, 69, 85), Trousers = rgb(58, 64, 74),
+		Accent = rgb(147, 206, 235), Gloves = rgb(29, 38, 48), Default = "operator.mason",
+	},
+	["faction.harrow"] = {
+		Trim = rgb(45, 46, 38), Plate = rgb(72, 76, 58), Trousers = rgb(64, 67, 55),
+		Accent = rgb(228, 177, 100), Gloves = rgb(39, 42, 34), Default = "operator.graves",
+	},
+}
+
+local appearances = {
+	{"mason", "Mason", "rookwell", rgb(79, 92, 106), rgb(181, 133, 104), rgb(39, 37, 33), "Crop", true},
+	{"vega", "Vega", "rookwell", rgb(45, 67, 93), rgb(157, 111, 87), rgb(33, 30, 31), "Tie", true},
+	{"bishop", "Bishop", "rookwell", rgb(58, 67, 77), rgb(112, 77, 62), rgb(39, 36, 34), "Shaved", false},
+	{"hale", "Hale", "rookwell", rgb(103, 110, 117), rgb(215, 164, 134), rgb(105, 50, 36), "Sweep", false},
+	{"cross", "Cross", "rookwell", rgb(87, 103, 113), rgb(147, 100, 77), rgb(83, 55, 38), "Crop", false},
+	{"graves", "Graves", "harrow", rgb(89, 96, 64), rgb(155, 109, 82), rgb(37, 32, 29), "Crop", true},
+	{"sable", "Sable", "harrow", rgb(64, 67, 57), rgb(112, 78, 64), rgb(36, 29, 28), "Braid", false},
+	{"slate", "Slate", "harrow", rgb(95, 101, 73), rgb(208, 157, 127), rgb(162, 130, 77), "Crop", true},
+	{"nyx", "Nyx", "harrow", rgb(68, 80, 58), rgb(155, 115, 89), rgb(32, 30, 30), "Sweep", true},
+	{"flint", "Flint", "harrow", rgb(76, 76, 63), rgb(177, 133, 103), rgb(88, 56, 42), "Beard", false},
+}
+
+local records = {}
+local catalog = {}
+for _, appearance in appearances do
+	local id, name, faction, sleeve, skin, hair, style, headset = table.unpack(appearance)
+	local operatorId = "operator." .. id
+	local factionId = "faction." .. faction
+	records[operatorId] = {Sleeve = sleeve, Skin = skin, Hair = hair, Style = style, Headset = headset, FactionId = factionId}
+	table.insert(catalog, table.freeze({Id = operatorId, Name = name, FactionId = factionId}))
+end
+OperatorService.Catalog = table.freeze(catalog)
+
+local function accessory(folder, limb, name, scale, offset, color, material, rotation, shape)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = limb.Size * scale
+	part.CFrame = limb.CFrame * CFrame.new(limb.Size * offset) * (rotation or CFrame.identity)
+	part.Color = color
+	part.Material = material
+	part.Shape = shape or Enum.PartType.Block
+	part.Massless = true
+	part.CanCollide = false
+	part.CanTouch = false
+	part.CanQuery = false
+	part.CastShadow = false
+	part.Parent = folder
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = limb
+	weld.Part1 = part
+	weld.Parent = part
+	return part
+end
+
+local function mark(parent, x, y, width, height, color, angle)
+	local rect = Instance.new("Frame")
+	rect.AnchorPoint = Vector2.new(0.5, 0.5)
+	rect.Position = UDim2.fromScale(x, y)
+	rect.Size = UDim2.fromScale(width, height)
+	rect.BackgroundColor3 = color
+	rect.BorderSizePixel = 0
+	rect.Rotation = angle or 0
+	rect.Parent = parent
+	return rect
+end
+
+local function insignia(part, face, colors, rookwell)
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "FactionInsignia"
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 160
+	gui.LightInfluence = 0.18
+	gui.Parent = part
+	local glyph = mark(gui, 0.5, 0.5, 0.8, 0.84, colors.Trim)
+	local accent = colors.Accent
+	if rookwell then
+		mark(glyph, 0.5, 0.12, 0.74, 0.06, accent)
+		mark(glyph, 0.18, 0.39, 0.06, 0.55, accent)
+		mark(glyph, 0.82, 0.39, 0.06, 0.55, accent)
+		mark(glyph, 0.34, 0.73, 0.38, 0.055, accent, 37)
+		mark(glyph, 0.66, 0.73, 0.38, 0.055, accent, -37)
+		mark(glyph, 0.5, 0.51, 0.29, 0.34, accent)
+		mark(glyph, 0.5, 0.64, 0.44, 0.09, accent)
+		for index = -1, 1 do
+			mark(glyph, 0.5 + index * 0.15, 0.33, 0.08, 0.15, accent)
+		end
+	else
+		mark(glyph, 0.5, 0.12, 0.46, 0.055, accent)
+		mark(glyph, 0.5, 0.88, 0.46, 0.055, accent)
+		mark(glyph, 0.2, 0.28, 0.34, 0.055, accent, -58)
+		mark(glyph, 0.81, 0.72, 0.34, 0.055, accent, -58)
+		mark(glyph, 0.2, 0.72, 0.34, 0.055, accent, 58)
+		mark(glyph, 0.81, 0.28, 0.34, 0.055, accent, 58)
+		for index = -1, 1 do
+			mark(glyph, 0.5 + index * 0.16, 0.5, 0.095, 0.45, accent, 28)
+		end
+	end
+end
+
+local function dressHead(folder, head, record, colors)
+	local style = record.Style
+	local smooth = Enum.Material.SmoothPlastic
+	if style ~= "Shaved" then
+		local tall = style == "Sweep" and 0.4 or 0.29
+		accessory(folder, head, "Hair Crown", Vector3.new(0.9, tall, 0.9), Vector3.new(0, 0.38, 0.07),
+			record.Hair, smooth, CFrame.Angles(0, 0, style == "Sweep" and -0.12 or 0), Enum.PartType.Ball)
+	end
+	if style == "Tie" or style == "Braid" then
+		local count = style == "Braid" and 3 or 2
+		for segment = 1, count do
+			accessory(folder, head, "Tied Hair", Vector3.new(0.31, 0.32, 0.28),
+				Vector3.new(0, 0.32 - 0.16 * segment, 0.45 + 0.035 * segment), record.Hair, smooth, nil, Enum.PartType.Ball)
+		end
+	elseif style == "Beard" then
+		accessory(folder, head, "Beard", Vector3.new(0.55, 0.21, 0.24), Vector3.new(0, -0.35, -0.43),
+			record.Hair, smooth, nil, Enum.PartType.Ball)
+	end
+	if record.Headset then
+		for _, side in {-1, 1} do
+			accessory(folder, head, "Headset Earpiece", Vector3.new(0.12, 0.33, 0.3),
+				Vector3.new(0.47 * side, 0.03, 0.08), colors.Trim, smooth, nil, Enum.PartType.Ball)
+		end
+	end
+end
+
+local function dressBody(folder, character, torso, record, palette)
+	local rookwell = record.FactionId == "faction.rookwell"
+	local fabric = Enum.Material.Fabric
+	local metal = Enum.Material.SmoothPlastic
+	for _, side in {-1, 1} do
+		local face = side == -1 and Enum.NormalId.Front or Enum.NormalId.Back
+		accessory(folder, torso, "Field Vest", Vector3.new(0.86, 0.8, 0.17), Vector3.new(0, 0.03, 0.49 * side), palette.Trim, fabric)
+		accessory(folder, torso, "Armor Panel", Vector3.new(0.72, 0.55, 0.12), Vector3.new(0, 0.02, 0.59 * side),
+			palette.Plate, metal, nil, rookwell and Enum.PartType.Block or Enum.PartType.Ball)
+		local patch = accessory(folder, torso, "Faction Patch", Vector3.new(0.24, 0.31, 0.04),
+			Vector3.new(side == -1 and -0.2 or 0, 0.13, 0.66 * side), palette.Trim, fabric)
+		insignia(patch, face, palette, rookwell)
+	end
+	for _, shoulder in {"Left", "Right"} do
+		local limb = character:FindFirstChild(shoulder .. "UpperArm") or character:FindFirstChild(shoulder .. " Arm")
+		if limb then
+			local side = shoulder == "Left" and -1 or 1
+			local rotation = rookwell and CFrame.Angles(0, 0, side * 0.16) or CFrame.identity
+			accessory(folder, limb, "Shoulder Panel", Vector3.new(0.34, 0.33, 1.01), Vector3.new(0.4 * side, 0.25, 0),
+				palette.Plate, fabric, rotation, rookwell and Enum.PartType.Block or Enum.PartType.Ball)
+			accessory(folder, limb, "Faction Arm Band", Vector3.new(0.11, 0.095, 0.62), Vector3.new(0.51 * side, 0.05, 0),
+				palette.Accent, fabric)
+		end
+	end
+end
+
+function OperatorService.Apply(_player, character, factionShortName, operatorId)
+	if type(factionShortName) ~= "string" then
+		return nil
+	end
+	local faction = string.lower(factionShortName)
+	local factionId = palettes[faction] and faction or "faction." .. faction
+	local palette = palettes[factionId]
+	local torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
+	local head = character:FindFirstChild("Head")
+	if not palette or not torso or not head then
+		return nil
+	end
+	local selectedId = type(operatorId) == "string" and string.lower(operatorId) or palette.Default
+	if not records[selectedId] and records["operator." .. selectedId] then
+		selectedId = "operator." .. selectedId
+	end
+	if not records[selectedId] or records[selectedId].FactionId ~= factionId then
+		selectedId = palette.Default
+	end
+	local record = records[selectedId]
+
+	local oldUniform = character:FindFirstChild("HostileOrdersUniform")
+	if oldUniform then
+		oldUniform:Destroy()
+	end
+	local colors = character:FindFirstChildOfClass("BodyColors") or Instance.new("BodyColors")
+	colors.HeadColor3 = record.Skin
+	colors.TorsoColor3 = record.Sleeve
+	colors.LeftArmColor3 = record.Sleeve
+	colors.RightArmColor3 = record.Sleeve
+	colors.LeftLegColor3 = palette.Trousers
+	colors.RightLegColor3 = palette.Trousers
+	colors.Parent = character
+	for _, side in {"Left", "Right"} do
+		local hand = character:FindFirstChild(side .. "Hand")
+		local foot = character:FindFirstChild(side .. "Foot")
+		if hand then hand.Color = palette.Gloves end
+		if foot then foot.Color = palette.Trim end
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "HostileOrdersUniform"
+	folder.Parent = character
+	dressHead(folder, head, record, palette)
+	dressBody(folder, character, torso, record, palette)
+	character:SetAttribute("OperatorId", selectedId)
+	character:SetAttribute("UniformSleeve", record.Sleeve)
+	character:SetAttribute("UniformGlove", palette.Gloves)
+	return selectedId
+end
+
+return OperatorService

@@ -1,4 +1,5 @@
 local Arsenal = require(if script then script.Parent.Arsenal else "./Arsenal")
+local Zombies = require(if script then script.Parent.ZombiesCatalog else "./ZombiesCatalog")
 
 local Progression = {
 	SchemaVersion = 1,
@@ -63,6 +64,7 @@ function Progression.newProfile()
 		challengeProgress = {},
 		claimedRewardIds = {},
 		matchReceipts = {},
+		zombiesReceipts = {},
 		lifetimeStats = { kills = 0, deaths = 0, assists = 0, matches = 0, wins = 0, draws = 0 },
 		zombiesRank = 1,
 		zombiesXP = 0,
@@ -131,6 +133,8 @@ function Progression.reconcile(stored)
 	profile.prestige = count(profile.prestige, Progression.MaximumPrestige)
 	profile.zombiesRank = math.max(1, count(profile.zombiesRank, Progression.MaximumRank))
 	profile.zombiesXP = count(profile.zombiesXP, 292050)
+	profile.zombiesRank, profile.zombiesXP =
+		advance(profile.zombiesRank, profile.zombiesXP, 0, Progression.rankXPRequired, Progression.MaximumRank)
 
 	for _, name in ipairs({ "kills", "deaths", "assists", "matches", "wins", "draws" }) do
 		profile.lifetimeStats[name] = count(profile.lifetimeStats[name])
@@ -299,6 +303,20 @@ function Progression.claimChallenge(profile, id, now)
 	return false, "Challenge has expired."
 end
 
+local function validReceiptTime(finishedAt, now)
+	return type(finishedAt) == "number" and finishedAt == finishedAt
+		and finishedAt <= now + 120 and finishedAt >= now - receiptLifetime
+end
+
+local function recordReceipt(receipts, id, now)
+	receipts[id] = now
+	for storedId, receivedAt in pairs(receipts) do
+		if type(receivedAt) ~= "number" or receivedAt < now - receiptLifetime then
+			receipts[storedId] = nil
+		end
+	end
+end
+
 function Progression.awardMatch(profile, matchId, awards, now)
 	if type(matchId) ~= "string" or #matchId == 0 or #matchId > 100 or type(awards) ~= "table" then
 		return false, "Invalid match award."
@@ -313,16 +331,11 @@ function Progression.awardMatch(profile, matchId, awards, now)
 		return false, "Invalid match result."
 	end
 	local finishedAt = awards.finishedAt or now
-	if type(finishedAt) ~= "number" or finishedAt ~= finishedAt or finishedAt > now + 120 or finishedAt < now - receiptLifetime then
+	if not validReceiptTime(finishedAt, now) then
 		return false, "Expired match award."
 	end
 
-	profile.matchReceipts[matchId] = now
-	for id, receivedAt in pairs(profile.matchReceipts) do
-		if type(receivedAt) ~= "number" or receivedAt < now - receiptLifetime then
-			profile.matchReceipts[id] = nil
-		end
-	end
+	recordReceipt(profile.matchReceipts, matchId, now)
 
 	local totals = {
 		kills = count(awards.kills, 50),
@@ -363,6 +376,75 @@ function Progression.awardMatch(profile, matchId, awards, now)
 		updateChallenges(profile, totals, now)
 	end
 	return true, { playerXP = playerXP, weaponXP = weaponXP }
+end
+
+function Progression.awardZombies(profile, rewardId, event, now)
+	if type(rewardId) ~= "string" or #rewardId == 0 or #rewardId > 100 or type(event) ~= "table" then
+		return false, "invalid"
+	end
+	local map = Zombies.MapById[event.mapId]
+	if not map or event.rewardId ~= rewardId or not validReceiptTime(event.finishedAt or now, now) then
+		return false, "invalid"
+	end
+	if profile.zombiesReceipts[rewardId] or profile.claimedRewardIds[rewardId] then
+		return false, "duplicate"
+	end
+
+	local rankXP
+	local round = count(event.round)
+	if event.firstQuest == true and rewardId == map.rewardId and round == 0 and not event.extracted then
+		rankXP = Zombies.ZombiesXP.firstQuest
+	elseif event.extracted == true and round == 0 and not event.firstQuest and rewardId ~= map.rewardId then
+		rankXP = Zombies.ZombiesXP.extraction
+	elseif round > 0 and not event.firstQuest and not event.extracted and rewardId ~= map.rewardId then
+		rankXP = Zombies.ZombiesXP.round
+	end
+	if not rankXP or event.zombiesXP ~= rankXP then
+		return false, "invalid"
+	end
+
+	local records = profile.zombiesRecords[map.id]
+	if type(records) ~= "table" then
+		records = {}
+		profile.zombiesRecords[map.id] = records
+	end
+	if event.firstQuest then
+		profile.claimedRewardIds[rewardId] = true
+		profile.ownedCosmetics[rewardId] = true
+		records.questComplete = true
+	else
+		recordReceipt(profile.zombiesReceipts, rewardId, now)
+		if event.extracted then
+			records.extractions = count(records.extractions) + 1
+		end
+	end
+	profile.zombiesRank, profile.zombiesXP =
+		advance(profile.zombiesRank, profile.zombiesXP, rankXP, Progression.rankXPRequired, Progression.MaximumRank)
+	if round > 0 then
+		records.highestRound = math.max(count(records.highestRound), round)
+		local weaponXP = type(event.weaponXP) == "table" and event.weaponXP or {}
+		local weaponKills = type(event.weaponKills) == "table" and event.weaponKills or {}
+		for _, weapon in ipairs(Arsenal.Weapons) do
+			local id = weapon.id
+			local xp = count(weaponXP[id], Zombies.WeaponXP.roundCap)
+			if xp > 0 then
+				awardWeaponXP(profile, id, xp)
+			end
+			local kills = count(weaponKills[id])
+			if kills > 0 then
+				local mastery = profile.masteryById[id] or { kills = 0, roleEvents = 0, zombiesKills = 0 }
+				mastery.zombiesKills += kills
+				profile.masteryById[id] = mastery
+				records.kills = count(records.kills) + kills
+				for _, tier in ipairs(Zombies.Mastery) do
+					if mastery.zombiesKills >= tier.kills then
+						profile.ownedCosmetics["camouflage.zombies." .. tier.id .. "." .. id] = true
+					end
+				end
+			end
+		end
+	end
+	return true, "recorded"
 end
 
 function Progression.prestige(profile)
