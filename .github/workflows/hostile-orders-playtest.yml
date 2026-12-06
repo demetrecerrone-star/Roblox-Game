@@ -54,6 +54,8 @@ jobs:
   build:
     needs: destination
     uses: ./.github/workflows/hostile-orders-verify.yml
+    with:
+      build_only: true
 
   upload:
     needs: [destination, build]

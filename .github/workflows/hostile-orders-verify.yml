@@ -7,6 +7,10 @@ on:
       - 'hostile-orders/**'
       - '.github/workflows/hostile-orders-verify.yml'
   workflow_call:
+    inputs:
+      build_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,7 +53,7 @@ jobs:
           path: hostile-orders/HostileOrders.rbxlx
           if-no-files-found: error
   connection:
-    if: github.ref == 'refs/heads/hostile-orders'
+    if: github.ref == 'refs/heads/hostile-orders' && inputs.build_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
