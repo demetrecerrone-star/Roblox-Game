@@ -60,6 +60,7 @@ local matchState = fixture({ Phase = "Waiting", Mode = "Standard" })
 local world = { ChildAdded = signal(), Now = 100 }
 function world:FindFirstChild() return nil end
 function world:GetServerTimeNow() return self.Now end
+local preloadedSounds = {}
 local services = {
 	Players = {
 		LocalPlayer = player,
@@ -76,18 +77,12 @@ local services = {
 	SoundService = {},
 	Workspace = world,
 	RunService = { Heartbeat = signal() },
-	ContentProvider = { PreloadAsync = function(_, sounds) assert(#sounds == 8) end },
+	ContentProvider = { PreloadAsync = function(_, sounds) preloadedSounds = table.clone(sounds) end },
 }
 
--- Exercise every cue with mock assets, including those awaiting an experience grant.
-local routing = table.clone(catalog)
-routing.clips = {}
-for key, clip in catalog.clips do
-	routing.clips[key] = table.clone(clip)
-	routing.clips[key].granted = true
-end
-routing.shotClip = function(category)
-	return if category == "shotgun" then "heavy" else "shot"
+-- Simulate experience grants while keeping the production catalog's routing and IDs.
+for _, clip in catalog.clips do
+	clip.granted = true
 end
 
 local instances = {}
@@ -106,11 +101,19 @@ setfenv(scriptChunk, setmetatable({
 		table.insert(instances, object)
 		return object
 	end },
-	require = function(name) assert(name == "AudioCatalog") return routing end,
+	require = function(name) assert(name == "AudioCatalog") return catalog end,
 	task = { spawn = function(callback) callback() end },
 }, { __index = getfenv(scriptChunk) }))
 scriptChunk()
 
+local remaining = table.clone(catalog.clips)
+for _, sound in preloadedSounds do
+	local key = sound.Name:match("^HostileOrders_(.+)$")
+	local clip = key and remaining[key]
+	assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
+	remaining[key] = nil
+end
+assert(next(remaining) == nil, "An approved cue missed the audio preload")
 assert(instances[1].Name == "HostileOrdersEffects" and math.abs(instances[1].Volume - 0.2) < 0.001)
 assert(instances[2].Name == "HostileOrdersMusic" and instances[2].Volume == 0.5)
 assert(#played == 1 and played[1].Name == "HostileOrders_staging" and played[1].Looped)
@@ -170,10 +173,10 @@ assert(played[8].SoundGroup == instances[1], "Decoy output bypassed the effects 
 world.Now += 1
 decoy:SetAttribute("DecoyReportAt", world.Now - 0.75)
 assert(#played == 8, "An already expired report replayed.")
-routing.clips.shot.granted = false
+catalog.clips.shot.granted = false
 decoy:SetAttribute("DecoyReportAt", world.Now)
 assert(#played == 8, "An ungranted decoy clip played.")
-routing.clips.shot.granted = true
+catalog.clips.shot.granted = true
 player:SetAttribute("InRange", true)
 world.Now += 0.08
 decoy:SetAttribute("DecoyReportAt", world.Now)
@@ -184,4 +187,25 @@ world.Now += 0.08
 decoy:SetAttribute("DecoyReportAt", world.Now)
 assert(#played == 8, "A removed decoy still emitted audio.")
 
-print("Audio client mock passed mix levels, staging, bounded positional playback, scoped decoy reports, Hardcore feedback and disconnect cleanup")
+local function assertCue(index, key)
+	local voice = played[index]
+	assert(#played == index and voice.Name == "HostileOrders_" .. key, "Expected exactly one " .. key .. " cue")
+	assert(voice.SoundId == "rbxassetid://" .. catalog.clips[key].id, "Incorrect asset ID for " .. key)
+	assert(voice.Parent == services.SoundService and voice.SoundGroup == instances[1], "Incorrect local effect routing")
+end
+
+matchState:SetAttribute("Mode", "Standard")
+player.Character:SetAttribute("Reloading", true)
+assertCue(9, "reload")
+player.Character:SetAttribute("Reloading", false)
+assert(#played == 9, "Finishing a reload replayed the reload cue")
+player.Character:SetAttribute("EquipmentPulse", 1)
+assertCue(10, "equipment")
+player.Character:SetAttribute("MeleePulse", 1)
+assertCue(11, "equipment")
+player.Character:SetAttribute("EliminationPulse", 2)
+assertCue(12, "confirm")
+matchState:SetAttribute("Phase", "Results")
+assertCue(13, "round")
+
+print("Audio client mock passed all eight asset routes, mix levels, staging, bounded positional playback, scoped decoy reports, Hardcore feedback and disconnect cleanup")
