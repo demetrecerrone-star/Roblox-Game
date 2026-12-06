@@ -1,4 +1,5 @@
 local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
 local Presentation = require(script.Parent.Presentation)
 local TouchLayout = require(script.Parent.TouchLayout)
 local Color = Presentation.Color
@@ -59,7 +60,7 @@ local viewSettings = {
 	end },
 }
 
-function SettingsPanel.open(panel, controller, onFocus)
+function SettingsPanel.open(panel, controller, onFocus, openTouchEditor)
 	local selectedTab = "Display"
 	local selectedAction = "fire"
 	local body = Presentation.frame(panel, "SettingsBody", UDim2.fromOffset(24, 164), UDim2.fromOffset(824, 211), nil, 1)
@@ -139,6 +140,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 	end
 
 	local selected
+	local editLayout
+	local preview
 	local viewport = Vector2.new(700, 320)
 	local function drawTouch()
 		local scale = settingRow(body, 0, 0, { "TouchScale", "Button size", "touchScale", { 0.80, 0.90, 1, 1.12, 1.24, 1.35 }, percent })
@@ -165,7 +168,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 		button(body, "ResetPosition", "RESET", 299, 149, 88, 40, function()
 			controller.edit({ touchOffsets = { [selectedAction] = { x = 0, y = 0 } } })
 		end)
-		local preview = Presentation.frame(body, "TouchPreview", UDim2.fromOffset(422, 0), UDim2.fromOffset(402, 189), Color.Background)
+		editLayout = button(body, "OpenTouchHudEditor", "DRAG TO EDIT HUD", 422, 0, 402, 42, openTouchEditor)
+		preview = Presentation.frame(body, "TouchPreview", UDim2.fromOffset(422, 50), UDim2.fromOffset(402, 147), Color.Background)
 		Presentation.stroke(preview)
 		local guide = Presentation.label(preview, "Select a button to move it.", UDim2.fromOffset(7, 3), UDim2.fromOffset(390, 24), 12, Color.Muted)
 		guide.TextXAlignment = Enum.TextXAlignment.Center
@@ -184,6 +188,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 		table.clear(fixed)
 		table.clear(previewButtons)
 		selected = nil
+		editLayout = nil
+		preview = nil
 		local focus = if selectedTab == "Audio" then drawAudio() elseif selectedTab == "Touch" then drawTouch()
 			elseif selectedTab == "Look" then drawLook() else drawDisplay()
 		onFocus(focus)
@@ -202,9 +208,13 @@ function SettingsPanel.open(panel, controller, onFocus)
 			record[1].Text = record[2] and record[2](value) or (value and "ON" or "OFF")
 		end
 		if selected then
+			local gamepad = UserInputService.PreferredInput == Enum.PreferredInput.Gamepad
+			editLayout.Visible = not gamepad
+			preview.Position = UDim2.fromOffset(422, gamepad and 0 or 50)
+			preview.Size = UDim2.fromOffset(402, gamepad and 189 or 147)
 			selected.Text = string.upper(selectedAction) .. " POSITION"
 			for key, sample in pairs(previewButtons) do
-				TouchLayout.apply(sample, key, viewport, current, 0.62)
+				TouchLayout.apply(sample, key, viewport, current, gamepad and 0.57 or 0.44)
 				local outline = sample:FindFirstChild("Outline")
 				outline.Color = (key == selectedAction or GuiService.SelectedObject == sample) and Color.Accent or Color.Border
 			end

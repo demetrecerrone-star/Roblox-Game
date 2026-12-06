@@ -18,6 +18,7 @@ local MapPreview = require(script.Parent.MapPreview)
 local RangePanel = require(script.Parent.RangePanel)
 local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
+local TouchHudEditor = require(script.Parent.TouchHudEditor)
 local Color = Presentation.Color
 
 local player = Players.LocalPlayer
@@ -147,6 +148,7 @@ state:GetAttributeChangedSignal("FeedSequence"):Connect(function()
 end)
 
 local matchNotice = Presentation.label(matchHud, "", UDim2.new(0.5, -200, 0, 63), UDim2.fromOffset(400, 22), 13, Color.Text, true)
+matchNotice.Name = "MatchNotice"
 matchNotice.TextXAlignment = Enum.TextXAlignment.Center
 
 local panelShade = Presentation.frame(full, "MenuBackground", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Background, 0.05)
@@ -192,6 +194,7 @@ local controls
 local characterDeathAt
 local render
 local loadoutEditor
+local closeTouchEditor
 
 local function inMatch()
 	return player:GetAttribute("InMatch") == true
@@ -272,7 +275,7 @@ local function selectable(target)
 end
 
 local function focusMenu()
-	if UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad or GuiService.MenuIsOpen then
+	if UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad or GuiService.MenuIsOpen or closeTouchEditor then
 		return
 	end
 	local current = GuiService.SelectedObject
@@ -324,6 +327,14 @@ end
 
 local function label(text, x, y, width, height, fontSize, color, bold)
 	return Presentation.label(panelBody, text, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height), fontSize, color, bold)
+end
+
+local function dismissTouchEditor()
+	if closeTouchEditor then
+		closeTouchEditor()
+		closeTouchEditor = nil
+		panelWindow.Visible = true
+	end
 end
 
 local function navigate(name)
@@ -703,6 +714,16 @@ local function buildSettings()
 	preferredButton, updatePanel = SettingsPanel.open(panelBody, playerSettings, function(target)
 		preferredButton = target
 		focusMenu()
+	end, function()
+		if closeTouchEditor or UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+			return
+		end
+		panelWindow.Visible = false
+		closeTouchEditor = TouchHudEditor.open(full, playerSettings.get(), function(offsets)
+			playerSettings.edit({ touchOffsets = offsets })
+			playerSettings.save()
+			dismissTouchEditor()
+		end, dismissTouchEditor)
 	end)
 end
 
@@ -848,6 +869,10 @@ local function panelAction(action)
 		return false
 	end
 	if action == "Back" then
+		if closeTouchEditor then
+			dismissTouchEditor()
+			return true
+		end
 		if overlay then
 			if overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
@@ -1076,7 +1101,9 @@ local function updateMatchHud(phase, joined, modalPage, activity)
 	elseif type(status) == "string" and status ~= "" then
 		matchNotice.Text = status
 	elseif practicing then
-		matchNotice.Text = RangePanel.hitText(player)
+		matchNotice.Text = if touch and (player:GetAttribute("RangeShots") or 0) == 0
+			then "Hold FIRE and drag to aim."
+			else RangePanel.hitText(player)
 	elseif not practicing and not activity then
 		local faction = player.Team and player.Team.Name
 		matchNotice.Text = faction == "Rookwell" and "Rookwell Defense Group" or (faction == "Harrow" and "Harrow Strategic Services" or "")
@@ -1166,6 +1193,7 @@ render = function()
 	previousInterlude = interlude
 	local page = phasePage(phase, joined, activity, interlude)
 	if page ~= renderedPage or (page == "SideInterlude" and activityChanged) then
+		dismissTouchEditor()
 		local selection = GuiService.SelectedObject
 		if renderedPage and selectable(selection) then
 			lastFocus[renderedPage] = selection.Name
@@ -1218,6 +1246,9 @@ render = function()
 end
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		dismissTouchEditor()
+	end
 	fitPanel()
 	render()
 	focusMenu()

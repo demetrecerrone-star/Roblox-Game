@@ -11,13 +11,22 @@ local renderSteps = {}
 local function signal()
 	local callbacks = {}
 	return {
+		Count = function() return #callbacks end,
 		Connect = function(_, callback)
-			table.insert(callbacks, callback)
-			return { Disconnect = function() end }
+			local connection = { callback = callback, connected = true }
+			table.insert(callbacks, connection)
+			return { Disconnect = function()
+				if connection.connected then
+					connection.connected = false
+					table.remove(callbacks, table.find(callbacks, connection))
+				end
+			end }
 		end,
 		Fire = function(_, ...)
-			for _, callback in table.clone(callbacks) do
-				callback(...)
+			for _, connection in table.clone(callbacks) do
+				if connection.connected then
+					connection.callback(...)
+				end
 			end
 		end,
 	}
@@ -49,7 +58,8 @@ function fakeInstance.new(class)
 			end
 			local eventNames = {
 				Activated = true, SelectionGained = true, SelectionLost = true, MouseEnter = true, MouseLeave = true,
-				InputBegan = true, InputEnded = true, TouchMoved = true, JumpRequest = true, WindowFocusReleased = true, WindowFocused = true,
+				InputBegan = true, InputChanged = true, InputEnded = true, TouchMoved = true, JumpRequest = true,
+				WindowFocusReleased = true, WindowFocused = true, Destroying = true,
 				MenuOpened = true, CharacterRemoving = true, Heartbeat = true, PromptShown = true,
 				PromptHidden = true, FocusLost = true, OnClientEvent = true,
 			}
@@ -146,6 +156,9 @@ function functions:IsDescendantOf(parent)
 end
 
 function functions:Destroy()
+	if self.Events.Destroying then
+		self.Events.Destroying:Fire()
+	end
 	for _, child in self:GetChildren() do
 		child:Destroy()
 	end
@@ -271,7 +284,7 @@ for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
-	"MatchResults",
+	"MatchResults", "TouchHudEditor",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -508,6 +521,105 @@ assert(profile.State.settings.vibration == false and player:GetAttribute("HOCont
 assert(profile.State.settings.lookSensitivity == 1.25 and profile.State.settings.aimSensitivity == 1.25)
 assert(profile.State.settings.scopeSensitivity == 1.25 and profile.State.settings.invertY)
 assert(profile.State.settings.controllerDeadzone == 0.20 and screen:GetAttribute("ControllerDeadzone") == 0.20)
+do
+	local inputService = service.UserInputService
+	local safe = assert(find("Screen"))
+	local saved = profile.State.settings.touchOffsets.fire
+	local beforeEditorListeners = inputService.InputChanged:Count()
+	local function chooseInput(preference)
+		inputService.PreferredInput = preference
+		inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+		frame()
+	end
+	local function openEditor()
+		click("OpenTouchHudEditor")
+		assert(not find("MenuViewport").Visible and screen:GetAttribute("MenuVisible"), "The fullscreen editor must keep gameplay modal.")
+		return assert(find("TouchHudEditor")), assert(find("EditTouchFIRE"))
+	end
+	local function fingerAt(button, viewport)
+		local finger = create("InputObject")
+		finger.UserInputType = roblox.Enum.UserInputType.Touch
+		finger.UserInputState = roblox.Enum.UserInputState.Begin
+		finger.Position = roblox.Vector3.new(button.Position.X.Scale * viewport.X, button.Position.Y.Scale * viewport.Y, 0)
+		return finger
+	end
+	local function moveFinger(finger, position)
+		finger.Position = position
+		finger.UserInputState = roblox.Enum.UserInputState.Change
+		inputService.InputChanged:Fire(finger, true)
+	end
+	local function releaseFinger(finger)
+		finger.UserInputState = roblox.Enum.UserInputState.End
+		inputService.InputEnded:Fire(finger, true)
+	end
+
+	click("TouchSettings")
+	frame()
+	assert(not find("OpenTouchHudEditor").Visible and find("MoveRight").Selectable, "Xbox keeps the selectable nudge controls.")
+	chooseInput(roblox.Enum.PreferredInput.Touch)
+	assert(find("OpenTouchHudEditor").Visible)
+	auditMenu("Touch Settings with fullscreen editor")
+	local editor, fireButton = openEditor()
+	local viewport = safe.AbsoluteSize
+	local finger = fingerAt(fireButton, viewport)
+	local startPosition = fireButton.Position
+	local startTouch = finger.Position
+	fireButton.InputBegan:Fire(finger)
+	local other = fingerAt(fireButton, viewport)
+	fireButton.InputBegan:Fire(other)
+	moveFinger(other, other.Position + roblox.Vector3.new(150, 55, 0))
+	releaseFinger(other)
+	assert(fireButton.Position == startPosition, "A second touch should not steal the drag.")
+	local moved = roblox.Vector3.new(viewport.X * 0.04, viewport.Y * -0.06, 0)
+	moveFinger(finger, startTouch + moved)
+	local draggedPosition = fireButton.Position
+	assert(math.abs(draggedPosition.X.Scale - startPosition.X.Scale - 0.04) < 0.001)
+	assert(math.abs(draggedPosition.Y.Scale - startPosition.Y.Scale + 0.06) < 0.001)
+	assert(profile.State.settings.touchOffsets.fire == saved, "The profile should stay unchanged until Apply.")
+	releaseFinger(finger)
+	moveFinger(finger, startTouch + moved * 2)
+	assert(fireButton.Position == draggedPosition, "Releasing outside the button must stop the drag.")
+	click("TouchHudApply")
+	assert(profile.LastAction[1] == "setSettings" and not find("TouchHudEditor") and find("OpenTouchHudEditor").Visible)
+	local applied = profile.State.settings.touchOffsets.fire
+	assert(math.abs(applied.x - saved.x - 0.04) < 0.001 and math.abs(applied.y - saved.y + 0.06) < 0.001)
+	assert(editor.Parent == nil)
+
+	editor, fireButton = openEditor()
+	local savedPosition = fireButton.Position
+	click("TouchHudReset")
+	assert(fireButton.Position ~= savedPosition)
+	click("TouchHudCancel")
+	assert(profile.State.settings.touchOffsets.fire == applied and not find("TouchHudEditor"))
+	editor, fireButton = openEditor()
+	assert(fireButton.Position == savedPosition, "Reopening must show the last applied position.")
+	local resizingFinger = fingerAt(fireButton, viewport)
+	fireButton.InputBegan:Fire(resizingFinger)
+	for _, dimensions in ipairs(compactSizes) do
+		local compact = roblox.Vector2.new(table.unpack(dimensions))
+		editor.AbsoluteSize = compact
+		editor:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		for _, control in ipairs(editor:GetChildren()) do
+			if control:IsA("GuiButton") then
+				local anchor = control.AnchorPoint or roblox.Vector2.zero
+				local width, height = control.Size.X.Offset, control.Size.Y.Offset
+				local x = control.Position.X.Scale * compact.X + control.Position.X.Offset - anchor.X * width
+				local y = control.Position.Y.Scale * compact.Y + control.Position.Y.Offset - anchor.Y * height
+				assert(x >= 0 and x + width <= compact.X and y >= 0 and y + height <= compact.Y,
+					"Editor should keep every control inside the safe area: " .. control.Name)
+			end
+		end
+		local afterResize = fireButton.Position
+		moveFinger(resizingFinger, resizingFinger.Position + roblox.Vector3.new(40, 40, 0))
+		assert(fireButton.Position == afterResize, "A touch captured under the old viewport must be released after a resize.")
+	end
+	input("Back")
+	assert(not find("TouchHudEditor") and find("OpenTouchHudEditor").Visible, "Backing out should keep the Touch Controls tab open.")
+	openEditor()
+	chooseInput(roblox.Enum.PreferredInput.Gamepad)
+	assert(not find("TouchHudEditor") and find("MenuViewport").Visible and find("MoveRight").Selectable)
+	assert(inputService.InputChanged:Count() == beforeEditorListeners, "Closing the editor must release global drag listeners.")
+end
 click("Back")
 click("JoinStandard")
 action("Queue", "Standard")
@@ -583,6 +695,9 @@ do
 	frame()
 end
 assert(find("TouchFIRE").Position.X.Scale < 0.25, "Left-side touch settings are applied to the in-match HUD.")
+local expectedFireX, expectedFireY = runModule(client.TouchLayout).bounds("fire", find("TouchActions").AbsoluteSize, profile.State.settings)
+assert(math.abs(find("TouchFIRE").Position.X.Scale - expectedFireX) < 0.001
+	and math.abs(find("TouchFIRE").Position.Y.Scale - expectedFireY) < 0.001, "Gameplay must use the applied editor position.")
 local touchInspect = assert(find("TouchINSPECT"))
 touchInspect.InputBegan:Fire({ UserInputType = roblox.Enum.UserInputType.Touch })
 assert(player.Character:GetAttribute("LocalInspectPulse") == 1 and touchInspect.Position.X.Scale < 0.40)
@@ -748,6 +863,9 @@ player:SetAttribute("InRange", true)
 player:SetAttribute("RangeDistance", "Mid")
 player:SetAttribute("RangeMovement", "Stationary")
 player:SetAttribute("RangeTargetHealth", 100)
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+frame()
+assert(find("MatchNotice").Text == "Hold FIRE and drag to aim.")
 player:SetAttribute("RangeShots", 4)
 player:SetAttribute("RangeHits", 3)
 player:SetAttribute("RangeKnockdowns", 1)
@@ -755,6 +873,8 @@ player:SetAttribute("RangeLastDamage", 37)
 player:SetAttribute("RangeLastTimeToKill", 0.25)
 frame()
 assert(find("MatchClock"):FindFirstChild("Label").Text == "ACCURACY 75%  •  DOWN 1")
+assert(find("MatchNotice").Text:find("DAMAGE", 1, true), "Practice results replace the touch gesture hint after firing.")
+service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
 input("Pause")
 auditMenu("Range Pause")
 click("Resume")

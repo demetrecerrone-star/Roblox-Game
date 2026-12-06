@@ -16,6 +16,8 @@ Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesi
 
 Inspect your equipped weapon with D-pad Down on Xbox, the configurable **INSPECT** button on Android, or **I** on keyboard. Inspection is a local animation and cancels when you aim, fire, reload, swap, sprint, or use equipment.
 
+On Android, hold **FIRE** to keep shooting. Drag the firing thumb to aim, or aim with a second finger. Open **Settings → Touch Controls → Drag to Edit HUD** to move the action buttons at gameplay size and apply the layout to your profile.
+
 ## Build and verify
 
 Install Rojo 7.7.1, Luau 0.749, Lune 0.11.2 and Python 3. Run `tools/verify.sh` from this project directory. It compiles all Luau, runs rule tests and offline runtime fixtures, and produces `HostileOrders.rbxlx`. GitHub Actions attaches the verified file as `HostileOrders-build-only`.
