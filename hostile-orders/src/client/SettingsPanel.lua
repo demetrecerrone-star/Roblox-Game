@@ -39,6 +39,7 @@ local viewSettings = {
 	{ "ReduceFlash", "Reduce flash effects", "reduceFlashes" },
 	{ "ReduceMotion", "Reduce camera motion", "reducedMotion" },
 	{ "Subtitles", "Campaign subtitles", "subtitles" },
+	{ "Vibration", "Controller vibration", "vibration" },
 	{ "ToggleAim", "Controller aim", "toggleAim", nil, function(value)
 		return value and "TOGGLE" or "HOLD"
 	end },
@@ -88,8 +89,8 @@ function SettingsPanel.open(panel, controller, onFocus)
 	local function drawDisplay()
 		local first
 		for index, row in ipairs(viewSettings) do
-			local x = index > 3 and 423 or 0
-			local y = (index - 1) % 3 * 58
+			local x = index > 4 and 423 or 0
+			local y = (index - 1) % 4 * 53
 			local control = settingRow(body, x, y, row)
 			first = first or control
 		end

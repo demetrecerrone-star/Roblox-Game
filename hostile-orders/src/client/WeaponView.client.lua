@@ -29,8 +29,6 @@ local lastCharacter
 local lastUniform
 local lastWorldWeapon
 local hiddenParts = {}
-local quietSounds = {}
-local quietElapsed = 0
 
 local function solidPart(model, name, color, size, frame, material)
 	local part = Instance.new("Part")
@@ -210,38 +208,6 @@ local function animateSpecial(camera, timestamp, reducedMotion)
 	return true
 end
 
-local function updateFootsteps(delta)
-	quietElapsed += delta
-	if quietElapsed < 0.3 then
-		return
-	end
-	quietElapsed = 0
-	local applicable = {}
-	for _, other in Players:GetPlayers() do
-		local character = other.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		local sound = root and root:FindFirstChild("Running")
-		if not (sound and (sound:IsA("Sound") or sound:IsA("AudioPlayer")) and character:GetAttribute("perk.quiet-step")) then
-			continue
-		end
-		applicable[sound] = true
-		local baseline = quietSounds[sound]
-		if baseline == nil or math.abs(sound.Volume - baseline * 0.65) > 0.001 then
-			baseline = sound.Volume
-			quietSounds[sound] = baseline
-			sound.Volume = baseline * 0.65
-		end
-	end
-	for sound, baseline in pairs(quietSounds) do
-		if not applicable[sound] then
-			if sound.Parent and math.abs(sound.Volume - baseline * 0.65) <= 0.001 then
-				sound.Volume = baseline
-			end
-			quietSounds[sound] = nil
-		end
-	end
-end
-
 local function reloadFraction(character, serverTime)
 	local startAt = character:GetAttribute("ReloadStartAt") or 0
 	local finishAt = character:GetAttribute("ReloadFinishAt") or 0
@@ -251,7 +217,6 @@ local function reloadFraction(character, serverTime)
 	return 0
 end
 
-RunService.Heartbeat:Connect(updateFootsteps)
 RunService:BindToRenderStep("HostileOrdersWeaponView", Enum.RenderPriority.Camera.Value + 4, function(delta)
 	local character = player.Character
 	local camera = workspace.CurrentCamera

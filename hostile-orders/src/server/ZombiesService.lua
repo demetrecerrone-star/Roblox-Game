@@ -969,6 +969,10 @@ function Zombies.declineInvite(target, requestId)
 	return true
 end
 
+function Zombies.hasReservedSeat(player)
+	return hasActiveReservation(player, clock())
+end
+
 function Zombies.tryRejoin(player)
 	local playerId = player.UserId
 	local run = reservations[playerId]

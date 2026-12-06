@@ -10,6 +10,7 @@ local Layouts = require(script.Parent.CampaignLayouts)
 local World = require(script.Parent.CampaignWorld)
 local Cinematics = require(script.Parent.CampaignCinematics)
 local Screen = require(script.Parent.CampaignSceneSession)
+local Cast = require(script.Parent.CampaignCast)
 
 local Campaign = {}
 local sessions = {}
@@ -265,18 +266,10 @@ local function evidenceProps(session)
 	end
 end
 
-local castColors = {
-	Mason = Color3.fromRGB(65, 91, 105),
-	Vega = Color3.fromRGB(69, 123, 139),
-	Hale = Color3.fromRGB(72, 100, 117),
-	Cross = Color3.fromRGB(88, 113, 122),
-	Sable = Color3.fromRGB(118, 107, 67),
+local escortColors = {
 	Graves = Color3.fromRGB(112, 93, 71),
-	Flint = Color3.fromRGB(131, 110, 81),
-	Nyx = Color3.fromRGB(129, 118, 79),
 	Mercer = Color3.fromRGB(153, 173, 177),
 	Witness = Color3.fromRGB(140, 129, 117),
-	Vale = Color3.fromRGB(108, 88, 105),
 }
 
 local function scenePoint(session, zone, coordinates)
@@ -307,12 +300,13 @@ local function cinematic(session, stage)
 
 	local skipAt = if opening then -zone.forwardSize / 2 + 11 else zone.forwardSize / 2 - 11
 	preparePrompt(session, plan.name, "Skip scene", localPoint(session, zone, 0, skipAt, 1.15), finish)
+	local rigs = {}
 	for _, role in plan.cast do
 		local position = scenePoint(session, zone, role.stand)
 		local facing = scenePoint(session, zone, role.facing)
-		local model = actor(session, role.name, position, castColors[role.name] or Color3.fromRGB(97, 115, 131), false)
-		local eyeLine = model:GetPivot().Position
-		model:PivotTo(CFrame.lookAt(eyeLine, eyeLine + facing - position))
+		local rig = Cast.create(role.name, position, facing)
+		rig.model.Parent = stage
+		table.insert(rigs, rig)
 	end
 
 	setDisplay(session, plan.name, if opening then state.mission.briefing else "")
@@ -343,12 +337,15 @@ local function cinematic(session, stage)
 		end
 
 		local comfort = sceneCamera(session, zone, plan.comfort.position, plan.comfort.focus)
-		for _, shot in plan.shots do
+		for index, shot in plan.shots do
 			if not stillCurrent() then
 				return
 			end
 			local first = sceneCamera(session, zone, shot.from, shot.focus)
 			local last = sceneCamera(session, zone, shot.to, shot.focus)
+			if shot.speaker then
+				Cast.cue(rigs, shot.speaker, index)
+			end
 			setDisplay(session, plan.name, shot.text or (if opening then state.mission.briefing else ""), shot.speaker)
 			Screen.publish(camera, first, last, comfort, Workspace:GetServerTimeNow(), shot.duration, shot.fov)
 			task.wait(shot.duration)
@@ -377,7 +374,7 @@ local function escortObjective(session, stage, objective, zone)
 	local companionName = escortByMission[session.state.mission.number] or "Companion"
 	local start = localPoint(session, zone, -2.75, -9, 0)
 	local destination = localPoint(session, zone, 0, zone.forwardSize / 2 - 7, 0)
-	local companionColor = castColors[companionName] or Color3.fromRGB(87, 132, 150)
+	local companionColor = escortColors[companionName] or Color3.fromRGB(87, 132, 150)
 	local companion = actor(session, companionName, start, companionColor, false)
 	local startPrompt
 	startPrompt = preparePrompt(session, companionName, "Start escort", start + Vector3.yAxis * 1.15, function()

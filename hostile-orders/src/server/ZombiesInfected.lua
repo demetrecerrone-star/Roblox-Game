@@ -14,17 +14,41 @@ local colors = {
 	containment_brute = Color3.fromRGB(121, 106, 93),
 }
 
+local function pose(enemy, name, now, duration, speed)
+	speed = speed or 0
+	if enemy.pose == name and enemy.poseSpeed == speed then
+		return
+	end
+	enemy.pose = name
+	enemy.poseSpeed = speed
+	enemy.poseEnds = if duration then now + duration else 0
+	local model = enemy.model
+	model:SetAttribute("InfectedPoseStartAt", now)
+	model:SetAttribute("InfectedPoseEndAt", enemy.poseEnds)
+	model:SetAttribute("InfectedPoseSpeed", speed)
+	model:SetAttribute("InfectedPose", name)
+end
+
+local function approachPose(enemy, name, now, speed)
+	if enemy.pose == "Strike" and now < enemy.poseEnds then
+		return
+	end
+	pose(enemy, name, now, nil, speed)
+end
+
 local function bodyPart(model, anchor, name, size, offset, color, shape)
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = size
-	part.CFrame = anchor * CFrame.new(offset)
+	local rest = CFrame.new(offset)
+	part.CFrame = anchor * rest
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanTouch = false
 	part.Color = color
 	part.Material = Enum.Material.SmoothPlastic
 	part.Shape = shape or Enum.PartType.Block
+	part:SetAttribute("InfectedRest", rest)
 	part.Parent = model
 	return part
 end
@@ -38,8 +62,12 @@ function Infected.spawn(parent, position, enemy, stats)
 	local anchor = CFrame.new(position)
 	local color = colors[enemy.id]
 	local jacket = color:Lerp(Color3.fromRGB(28, 33, 34), 0.49)
-	local torso = bodyPart(model, anchor, "Torso", Vector3.new(2.05, 2.15, 1.1) * size, Vector3.zero, jacket)
-	model.PrimaryPart = torso
+	local pivot = bodyPart(model, anchor, "PoseAnchor", Vector3.one * 0.24, Vector3.zero, jacket)
+	pivot.Transparency = 1
+	pivot.CanQuery = false
+	pivot.CastShadow = false
+	model.PrimaryPart = pivot
+	bodyPart(model, anchor, "Torso", Vector3.new(2.05, 2.15, 1.1) * size, Vector3.zero, jacket)
 	bodyPart(model, anchor, "Head", Vector3.new(1.25, 1.4, 1.25) * size, Vector3.new(0, 1.64, -0.06) * size,
 		color, Enum.PartType.Ball)
 	bodyPart(model, anchor, "Left Arm", Vector3.new(0.56, 2.0, 0.69) * size, Vector3.new(-1.25, 0, -0.12) * size, color)
@@ -60,11 +88,15 @@ function Infected.spawn(parent, position, enemy, stats)
 	highlight.Parent = model
 	model:SetAttribute("InfectedType", enemy.id)
 	model:SetAttribute("Health", stats.health)
-	model.Parent = parent
-	return {
+	model:SetAttribute("InfectedStrideOffset", (position.X * 0.21 + position.Z * 0.13) % (2 * math.pi))
+	local now = Workspace:GetServerTimeNow()
+	local actor = {
 		model = model, type = enemy.id, health = stats.health, stats = stats, height = height,
-		highlight = highlight, lastMoveAt = Workspace:GetServerTimeNow(), nextAttack = 0, nextPath = 0,
+		highlight = highlight, lastMoveAt = now, nextAttack = 0, nextPath = 0,
 	}
+	pose(actor, "Idle", now)
+	model.Parent = parent
+	return actor
 end
 
 local function lineClear(from, to, params)
@@ -103,6 +135,7 @@ end
 function Infected.tick(enemy, target, params, now, delta)
 	if now < (enemy.pausedUntil or 0) then
 		enemy.lastMoveAt = now
+		pose(enemy, "Stagger", now, enemy.pausedUntil - now)
 		return nil
 	end
 	local from = enemy.model:GetPivot().Position
@@ -115,9 +148,12 @@ function Infected.tick(enemy, target, params, now, delta)
 		if now >= enemy.telegraphUntil then
 			enemy.telegraphUntil = nil
 			enemy.highlight.Enabled = false
+			pose(enemy, "Strike", now, 0.42)
 			if distance <= reach and visible then
 				return enemy.stats.damage
 			end
+		else
+			pose(enemy, "Windup", now, enemy.telegraphUntil - now)
 		end
 		return nil
 	end
@@ -129,9 +165,15 @@ function Infected.tick(enemy, target, params, now, delta)
 			if enemy.type == "containment_brute" then
 				enemy.highlight.Enabled = true
 				enemy.telegraphUntil = now + 0.8
+				pose(enemy, "Windup", now, 0.8)
 			else
+				pose(enemy, "Strike", now, 0.29)
 				return enemy.stats.damage
 			end
+		elseif enemy.nextAttack - now <= 0.37 then
+			pose(enemy, "Windup", now, enemy.nextAttack - now)
+		else
+			approachPose(enemy, "Idle", now)
 		end
 		return nil
 	end
@@ -141,6 +183,7 @@ function Infected.tick(enemy, target, params, now, delta)
 	else
 		findPath(enemy, from, to, now)
 		if not enemy.path then
+			approachPose(enemy, "Idle", now)
 			return nil
 		end
 		local waypoint = enemy.path[enemy.nextWaypoint]
@@ -152,10 +195,12 @@ function Infected.tick(enemy, target, params, now, delta)
 		end
 		if not waypoint then
 			enemy.path = nil
+			approachPose(enemy, "Idle", now)
 			return nil
 		end
 		to = Vector3.new(waypoint.Position.X, from.Y, waypoint.Position.Z)
 		if not lineClear(from, to, params) then
+			approachPose(enemy, "Idle", now)
 			return nil
 		end
 	end
@@ -167,6 +212,10 @@ function Infected.tick(enemy, target, params, now, delta)
 		local nextPosition = from + direction * math.min(displacement.Magnitude, speed * delta)
 		enemy.model:PivotTo(CFrame.lookAt(nextPosition, nextPosition + direction))
 		enemy.lastMoveAt = now
+		local closing = visible and distance <= reach + 2.2 and now >= enemy.nextAttack - 0.35
+		approachPose(enemy, if closing then "Approach" else "Chase", now, speed)
+	else
+		approachPose(enemy, "Idle", now)
 	end
 	return nil
 end

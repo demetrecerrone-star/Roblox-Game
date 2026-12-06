@@ -22,6 +22,7 @@ local state = shared:WaitForChild("MatchState")
 local remotes = shared:WaitForChild("Remotes")
 local lobby = shared:FindFirstChild("LobbyAction") or remotes:WaitForChild("LobbyAction")
 local Arsenal = require(shared:WaitForChild("Arsenal"))
+local ZombiesCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 local SettingsRules = require(shared:WaitForChild("SettingsRules"))
 local function inRange()
 	return player:GetAttribute("InRange") == true
@@ -192,6 +193,7 @@ local function settingChanged(settings)
 	player:SetAttribute("HOMasterVolume", settings.masterVolume)
 	player:SetAttribute("HOMusicVolume", settings.musicVolume)
 	player:SetAttribute("HOEffectsVolume", settings.effectsVolume)
+	player:SetAttribute("HOControllerVibration", settings.vibration)
 	fitPanel()
 end
 
@@ -298,11 +300,19 @@ local function buildLobby()
 	local rank = label("", 640, 30, 208, 30, 15, Color.Accent, true)
 	rank.TextXAlignment = Enum.TextXAlignment.Right
 	local queueStatus = label("", 24, 310, 824, 27, 16, Color.Accent, true)
-	local inviteBanner = menuButton("ZombiesInbox", "ZOMBIES INVITE", 24, 307, 435, 32, function()
+	queueStatus.Name = "LobbyQueueStatus"
+	local inviteBanner = menuButton("ZombiesInbox", "ZOMBIES INVITE", 24, 307, 285, 32, function()
 		navigate("ZombiesInbox")
 	end)
 	inviteBanner.Visible = false
 	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
+	local cancelZombies = menuButton("CancelZombiesQueue", "CANCEL ZOMBIES QUEUE", 265, 340, 196, 40, function()
+		if SideModes.zombiesQueueMap(player) then
+			lobby:FireServer("ZombiesCancelQueue")
+		end
+	end)
+	cancelZombies.TextSize = 13
+	cancelZombies.Visible = false
 	local joinButtons = {}
 	local playlists = {
 		{ "Standard", "100 health, regeneration, full HUD", "Friendly fire off" },
@@ -362,9 +372,14 @@ local function buildLobby()
 		local queued = queue and queue ~= ""
 		queueStatus.Text = queued and (queue .. " queue  •  Waiting for a full 5v5 match") or "Select a playlist to queue"
 		rangeButton.Visible = not queued
+		local zombiesQueue = SideModes.describeZombiesQueue(player, ZombiesCatalog)
+		cancelZombies.Visible = zombiesQueue ~= nil
+		selectedClass.Size = UDim2.fromOffset(zombiesQueue and 232 or 443, 25)
 		local inviteId = ZombiesInvitations.current(player)
 		inviteBanner.Visible = inviteId ~= nil
-		queueStatus.Visible = not inviteBanner.Visible
+		queueStatus.Visible = not inviteBanner.Visible or zombiesQueue ~= nil
+		queueStatus.Position = UDim2.fromOffset(inviteBanner.Visible and 324 or 24, 310)
+		queueStatus.Size = UDim2.fromOffset(inviteBanner.Visible and 524 or 824, 27)
 		if inviteId then
 			local inviter = player:GetAttribute("ZombiesInviteName") or ""
 			inviteBanner.Text = inviter ~= "" and ("ZOMBIES INVITE   •   " .. inviter) or "ZOMBIES INVITE"
@@ -373,11 +388,15 @@ local function buildLobby()
 		local isPartyMember = leader ~= 0 and leader ~= player.UserId
 		local partySize = player:GetAttribute("PartySize") or 1
 		partyButton.Text = (player:GetAttribute("PartyInviteFrom") or 0) ~= 0 and "PARTY INVITE" or ("PARTY  " .. partySize .. "/5")
-		for _, attribute in ipairs({ "QueueNotice", "LobbyNotice", "PartyNotice" }) do
-			local notice = player:GetAttribute(attribute)
-			if type(notice) == "string" and notice ~= "" then
-				queueStatus.Text = notice
-				break
+		if zombiesQueue then
+			queueStatus.Text = zombiesQueue
+		else
+			for _, attribute in ipairs({ "QueueNotice", "LobbyNotice", "PartyNotice" }) do
+				local notice = player:GetAttribute(attribute)
+				if type(notice) == "string" and notice ~= "" then
+					queueStatus.Text = notice
+					break
+				end
 			end
 		end
 		for index, playlist in ipairs(playlists) do
@@ -624,7 +643,9 @@ local function buildModes()
 		for index, mode in ipairs({ "Zombies", "Campaign" }) do
 			local available = state:GetAttribute(mode .. "Available") == true
 			local coop = mode == "Zombies" and state:GetAttribute("ZombiesCoopAvailable") == true
-			descriptions[index].Text = available and (queued and "Leave your multiplayer queue to open this preview." or (coop and "Solo or 2–4 players in a party" or "Solo graybox preview")) or "In development"
+			local public = mode == "Zombies" and state:GetAttribute("ZombiesPublicQueueAvailable") == true
+			local summary = public and "Solo, private party, or public co-op" or (coop and "Solo or 2–4 players in a party" or "Solo graybox preview")
+			descriptions[index].Text = available and (queued and "Leave your multiplayer queue to open this preview." or summary) or "In development"
 			modeButtons[index].Visible = available and not queued
 		end
 	end
@@ -656,7 +677,9 @@ end
 
 local function buildZombies()
 	local coop = state:GetAttribute("ZombiesCoopAvailable") == true
-	header("ZOMBIES", coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW", function()
+	local public = state:GetAttribute("ZombiesPublicQueueAvailable") == true
+	local detail = public and "SOLO, PRIVATE PARTY, OR PUBLIC QUEUE" or (coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW")
+	header("ZOMBIES", detail, function()
 		navigate("Modes")
 	end)
 	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())

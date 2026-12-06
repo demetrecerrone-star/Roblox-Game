@@ -9,6 +9,7 @@ local catalog = require("./ZombiesCatalog")
 local function newRuntime()
 	local time = 10
 	local jobs, players, awards, parties = {}, {}, {}, {}
+	local zombieStarts, failedPartyStarts = {}, 0
 
 	local function schedule(at, thread, args)
 		table.insert(jobs, { at = at, thread = thread, args = args })
@@ -154,7 +155,10 @@ local function newRuntime()
 		isActive = function(player) return campaignUsers[player] == true end,
 		isPlaying = function(player) return campaignUsers[player] == true end,
 		canDamageTarget = function() return false end,
-		start = function(player)
+		start = function(player, mission)
+			if mission == "missing" then
+				return false, "This campaign mission is unavailable."
+			end
 			campaignUsers[player] = true
 			return true
 		end,
@@ -177,11 +181,19 @@ local function newRuntime()
 		bindCharacter = function() end,
 		getLoadout = function() return nil end,
 		start = function(player)
+			if player.failZombiesSolo then
+				return false
+			end
 			zombieUsers[player] = true
 			return true
 		end,
 		startParty = function(roster, mapId, respawn)
-			assert(mapId == "quarantine_zero" and type(respawn) == "function")
+			assert(catalog.MapById[mapId] and type(respawn) == "function")
+			if failedPartyStarts > 0 then
+				failedPartyStarts -= 1
+				return false
+			end
+			table.insert(zombieStarts, { roster = table.clone(roster), map = mapId, time = time })
 			for _, player in roster do
 				zombieUsers[player] = true
 				zombiePartyUsers[player] = true
@@ -216,6 +228,9 @@ local function newRuntime()
 			end
 			zombieUsers[player] = nil
 			zombiePartyUsers[player] = nil
+		end,
+		hasReservedSeat = function(player)
+			return zombieReservations[player.UserId] == true or player.reservedZombiesSeat == true
 		end,
 		tryRejoin = function(player)
 			if not zombieReservations[player.UserId] then
@@ -300,7 +315,13 @@ local function newRuntime()
 	spawn(runtime.Start)
 	advance(time)
 
-	local fixture = { state = state, runtime = runtime, players = players, awards = awards }
+	local fixture = { state = state, runtime = runtime, players = players, awards = awards, zombieStarts = zombieStarts }
+	function fixture.failZombiesStarts(attempts)
+		failedPartyStarts = attempts
+	end
+	function fixture.now()
+		return time
+	end
 	function fixture.add(id, profileStatus)
 		local player = attributes({ UserId = id, DisplayName = "Player " .. id, Parent = service, spawns = {} })
 		player:SetAttribute("ProfileStatus", profileStatus or "Ready")
@@ -598,7 +619,11 @@ squad.action(outsider, "ZombiesDeclineInvite", invite)
 assert(outsider:GetAttribute("ZombiesInviteId") == nil)
 squad.action(leader, "ZombiesInvite", outsider.UserId)
 squad.wait(0.2)
+squad.action(outsider, "ZombiesQueue", "dead_freight")
+assert(squad.state:GetAttribute("ZombiesPublicQueueCount") == 1)
+squad.wait(0.2)
 squad.action(outsider, "ZombiesAcceptInvite", invite)
+assert(squad.state:GetAttribute("ZombiesPublicQueueCount") == 0)
 assert(squad.runtime.GetMode(outsider) == "Zombies" and outsider.Character.root.Position.zombies)
 assert(#outsider.spawns == outsiderSpawns + 1)
 squad.wait(0.2)
@@ -614,4 +639,160 @@ oversized.group(five)
 oversized.action(five[1], "ZombiesCoopStart", "quarantine_zero")
 assert(oversized.runtime.GetMode(five[1]) == "Standard" and five[1]:GetAttribute("ZombiesNotice") ~= "")
 
-print("Passed Hostile Orders Match.create lifecycle scenarios in a mocked Roblox server")
+
+local public = newRuntime()
+local firstPublic, secondPublic, unready = public.add(51), public.add(52), public.add(53, "Loading")
+assert(public.state:GetAttribute("ZombiesPublicQueueAvailable"))
+assert(public.state:GetAttribute("ZombiesPublicQueueCount") == 0)
+public.action(unready, "ZombiesQueue", "dead_freight")
+assert(unready:GetAttribute("ZombiesQueueMap") == "" and unready:GetAttribute("ZombiesQueueNotice") ~= "")
+public.action(firstPublic, "ZombiesQueue", "missing")
+assert(public.state:GetAttribute("ZombiesPublicQueueCount") == 0)
+public.wait(0.2)
+firstPublic.reservedZombiesSeat = true
+public.action(firstPublic, "ZombiesQueue", "dead_freight")
+assert(firstPublic:GetAttribute("ZombiesQueueMap") == "")
+firstPublic.reservedZombiesSeat = nil
+public.wait(0.2)
+public.action(firstPublic, "ZombiesQueue", "dead_freight")
+assert(firstPublic:GetAttribute("ZombiesQueueCount") == 1 and firstPublic:GetAttribute("ZombiesQueueStartsAt") == 0)
+public.wait(13)
+assert(#public.zombieStarts == 0, "public queue launched a solo zombie match")
+public.action(secondPublic, "ZombiesQueue", "silent_ridge")
+local firstDeadline = public.now() + 12
+assert(firstPublic:GetAttribute("ZombiesQueueStartsAt") == firstDeadline)
+assert(public.state:GetAttribute("ZombiesPublicQueueStartsAt") == firstDeadline)
+public.wait(0.3)
+public.action(firstPublic, "ZombiesQueue", "quarantine_zero")
+assert(firstPublic:GetAttribute("ZombiesQueueMap") == "quarantine_zero")
+assert(firstPublic:GetAttribute("ZombiesQueueStartsAt") == firstDeadline and public.state:GetAttribute("ZombiesPublicQueueCount") == 2)
+public.action(secondPublic, "ZombiesCancelQueue")
+assert(secondPublic:GetAttribute("ZombiesQueueMap") == "" and secondPublic:GetAttribute("ZombiesQueueNotice") ~= "")
+assert(firstPublic:GetAttribute("ZombiesQueueStartsAt") == 0 and public.state:GetAttribute("ZombiesPublicQueueCount") == 1)
+public.wait(0.3)
+public.action(secondPublic, "ZombiesQueue", "silent_ridge")
+local freshDeadline = public.now() + 12
+assert(firstPublic:GetAttribute("ZombiesQueueStartsAt") == freshDeadline and freshDeadline > firstDeadline)
+public.wait(11.95)
+assert(#public.zombieStarts == 0, "a pair launched before the twelve-second fill window")
+public.wait(0.4)
+local pair = public.zombieStarts[1]
+assert(pair and #pair.roster == 2 and pair.roster[1] == firstPublic and pair.roster[2] == secondPublic)
+assert(pair.map == "quarantine_zero", "changing preference must keep the oldest tie-break position")
+assert(public.state:GetAttribute("ZombiesPublicQueueCount") == 0)
+assert(firstPublic:GetAttribute("ZombiesQueueMap") == "" and #firstPublic.spawns == 2 and firstPublic.Character.root.Position.zombies)
+assert(secondPublic:GetAttribute("ZombiesQueueMap") == "" and #secondPublic.spawns == 2 and secondPublic.Character.root.Position.zombies)
+assert(not unready.Character.root.Position.zombies)
+
+local full = newRuntime()
+local publicRoster = {}
+for id = 1, 6 do
+	publicRoster[id] = full.add(id)
+end
+full.group({ publicRoster[1], publicRoster[6] })
+for _, preference in { "dead_freight", "silent_ridge", "silent_ridge", "quarantine_zero", "dead_freight" } do
+	local index = (full.state:GetAttribute("ZombiesPublicQueueCount") or 0) + 1
+	full.action(publicRoster[index], "ZombiesQueue", preference)
+end
+full.wait(0.3)
+local quartet = full.zombieStarts[1]
+assert(quartet and quartet.map == "silent_ridge", "public map vote did not follow plurality")
+assert(#quartet.roster == 4 and quartet.roster[1] == publicRoster[1] and quartet.roster[4] == publicRoster[4])
+assert(not publicRoster[5].Character.root.Position.zombies and publicRoster[5]:GetAttribute("ZombiesQueueCount") == 1)
+assert(not publicRoster[6].Character.root.Position.zombies and publicRoster[6]:GetAttribute("ZombiesQueueMap") == "",
+	"individual opt-in silently grouped social party members")
+assert(full.state:GetAttribute("ZombiesPublicQueueStartsAt") == 0)
+full.remove(publicRoster[5])
+assert(full.state:GetAttribute("ZombiesPublicQueueCount") == 0)
+
+local switching = newRuntime()
+local switcher, partner = switching.add(61), switching.add(62)
+switching.action(switcher, "ZombiesQueue", "dead_freight")
+switching.wait(0.2)
+switching.action(switcher, "CampaignStart", "missing", "Operator")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "dead_freight")
+switching.wait(0.2)
+switching.action(switcher, "CampaignStart", "M01", "Operator")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "" and switcher.Character.root.Position.campaign)
+switching.wait(0.2)
+switching.action(switcher, "CampaignLeave")
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "dead_freight")
+switching.wait(0.2)
+switching.action(switcher, "Range")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "" and switcher.Character.root.Position.range)
+switching.wait(0.2)
+switching.action(switcher, "ExitRange")
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "dead_freight")
+switching.wait(0.2)
+switcher.failZombiesSolo = true
+switching.action(switcher, "ZombiesStart", "quarantine_zero")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "dead_freight")
+switching.wait(0.2)
+switcher.failZombiesSolo = nil
+switching.action(switcher, "ZombiesStart", "quarantine_zero")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "" and switcher.Character.root.Position.zombies)
+switching.wait(0.2)
+switching.action(switcher, "ZombiesLeave")
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "silent_ridge")
+switching.action(partner, "ZombiesQueue", "dead_freight")
+switching.group({ switcher, partner })
+switching.wait(0.2)
+switching.action(partner, "ZombiesCoopStart", "quarantine_zero")
+assert(switching.state:GetAttribute("ZombiesPublicQueueCount") == 2)
+switching.action(switcher, "ZombiesCoopStart", "quarantine_zero")
+assert(switching.state:GetAttribute("ZombiesPublicQueueCount") == 0)
+assert(switcher.Character.root.Position.zombies and partner.Character.root.Position.zombies)
+switching.wait(0.2)
+switching.action(switcher, "ZombiesLeave")
+switching.action(partner, "ZombiesLeave")
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "silent_ridge")
+switching.action(partner, "ZombiesQueue", "dead_freight")
+switching.wait(0.2)
+switching.action(switcher, "Queue", "Standard")
+assert(switching.state:GetAttribute("ZombiesPublicQueueCount") == 0 and switching.state:GetAttribute("QueueStandard") == 2)
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "dead_freight")
+assert(switcher:GetAttribute("ZombiesQueueMap") == "" and switching.state:GetAttribute("QueueStandard") == 2,
+	"public queue must not split or cancel an existing TDM party")
+switching.wait(0.2)
+switching.action(switcher, "Leave")
+switching.wait(0.2)
+switching.action(switcher, "ZombiesQueue", "dead_freight")
+switcher:SetAttribute("ProfileStatus", "Loading")
+switching.wait(0.3)
+assert(switching.state:GetAttribute("ZombiesPublicQueueCount") == 0 and switcher:GetAttribute("ZombiesQueueMap") == "")
+
+local retry = newRuntime()
+local retryRoster = { retry.add(71), retry.add(72), retry.add(73) }
+retry.failZombiesStarts(1)
+retry.action(retryRoster[1], "ZombiesQueue", "dead_freight")
+retry.action(retryRoster[2], "ZombiesQueue", "silent_ridge")
+retry.action(retryRoster[3], "ZombiesQueue", "silent_ridge")
+local retryOriginal = retry.state:GetAttribute("ZombiesPublicQueueStartsAt")
+retry.wait(12.3)
+assert(#retry.zombieStarts == 0 and retry.state:GetAttribute("ZombiesPublicQueueCount") == 3)
+assert(retryRoster[1]:GetAttribute("ZombiesQueueNotice"):find("retrying"))
+assert(retry.state:GetAttribute("ZombiesPublicQueueStartsAt") >= retryOriginal + 5)
+retry.wait(5.1)
+assert(#retry.zombieStarts == 1 and retry.zombieStarts[1].map == "silent_ridge" and #retry.zombieStarts[1].roster == 3)
+
+local parallel = newRuntime()
+for id = 1, 10 do
+	parallel.action(parallel.add(id), "Queue", "Standard")
+end
+parallel.await("Loading", 10)
+parallel.acknowledge()
+parallel.await("Active", 12)
+local visitingA, visitingB = parallel.add(81), parallel.add(82)
+parallel.action(visitingA, "ZombiesQueue", "quarantine_zero")
+parallel.action(visitingB, "ZombiesQueue", "dead_freight")
+parallel.wait(12.3)
+parallel.phase("Active")
+assert(#parallel.zombieStarts == 1 and visitingA.Character.root.Position.zombies and visitingB.Character.root.Position.zombies,
+	"active Team Deathmatch must not block the simultaneous public Zombies queue")
+
+print("Passed Match lifecycle, independent public Zombies matchmaking, map preference, group timers, cancellation, retry, and activity isolation")

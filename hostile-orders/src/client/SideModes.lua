@@ -69,10 +69,32 @@ local function menuLabel(parent, text, x, y, width, height, size, color, bold)
 	return Presentation.label(parent, text, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height), size, color, bold)
 end
 
+function SideModes.zombiesQueueMap(player)
+	if player:GetAttribute("InMatch") == true or player:GetAttribute("InRange") == true or SideModes.active(player) then
+		return nil
+	end
+	local mapId = player:GetAttribute("ZombiesQueueMap")
+	return type(mapId) == "string" and mapId ~= "" and mapId or nil
+end
+
+function SideModes.describeZombiesQueue(player, catalog)
+	local mapId = SideModes.zombiesQueueMap(player)
+	if not mapId then
+		return nil
+	end
+	local map = catalog.MapById[mapId]
+	local count = player:GetAttribute("ZombiesQueueCount") or 1
+	local startAt = player:GetAttribute("ZombiesQueueStartsAt") or 0
+	local remaining = math.ceil(math.max(0, startAt - workspace:GetServerTimeNow()))
+	local countdown = startAt > 0 and string.format("   •   %ds to launch", remaining) or ""
+	return string.format("Zombies public   •   %d waiting   •   %s preferred%s", count, map and map.name or "Map", countdown)
+end
+
 function SideModes.zombiesMenu(context)
 	local catalog = require(context.shared:WaitForChild("ZombiesCatalog"))
 	local first
 	local teamLaunch = {}
+	local publicOptions = {}
 	local function coopStatus()
 		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
 		if not available then
@@ -97,22 +119,46 @@ function SideModes.zombiesMenu(context)
 		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(x, 111), UDim2.fromOffset(266, 266), Color.Surface)
 		Presentation.stroke(panel)
 		menuLabel(panel, map.name, 13, 12, 240, 37, 20, Color.Text, true)
-		local objective = menuLabel(panel, map.objective, 13, 53, 238, 68, 15, Color.Muted)
+		local objective = menuLabel(panel, map.objective, 13, 51, 238, 57, 15, Color.Muted)
 		objective.TextWrapped = true
 		objective.TextYAlignment = Enum.TextYAlignment.Top
-		local play = menuButton(panel, "Play" .. index, "PLAY SOLO", 13, 138, 240, 50, function()
+		local play = menuButton(panel, "Play" .. index, "PLAY SOLO", 13, 112, 240, 44, function()
 			context.lobby:FireServer("ZombiesStart", map.id)
 		end)
-		teamLaunch[index] = menuButton(panel, "Coop" .. index, "DEPLOY PARTY", 13, 200, 240, 50, function()
+		teamLaunch[index] = menuButton(panel, "Coop" .. index, "DEPLOY PARTY", 13, 162, 240, 44, function()
 			if coopStatus() then
 				context.lobby:FireServer("ZombiesCoopStart", map.id)
 			end
 		end)
+		publicOptions[index] = menuButton(panel, "ZombiesQueue" .. index, "QUEUE PUBLIC", 13, 212, 240, 44, function()
+			local queued = SideModes.zombiesQueueMap(context.player)
+			if context.state:GetAttribute("ZombiesPublicQueueAvailable") == true then
+				if queued == map.id then
+					context.lobby:FireServer("ZombiesCancelQueue")
+				elseif (context.player:GetAttribute("QueueMode") or "") == "" then
+					context.lobby:FireServer("ZombiesQueue", map.id)
+				end
+			end
+		end)
+		publicOptions[index].Visible = false
 		first = first or play
 	end
-	local status = menuLabel(context.panel, "", 24, 386, 824, 32, 14, Color.Muted)
+	local status = menuLabel(context.panel, "", 24, 381, 824, 21, 14, Color.Muted)
+	status.Name = "ZombiesQueueStatus"
+	local noticeLabel = menuLabel(context.panel, "", 24, 405, 824, 22, 13, Color.Muted)
 	return first, function()
 		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
+		local public = context.state:GetAttribute("ZombiesPublicQueueAvailable") == true
+		local queued = SideModes.zombiesQueueMap(context.player)
+		local multiplayerQueued = (context.player:GetAttribute("QueueMode") or "") ~= ""
+		for index, button in ipairs(publicOptions) do
+			local isPreference = queued == catalog.Maps[index].id
+			button.Visible = public
+			button.Selectable = not multiplayerQueued
+			button.Active = not multiplayerQueued
+			button.TextTransparency = multiplayerQueued and 0.38 or 0
+			button.Text = isPreference and "CANCEL PUBLIC QUEUE" or (queued and "PREFER THIS MAP" or "QUEUE PUBLIC")
+		end
 		local canLaunch, summary = coopStatus()
 		party.Visible = available
 		for _, button in ipairs(teamLaunch) do
@@ -121,9 +167,26 @@ function SideModes.zombiesMenu(context)
 			button.Active = canLaunch
 			button.TextTransparency = canLaunch and 0 or 0.38
 		end
-		local notice = context.player:GetAttribute("ZombiesNotice")
-		status.Text = type(notice) == "string" and notice ~= "" and notice or summary
-		status.TextColor3 = type(notice) == "string" and notice ~= "" and Color.Warning or Color.Muted
+		local notice = context.player:GetAttribute("ZombiesQueueNotice")
+		if type(notice) ~= "string" or notice == "" then
+			notice = context.player:GetAttribute("ZombiesNotice")
+		end
+		local hasNotice = type(notice) == "string" and notice ~= ""
+		if public then
+			local queueSummary = SideModes.describeZombiesQueue(context.player, catalog)
+			local publicCount = context.state:GetAttribute("ZombiesPublicQueueCount") or 0
+			local publicStart = context.state:GetAttribute("ZombiesPublicQueueStartsAt") or 0
+			local waiting = publicCount > 0 and string.format("   •   %d waiting", publicCount) or ""
+			local countdown = publicStart > 0 and string.format("   •   %ds to launch", math.max(0, math.ceil(publicStart - workspace:GetServerTimeNow()))) or ""
+			status.Text = queueSummary or ("Public queue   •   2–4 players in this server" .. waiting .. countdown)
+			noticeLabel.Text = hasNotice and notice or (queued and "Starting another mode leaves the public queue." or (summary ~= "" and summary or "Your map choice is a preference."))
+			status.TextColor3 = queued and Color.Accent or Color.Muted
+			noticeLabel.TextColor3 = hasNotice and Color.Warning or Color.Muted
+		else
+			status.Text = hasNotice and notice or summary
+			status.TextColor3 = hasNotice and Color.Warning or Color.Muted
+			noticeLabel.Text = ""
+		end
 	end
 end
 

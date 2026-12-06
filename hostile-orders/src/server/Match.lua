@@ -16,6 +16,10 @@ local Zombies = require(script.Parent:WaitForChild("ZombiesService"))
 local ZombieCatalog = require(shared:WaitForChild("ZombiesCatalog"))
 
 local Match = {}
+local PUBLIC_ZOMBIES_MIN = 2
+local PUBLIC_ZOMBIES_MAX = 4
+local PUBLIC_ZOMBIES_FILL_SECONDS = 12
+local PUBLIC_ZOMBIES_RETRY_SECONDS = 5
 
 local function now()
 	return workspace:GetServerTimeNow()
@@ -43,6 +47,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 	local clientReady = {}
 	local recentActions = {}
 	local waitingForProfile = {}
+	local publicZombiesQueue = {}
+	local publicZombiesFillAt = 0
+	local publicZombiesRetryAt = 0
 	local lastMapId
 	local current
 
@@ -84,6 +91,72 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 
 	local function isQueued(player)
 		return modes[player:GetAttribute("QueueMode") or ""] ~= nil
+	end
+
+	local function canJoinZombies(player)
+		return unassigned(player) and not isQueued(player) and Profiles.get(player) ~= nil
+	end
+
+	local function publishPublicZombiesQueue()
+		local playerCount = #publicZombiesQueue
+		local time = now()
+		local startsAt = 0
+		if playerCount < PUBLIC_ZOMBIES_MIN then
+			publicZombiesFillAt = 0
+			publicZombiesRetryAt = 0
+		else
+			if publicZombiesFillAt == 0 then
+				publicZombiesFillAt = time + PUBLIC_ZOMBIES_FILL_SECONDS
+			end
+			local groupAt = if playerCount >= PUBLIC_ZOMBIES_MAX then time else publicZombiesFillAt
+			startsAt = math.max(groupAt, publicZombiesRetryAt)
+		end
+		setAttributes(state, { ZombiesPublicQueueCount = playerCount, ZombiesPublicQueueStartsAt = startsAt })
+		for _, entry in publicZombiesQueue do
+			setAttributes(entry.player, { ZombiesQueueCount = playerCount, ZombiesQueueStartsAt = startsAt })
+		end
+	end
+
+	local function removeFromPublicZombies(player, notice)
+		for index, entry in publicZombiesQueue do
+			if entry.player == player then
+				table.remove(publicZombiesQueue, index)
+				setAttributes(player, {
+					ZombiesQueueMap = "",
+					ZombiesQueueCount = 0,
+					ZombiesQueueStartsAt = 0,
+					ZombiesQueueNotice = notice or "",
+				})
+				publishPublicZombiesQueue()
+				return
+			end
+		end
+	end
+
+	local function queuePublicZombies(player, mapId)
+		if type(mapId) ~= "string" or not ZombieCatalog.MapById[mapId] then
+			player:SetAttribute("ZombiesQueueNotice", "Choose a Zombies map preference.")
+			return
+		end
+		if not canJoinZombies(player) then
+			player:SetAttribute("ZombiesQueueNotice", "Return to this server's lobby, finish loading and leave any Team Deathmatch queue first.")
+			return
+		end
+		if Zombies.hasReservedSeat(player) then
+			player:SetAttribute("ZombiesQueueNotice", "Your previous Zombies squad is holding your reconnect seat.")
+			return
+		end
+
+		for _, entry in publicZombiesQueue do
+			if entry.player == player then
+				entry.mapId = mapId
+				setAttributes(player, { ZombiesQueueMap = mapId, ZombiesQueueNotice = "" })
+				return
+			end
+		end
+		table.insert(publicZombiesQueue, { player = player, mapId = mapId })
+		setAttributes(player, { ZombiesQueueMap = mapId, ZombiesQueueNotice = "" })
+		publishPublicZombiesQueue()
 	end
 
 	local function leaveQueue(player)
@@ -147,6 +220,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		player:SetAttribute("PartyNotice", "")
 		local queuedAt = now()
 		for _, member in members do
+			removeFromPublicZombies(member)
 			enqueue(member, mode, queuedAt)
 		end
 	end
@@ -304,11 +378,59 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		end)
 	end
 
+	local function tryStartPublicZombies()
+		for index = #publicZombiesQueue, 1, -1 do
+			local player = publicZombiesQueue[index].player
+			if not canJoinZombies(player) or Zombies.hasReservedSeat(player) then
+				removeFromPublicZombies(player, "Public Zombies queue entry cleared because this lobby or profile is unavailable.")
+			end
+		end
+		local playerCount = #publicZombiesQueue
+		local time = now()
+		if playerCount < PUBLIC_ZOMBIES_MIN or time < publicZombiesRetryAt
+			or (playerCount < PUBLIC_ZOMBIES_MAX and time < publicZombiesFillAt) then
+			return
+		end
+
+		local roster, votes = {}, {}
+		for index = 1, math.min(playerCount, PUBLIC_ZOMBIES_MAX) do
+			local entry = publicZombiesQueue[index]
+			roster[index] = entry.player
+			votes[entry.mapId] = (votes[entry.mapId] or 0) + 1
+		end
+		local winningMap, mostVotes
+		for index = 1, #roster do
+			local mapId = publicZombiesQueue[index].mapId
+			if not mostVotes or votes[mapId] > mostVotes then
+				winningMap = mapId
+				mostVotes = votes[mapId]
+			end
+		end
+
+		if not Zombies.startParty(roster, winningMap, spawnCharacter) then
+			publicZombiesRetryAt = time + PUBLIC_ZOMBIES_RETRY_SECONDS
+			for _, player in roster do
+				player:SetAttribute("ZombiesQueueNotice", "The squad map could not load. Still queued and retrying.")
+			end
+			publishPublicZombiesQueue()
+			return
+		end
+
+		for _, player in roster do
+			removeFromPublicZombies(player)
+			spawnCharacter(player)
+		end
+		publicZombiesFillAt = 0
+		publicZombiesRetryAt = 0
+		publishPublicZombiesQueue()
+	end
+
 	local function markEntry(player, record)
 		record.player = player
 		record.disconnectedAt = nil
 		entries[player] = record
 		removeFromQueue(player)
+		removeFromPublicZombies(player)
 		Range.remove(player)
 		player:SetAttribute("InRange", false)
 		player.Team = teams[record.team]
@@ -721,6 +843,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			return true
 		end
 		if Zombies.tryRejoin(player) then
+			removeFromPublicZombies(player)
 			spawnCharacter(player)
 			return true
 		end
@@ -739,6 +862,10 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		sendToLobby(player)
 		setAttributes(player, {
 			QueueMode = "",
+			ZombiesQueueMap = "",
+			ZombiesQueueCount = 0,
+			ZombiesQueueStartsAt = 0,
+			ZombiesQueueNotice = "",
 			ClassId = "class.assault",
 			Kills = 0,
 			Deaths = 0,
@@ -765,6 +892,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 
 	local function onRemove(player)
 		stopWaitingForProfile(player)
+		removeFromPublicZombies(player)
 		Parties.remove(player)
 		Range.remove(player)
 		Campaign.stop(player)
@@ -798,7 +926,6 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				return
 			end
 		end
-		leaveQueue(player)
 		local started
 		if coOp then
 			started = Zombies.startParty(members, mapId, spawnCharacter)
@@ -809,14 +936,12 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			player:SetAttribute("ZombiesNotice", "Could not start the Zombies session.")
 			return
 		end
+		leaveQueue(player)
 		for _, member in members do
+			removeFromPublicZombies(member)
 			member:SetAttribute("ZombiesNotice", "")
 			spawnCharacter(member)
 		end
-	end
-
-	local function canJoinZombies(player)
-		return unassigned(player) and not isQueued(player) and Profiles.get(player) ~= nil
 	end
 
 	local function zombiesInvitationAction(player, action, argument)
@@ -841,6 +966,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				local accepted, notice = Zombies.acceptInvite(player, argument)
 				player:SetAttribute("ZombiesNotice", notice or (if accepted then "" else "That invitation is no longer available."))
 				if accepted then
+					removeFromPublicZombies(player)
 					spawnCharacter(player)
 				end
 			end
@@ -875,6 +1001,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		elseif action == "Range" and unassigned(player) then
 			leaveQueue(player)
 			Range.assign(player)
+			removeFromPublicZombies(player)
 			player:SetAttribute("InRange", true)
 			spawnCharacter(player)
 		elseif action == "ExitRange" and Range.isAssigned(player) then
@@ -884,6 +1011,10 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 		elseif (action == "ZombiesStart" or action == "ZombiesCoopStart") and unassigned(player)
 			and type(argument) == "string" and ZombieCatalog.MapById[argument] then
 			startZombies(player, argument, action == "ZombiesCoopStart")
+		elseif action == "ZombiesQueue" then
+			queuePublicZombies(player, argument)
+		elseif action == "ZombiesCancelQueue" then
+			removeFromPublicZombies(player, "You left the public Zombies queue.")
 		elseif action == "ZombiesInvite" or action == "ZombiesAcceptInvite" or action == "ZombiesDeclineInvite" then
 			zombiesInvitationAction(player, action, argument)
 		elseif action == "ZombiesLeave" and Zombies.isActive(player) then
@@ -897,10 +1028,11 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 			Zombies.voteExtraction(player, argument)
 		elseif action == "CampaignStart" and (unassigned(player) or player:GetAttribute("CampaignPhase") == "Debrief")
 			and (type(argument) == "string" or type(argument) == "number") then
-			leaveQueue(player)
 			local started, reason = Campaign.start(player, argument, secondary, spawnCharacter)
 			player:SetAttribute("CampaignNotice", if started then "" else reason or "Could not start the campaign.")
 			if started then
+				leaveQueue(player)
+				removeFromPublicZombies(player)
 				spawnCharacter(player)
 			end
 		elseif action == "CampaignLeave" and Campaign.isActive(player) then
@@ -945,15 +1077,23 @@ function Match.create(config, state, lobbyAction, rookwell, harrow)
 				Harrow = 0,
 				ZombiesAvailable = true,
 				ZombiesCoopAvailable = true,
+				ZombiesPublicQueueAvailable = true,
 				CampaignAvailable = true,
 			})
 			queueCounts()
+			publishPublicZombiesQueue()
 			Players.PlayerAdded:Connect(onPlayer)
 			Players.PlayerRemoving:Connect(onRemove)
 			lobbyAction.OnServerEvent:Connect(onLobbyAction)
 			for _, player in Players:GetPlayers() do
 				task.spawn(onPlayer, player)
 			end
+			task.spawn(function()
+				while true do
+					tryStartPublicZombies()
+					task.wait(0.25)
+				end
+			end)
 			while true do
 				local mode, firstTeam, secondTeam
 				local oldest = math.huge

@@ -1,6 +1,7 @@
 local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
@@ -33,6 +34,46 @@ for _, attribute in { "HOMasterVolume", "HOEffectsVolume", "HOMusicVolume" } do
 	player:GetAttributeChangedSignal(attribute):Connect(updateMixer)
 end
 updateMixer()
+
+local footstepMix = {}
+local mixElapsed = 0
+RunService.Heartbeat:Connect(function(delta)
+	mixElapsed += delta
+	if mixElapsed < 0.25 then
+		return
+	end
+	mixElapsed = 0
+	local heard = {}
+	for _, source in Players:GetPlayers() do
+		local character = source.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local sound = root and root:FindFirstChild("Running")
+		if not sound or not (sound:IsA("Sound") or sound:IsA("AudioPlayer")) then
+			continue
+		end
+		heard[sound] = true
+		local scale = effects.Volume * (if character:GetAttribute("perk.quiet-step") then 0.65 else 1)
+		local prior = footstepMix[sound]
+		local baseline = if prior and math.abs(sound.Volume - prior.applied) <= 0.001 then prior.baseline else sound.Volume
+		local adjusted = baseline * scale
+		if math.abs(sound.Volume - adjusted) > 0.001 then
+			sound.Volume = adjusted
+		end
+		if scale == 1 then
+			footstepMix[sound] = nil
+		else
+			footstepMix[sound] = { baseline = baseline, applied = adjusted }
+		end
+	end
+	for sound, prior in footstepMix do
+		if not heard[sound] then
+			if sound.Parent and math.abs(sound.Volume - prior.applied) <= 0.001 then
+				sound.Volume = prior.baseline
+			end
+			footstepMix[sound] = nil
+		end
+	end
+end)
 
 local function makeSound(key, parent)
 	local clip = catalog.clips[key]
