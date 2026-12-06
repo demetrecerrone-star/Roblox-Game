@@ -33,7 +33,7 @@ assert {
                  "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "TeamMinimap", "CampaignLayouts",
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "SettingsRules", "CamouflageCatalog",
                  "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
-                 "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "ZombiesCrossRules", "ZombiesCrossService",
+                 "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
                  "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog")
 } <= items
 print("Place XML contains the expected scripts and modules.")

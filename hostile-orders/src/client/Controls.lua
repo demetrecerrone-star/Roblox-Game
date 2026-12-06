@@ -28,8 +28,9 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local lastSprintPress = -math.huge
 	local crouchSince = nil
 	local crouchLong = false
+	local stanceTouch
+	local stanceTouchState
 	local nextShot = 0
-	local touchInputs = {}
 	local previousPlayable = false
 	local activePrompts = {}
 
@@ -119,16 +120,24 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 	end
 
+	local function releaseTouchStance()
+		stanceTouch = nil
+		if stanceTouchState then
+			stanceTouchState:Disconnect()
+			stanceTouchState = nil
+		end
+	end
+
 	local function resetHeldActions()
 		cancelInspect()
 		heldFire = false
 		releaseTouchFire()
+		releaseTouchStance()
 		GameplayLook.takeFireDrag()
 		crouchSince = nil
 		crouchLong = false
 		lastSprintPress = -math.huge
 		nextShot = 0
-		table.clear(touchInputs)
 		setAim(false)
 		setSprint(false)
 	end
@@ -207,6 +216,16 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 	end
 
+	local function finishTouchStance(canceled)
+		releaseTouchStance()
+		if canceled or not playable() or UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
+			crouchSince = nil
+			crouchLong = false
+		else
+			crouchPress(false)
+		end
+	end
+
 	local function jump()
 		local character, humanoid = liveCharacter()
 		if not character or not humanoid then
@@ -248,7 +267,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 					resetHeldActions()
 					return Enum.ContextActionResult.Pass
 				end
-				callback(false)
+				callback(false, inputState == Enum.UserInputState.Cancel)
 			else
 				return playable() and Enum.ContextActionResult.Sink or Enum.ContextActionResult.Pass
 			end
@@ -306,7 +325,15 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	bind("Swap", { Enum.KeyCode.ButtonY, Enum.KeyCode.Q }, press(swap))
 	bind("Inspect", { Enum.KeyCode.DPadDown, Enum.KeyCode.I }, press(inspect))
 	bind("Sprint", { Enum.KeyCode.ButtonL3, Enum.KeyCode.LeftShift }, press(toggleSprint))
-	bind("Stance", { Enum.KeyCode.ButtonB, Enum.KeyCode.C }, hold(crouchPress))
+	bind("Stance", { Enum.KeyCode.ButtonB, Enum.KeyCode.C }, hold(function(enabled, canceled)
+		if not stanceTouch then
+			if canceled then
+				crouchSince, crouchLong = nil, false
+			else
+				crouchPress(enabled)
+			end
+		end
+	end))
 	bind("Jump", { Enum.KeyCode.ButtonA, Enum.KeyCode.Space }, press(jump))
 	bind("Melee", { Enum.KeyCode.ButtonR3, Enum.KeyCode.V }, press(melee))
 	bind("Lethal", { Enum.KeyCode.ButtonR1, Enum.KeyCode.G }, press(function()
@@ -321,9 +348,10 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 		return Enum.ContextActionResult.Pass
 	end)
-	bind("Pause", { Enum.KeyCode.ButtonStart, Enum.KeyCode.DPadUp, Enum.KeyCode.P }, function(_, inputState)
+	bind("Pause", { Enum.KeyCode.ButtonStart, Enum.KeyCode.DPadUp, Enum.KeyCode.P }, function(_, inputState, input)
 		if inputState == Enum.UserInputState.Begin and not GuiService.MenuIsOpen then
-			return onPanelAction("Pause") and Enum.ContextActionResult.Sink or Enum.ContextActionResult.Pass
+			local shortcutOnly = input and input.KeyCode == Enum.KeyCode.DPadUp
+			return onPanelAction("Pause", shortcutOnly) and Enum.ContextActionResult.Sink or Enum.ContextActionResult.Pass
 		end
 		return Enum.ContextActionResult.Pass
 	end)
@@ -347,16 +375,13 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	end)
 
 	local touchButtons = {}
-	local function touch(key, name, callback, onRelease)
+	local function touch(key, name, callback)
 		local control = buildButton(touchLayer, name, UDim2.fromScale(0, 0), UDim2.fromOffset(48, 48))
 		touchButtons[key] = control
 		control.Selectable = false
 		control.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.Touch and playable() then
 				callback(input)
-				if onRelease then
-					touchInputs[input] = onRelease
-				end
 			end
 		end)
 		return control
@@ -391,10 +416,17 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	end)
 	local inspectButton = touch("inspect", "INSPECT", inspect)
 	inspectButton.TextSize = 12
-	touch("stance", "LOW", function()
+	touch("stance", "LOW", function(input)
+		if crouchSince or stanceTouch or not liveCharacter() then
+			return
+		end
+		stanceTouch = input
+		stanceTouchState = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+			if stanceTouch == input and (input.UserInputState == Enum.UserInputState.End or input.UserInputState == Enum.UserInputState.Cancel) then
+				finishTouchStance(input.UserInputState == Enum.UserInputState.Cancel)
+			end
+		end)
 		crouchPress(true)
-	end, function()
-		crouchPress(false)
 	end)
 	local sprint = touch("sprint", "RUN", toggleSprint)
 	touch("melee", "MELEE", melee)
@@ -415,10 +447,8 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		if input == fireTouch then
 			releaseTouchFire()
 		end
-		local release = touchInputs[input]
-		if release then
-			touchInputs[input] = nil
-			release()
+		if input == stanceTouch then
+			finishTouchStance(input.UserInputState == Enum.UserInputState.Cancel)
 		end
 	end)
 	UserInputService.TouchMoved:Connect(function(input)
@@ -429,6 +459,11 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	UserInputService.WindowFocusReleased:Connect(resetHeldActions)
 	GuiService.MenuOpened:Connect(resetHeldActions)
 	player.CharacterRemoving:Connect(resetHeldActions)
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		if stanceTouch and UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
+			finishTouchStance(true)
+		end
+	end)
 
 	-- Use the view after Roblox's look input, the Fire drag, and character camera effects.
 	RunService:BindToRenderStep("HostileOrdersTouchFire", Enum.RenderPriority.Camera.Value + 3, function()
@@ -452,6 +487,9 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		if not touchVisible and fireTouch then
 			releaseTouchFire()
 			GameplayLook.takeFireDrag()
+		end
+		if not touchVisible and stanceTouch then
+			finishTouchStance(true)
 		end
 		if not currentPlayable then
 			return

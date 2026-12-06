@@ -95,6 +95,45 @@ local function newRuntime()
 		}
 	end
 
+	local function folder()
+		local children = {}
+		local parent
+		local instance = attributes({ children = children })
+		function instance:FindFirstChild(name)
+			for _, child in ipairs(children) do
+				if child.Name == name then
+					return child
+				end
+			end
+		end
+		function instance:Destroy()
+			for _, child in ipairs(table.clone(children)) do
+				child:Destroy()
+			end
+			self.Parent = nil
+		end
+		return setmetatable(instance, {
+			__index = function(_, key)
+				if key == "Parent" then
+					return parent
+				end
+			end,
+			__newindex = function(self, key, value)
+				if key ~= "Parent" then
+					rawset(self, key, value)
+					return
+				end
+				if parent then
+					table.remove(parent.children, table.find(parent.children, self))
+				end
+				parent = value
+				if parent then
+					table.insert(parent.children, self)
+				end
+			end,
+		})
+	end
+
 	local service = { PlayerAdded = event(), PlayerRemoving = event() }
 	function service:GetPlayers()
 		return table.clone(players)
@@ -396,6 +435,10 @@ local function newRuntime()
 		workspace = { GetServerTimeNow = function() return time end },
 		require = function(name) return assert(moduleMocks[name], name) end,
 		Random = { new = function() return { NextInteger = function(_, start) return start end } end },
+		Instance = { new = function(class)
+			assert(class == "Folder")
+			return folder()
+		end },
 		Vector3 = { zero = {} },
 		warn = function() end,
 		task = {
@@ -408,7 +451,7 @@ local function newRuntime()
 		},
 	}, { __index = getfenv() }))
 
-	local state = attributes({})
+	local state = folder()
 	local remote = { OnServerEvent = event(), FireClient = function(_, player, action, packet)
 		assert(action == "MatchReceipt")
 		table.insert(receipts, { player = player, packet = packet })
@@ -568,6 +611,11 @@ assert(scenario.state:GetAttribute("ReadyCount") == 9, "wrong-generation client 
 scenario.action(roster[10], "Ready", roster[10].Character:GetAttribute("LoadGeneration"))
 scenario.await("Active", 12)
 
+local scoreboard = assert(scenario.state:FindFirstChild("ScoreboardRoster"))
+assert(scoreboard:GetAttribute("MatchId") == scenario.state:GetAttribute("MatchId") and #scoreboard.children == 10)
+local returningRow = assert(scoreboard:FindFirstChild("3"))
+assert(returningRow:GetAttribute("DisplayName") == roster[3].DisplayName and returningRow:GetAttribute("Connected"))
+
 local returningTeam = roster[3].Team
 local returningProfile = scenario.profile(roster[3])
 returningProfile.unlockedIds["feature.custom-classes"] = true
@@ -575,11 +623,13 @@ returningProfile.customLoadouts["1"] = table.clone(Arsenal.Presets[2])
 scenario.action(roster[3], "Class", "class.custom.1")
 assert(roster[3]:GetAttribute("ClassId") == "class.custom.1" and roster[3].spawnClass == "class.assault")
 scenario.remove(roster[3])
+assert(returningRow:GetAttribute("Connected") == false, "Disconnect did not update the existing scoreboard row")
 roster[3] = scenario.add(3, "Loading")
 assert(not scenario.runtime.IsActive(roster[3]), "unloaded player skipped reconnect profile check")
 roster[3]:SetAttribute("ProfileStatus", "Ready")
 scenario.wait(0.05)
 assert(scenario.runtime.IsActive(roster[3]) and roster[3].Team == returningTeam, "reserved reconnect did not restore team")
+assert(scoreboard:FindFirstChild("3") == returningRow and returningRow:GetAttribute("Connected"), "Reconnect duplicated the row or left the status stale")
 assert(roster[3]:GetAttribute("ClassId") == "class.custom.1" and roster[3].spawnClass == "class.custom.1", "reconnect lost the queued class")
 returningProfile.unlockedIds["feature.custom-classes"] = nil
 scenario.remove(roster[3])
@@ -600,6 +650,8 @@ scenario.wait(1.25)
 assert(scenario.runtime.IsActive(backfillA) and scenario.runtime.IsActive(backfillB) and backfillA.Team == backfilledTeam
 	and backfillB.Team == backfilledTeam, "same-server party backfill failed")
 assert(scenario.state:GetAttribute("QueueStandard") == 0)
+assert(#scoreboard.children == 12 and scoreboard:FindFirstChild("8"):GetAttribute("Connected") == false,
+	"Backfill must retain the departed participant and create both incoming rows")
 
 local attacker, victim = roster[1], roster[6]
 local beforeDeath = #victim.spawns
@@ -620,6 +672,7 @@ assert(victim.Character == inLife and victim.spawnClass == "class.assault" and #
 	"class selection replaced the deployed kit mid-life")
 scenario.die(victim)
 assert(victim:GetAttribute("RespawnAt") > 0 and victim:GetAttribute("Deaths") == 1, "active death did not schedule respawn")
+assert(scoreboard:FindFirstChild(tostring(victim.UserId)):GetAttribute("Deaths") == 1)
 scenario.wait(2.9)
 assert(#victim.spawns == beforeDeath, "respawn happened before three seconds")
 scenario.wait(0.15)
@@ -638,12 +691,16 @@ assert(#victim.spawns == beforeDeath + 1 and victim:GetAttribute("Deaths") == 1,
 	"out-of-bounds recovery incorrectly respawned the character or recorded a death")
 victim.failArenaStream = false
 
+scenario.runtime.OnAssist(roster[2], victim, "weapon.ar.01")
+assert(scoreboard:FindFirstChild(tostring(roster[2].UserId)):GetAttribute("Assists") == 1)
 for _ = 1, 6 do
 	scenario.runtime.OnElimination(attacker, victim, "weapon.ar.01")
 end
 assert(scenario.state:GetAttribute(attacker.Team.Name) == 5, "score exceeded the kill limit")
 scenario.wait(0.25)
 scenario.phase("Results")
+assert(scoreboard:FindFirstChild(tostring(attacker.UserId)):GetAttribute("Kills") == 5
+	and scoreboard:FindFirstChild("8"):GetAttribute("Connected") == false, "Final score or departed row was lost on results")
 assert(#scenario.awards == 10 and attacker:GetAttribute("LastMatchRewardStatus") == "Awarded")
 local matchId = scenario.state:GetAttribute("MatchId")
 local result = scenario.latestResult(attacker)
@@ -659,6 +716,7 @@ scenario.saveResult(attacker, matchId)
 scenario.wait(1.2)
 assert(scenario.latestResult(attacker).status == "saved" and #scenario.awards == 10, "save or resend reapplied rewards")
 scenario.phase("Waiting")
+assert(scenario.state:FindFirstChild("ScoreboardRoster") == nil, "The old scoreboard leaked into the lobby")
 for _, player in ipairs(scenario.players) do
 	assert(player.Team == nil and not player:GetAttribute("InMatch"), "results did not restore lobby")
 end

@@ -37,6 +37,15 @@ local function setAttributes(instance, values)
 	end
 end
 
+local function updateScoreboard(record)
+	setAttributes(record.scoreboard, {
+		Connected = record.player ~= nil,
+		Kills = record.kills,
+		Deaths = record.deaths,
+		Assists = record.assists,
+	})
+end
+
 local function sendToLobby(player)
 	player.Team = nil
 	player.Neutral = true
@@ -497,6 +506,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 				if liveEntry and isActive(player) then
 					liveEntry.deaths += 1
 					player:SetAttribute("Deaths", liveEntry.deaths)
+					updateScoreboard(liveEntry)
 				end
 				player:SetAttribute("RespawnAt", now() + config.RespawnSeconds)
 				task.delay(config.RespawnSeconds, function()
@@ -582,6 +592,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 	local function markEntry(player, record)
 		record.player = player
 		record.disconnectedAt = nil
+		updateScoreboard(record)
 		entries[player] = record
 		removeFromQueue(player)
 		removeFromPublicZombies(player)
@@ -614,8 +625,11 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		})
 	end
 
-	local function newRecord(player, team, queuedAt)
-		return {
+	local function newRecord(match, player, team, queuedAt)
+		local row = Instance.new("Folder")
+		row.Name = tostring(player.UserId)
+		setAttributes(row, { UserId = player.UserId, DisplayName = player.DisplayName, Team = team })
+		local record = {
 			userId = player.UserId,
 			player = player,
 			team = team,
@@ -625,7 +639,11 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			deaths = 0,
 			assists = 0,
 			weapons = {},
+			scoreboard = row,
 		}
+		updateScoreboard(record)
+		row.Parent = match.scoreboard
+		return record
 	end
 
 	local function countTeams(match, includeReserved)
@@ -700,7 +718,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 				end
 				if canJoin then
 					for _, member in members do
-						local record = newRecord(member, team, waitingByPlayer[member].queuedAt)
+						local record = newRecord(match, member, team, waitingByPlayer[member].queuedAt)
 						match.roster[member.UserId] = record
 						count[team] += 1
 						markEntry(member, record)
@@ -743,6 +761,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			end
 		end
 		current = nil
+		match.scoreboard:Destroy()
 		Maps.Destroy()
 		setAttributes(state, {
 			Phase = "Waiting",
@@ -786,6 +805,9 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			scores = { Rookwell = 0, Harrow = 0 },
 			candidates = {},
 		}
+		match.scoreboard = Instance.new("Folder")
+		match.scoreboard.Name = "ScoreboardRoster"
+		match.scoreboard:SetAttribute("MatchId", match.id)
 		current = match
 
 		if random:NextInteger(1, 2) == 2 then
@@ -793,11 +815,12 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		end
 		for team, choices in { Rookwell = firstTeam, Harrow = secondTeam } do
 			for _, choice in choices do
-				local record = newRecord(choice.player, team, choice.queuedAt)
+				local record = newRecord(match, choice.player, team, choice.queuedAt)
 				match.roster[record.userId] = record
 				markEntry(choice.player, record)
 			end
 		end
+		match.scoreboard.Parent = state
 
 		local pool = {}
 		for _, map in Maps.Catalog do
@@ -963,6 +986,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		end
 		attackerEntry.kills += 1
 		attacker:SetAttribute("Kills", attackerEntry.kills)
+		updateScoreboard(attackerEntry)
 		local weapon = recordWeapon(attackerEntry, weaponId)
 		if weapon then
 			weapon.kills += 1
@@ -981,6 +1005,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		local entry = entries[attacker]
 		entry.assists += 1
 		attacker:SetAttribute("Assists", entry.assists)
+		updateScoreboard(entry)
 		local weapon = recordWeapon(entry, weaponId)
 		if weapon then
 			weapon.assists += 1
@@ -1086,6 +1111,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		if record then
 			record.player = nil
 			record.disconnectedAt = now()
+			updateScoreboard(record)
 			entries[player] = nil
 			if current and current.phase == "MapVote" then
 				updateVotes(current)

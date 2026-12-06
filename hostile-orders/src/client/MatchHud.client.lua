@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Presentation = require(script.Parent.Presentation)
 local MatchResults = require(script.Parent.MatchResults)
+local Scoreboard = require(script.Parent.Scoreboard)
 local ResponsiveLayout = require(script.Parent.ResponsiveLayout)
 local Controls = require(script.Parent.Controls)
 local Loadouts = require(script.Parent.Loadouts)
@@ -629,60 +630,8 @@ local function buildScoreboard()
 	header("SCOREBOARD", state:GetAttribute("Map") or "", function()
 		navigate(nil)
 	end)
-	local columns = { { "PLAYER", 34, 482 }, { "K", 526, 95 }, { "D", 631, 95 }, { "A", 736, 95 } }
-	for _, column in ipairs(columns) do
-		label(column[1], column[2], 100, column[3], 26, 14, Color.Muted, true)
-	end
-	local rows = Presentation.frame(panelBody, "Rows", UDim2.fromOffset(34, 129), UDim2.fromOffset(800, 294), nil, 1)
 	preferredButton = panelBody:FindFirstChild("Back")
-	local previousScoreKey
-	updatePanel = function()
-		local entries = { Rookwell = {}, Harrow = {} }
-		local keys = {}
-		for _, contender in ipairs(Players:GetPlayers()) do
-			local teamName = contender.Team and contender.Team.Name
-			if contender:GetAttribute("InMatch") == true and entries[teamName] then
-				local entry = {
-					name = contender.DisplayName,
-					id = contender.UserId,
-					kills = contender:GetAttribute("Kills") or 0,
-					deaths = contender:GetAttribute("Deaths") or 0,
-					assists = contender:GetAttribute("Assists") or 0,
-				}
-				table.insert(entries[teamName], entry)
-				table.insert(keys, table.concat({ teamName, entry.id, entry.kills, entry.deaths, entry.assists }, "/"))
-			end
-		end
-		local scoreKey = table.concat(keys, ",")
-		if scoreKey == previousScoreKey then
-			return
-		end
-		previousScoreKey = scoreKey
-		Presentation.clear(rows)
-		local y = 0
-		for _, teamName in ipairs({ "Rookwell", "Harrow" }) do
-			Presentation.label(rows, teamName, UDim2.fromOffset(0, y), UDim2.fromOffset(482, 22), 14, Color[teamName], true)
-			y += 22
-			table.sort(entries[teamName], function(a, b)
-				if a.kills ~= b.kills then
-					return a.kills > b.kills
-				elseif a.assists ~= b.assists then
-					return a.assists > b.assists
-				elseif a.deaths ~= b.deaths then
-					return a.deaths < b.deaths
-				end
-				return a.id < b.id
-			end)
-			for _, entry in ipairs(entries[teamName]) do
-				local color = entry.id == player.UserId and Color.Accent or Color.Text
-				Presentation.label(rows, entry.name, UDim2.fromOffset(0, y), UDim2.fromOffset(482, 22), 14, color)
-				Presentation.label(rows, tostring(entry.kills), UDim2.fromOffset(492, y), UDim2.fromOffset(95, 22), 14, color)
-				Presentation.label(rows, tostring(entry.deaths), UDim2.fromOffset(597, y), UDim2.fromOffset(95, 22), 14, color)
-				Presentation.label(rows, tostring(entry.assists), UDim2.fromOffset(702, y), UDim2.fromOffset(95, 22), 14, color)
-				y += 24
-			end
-		end
-	end
+	updatePanel = Scoreboard.open(panelBody, player, state)
 end
 
 local function buildPause()
@@ -904,8 +853,8 @@ local function buildCredits()
 	preferredButton = panelBody:FindFirstChild("Back")
 end
 
-local function panelAction(action)
-	if SideModes.crossQueueState(player) == "Joining" then
+local function panelAction(action, shortcutOnly)
+	if SideModes.crossQueueState(player) == "Joining" or (shortcutOnly and renderedPage ~= nil) then
 		return false
 	end
 	if action == "Back" then

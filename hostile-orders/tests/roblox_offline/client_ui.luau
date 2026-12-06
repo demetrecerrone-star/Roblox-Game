@@ -284,7 +284,7 @@ for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
-	"MatchResults", "TouchHudEditor", "DeploymentClasses",
+	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -742,10 +742,70 @@ aimAction("Aim", roblox.Enum.UserInputState.End, gamepadAim)
 assert(movement.LastAction[2] == true, "Toggled aim persists after release")
 aimAction("Aim", roblox.Enum.UserInputState.Begin, gamepadAim)
 assert(movement.LastAction[2] == false)
-input("Scoreboard")
-assert(find("Rows"))
-auditMenu("Scoreboard")
-click("Back")
+do
+	state:SetAttribute("MatchId", "scoreboard-fixture")
+	state:SetAttribute("Rookwell", 9)
+	state:SetAttribute("Harrow", 7)
+	local roster = create("Folder", "ScoreboardRoster", state)
+	roster:SetAttribute("MatchId", "old-match")
+	local function addRow(id, name, faction, kills, deaths, assists, connected)
+		local row = create("Folder", tostring(id), roster)
+		for key, value in pairs({ UserId = id, DisplayName = name, Team = faction, Kills = kills, Deaths = deaths,
+			Assists = assists, Connected = connected }) do
+			row:SetAttribute(key, value)
+		end
+		return row
+	end
+	addRow(player.UserId, player.DisplayName, "Rookwell", 2, 1, 1, true)
+	local departed = addRow(21, "Departed player", "Rookwell", 1, 3, 4, false)
+	addRow(22, "Tie by kills", "Rookwell", 2, 4, 2, true)
+	addRow(23, "Tie by ID", "Rookwell", 2, 4, 2, true)
+	addRow(24, "Another player", "Rookwell", 0, 3, 1, true)
+	addRow(25, "Past the first page", "Rookwell", 0, 1, 0, true)
+	addRow(26, "Harrow player", "Harrow", 1, 2, 1, true)
+	input("Scoreboard")
+	assert(find("ScoreboardFooter").Text == "Loading match roster…", "The previous match's score must never show in a new match.")
+	roster:SetAttribute("MatchId", "scoreboard-fixture")
+	frame()
+	local rows = assert(find("Rows"))
+	local rookwell = rows.Rookwell
+	assert(rookwell.TeamScore.Text == "9" and rows.Harrow.TeamScore.Text == "7")
+	assert(rookwell.Row1:FindFirstChild("name").Text == "Tie by kills" and rookwell.Row2:FindFirstChild("name").Text == "Tie by ID")
+	assert(rookwell.Row3:FindFirstChild("name").Text == "Departed player" and rookwell.Row3.score.Text == "300"
+		and rookwell.Row3.status.Text == "LEFT", "Assists must affect sort order, and absent players must keep their scores.")
+	departed:SetAttribute("Connected", true)
+	frame()
+	assert(rookwell.Row3.status.Text == "IN MATCH", "A reconnect must update its existing row.")
+	auditMenu("Scoreboard")
+	click("ScoreboardNext")
+	assert(rookwell.Row1:FindFirstChild("name").Text == "Past the first page" and not rookwell.Row2.Visible)
+	click("ScoreboardPrevious")
+	assert(rookwell.Row1:FindFirstChild("name").Text == "Tie by kills")
+	click("Back")
+	roster:Destroy()
+	state:SetAttribute("MatchId", "")
+end
+do
+	local pause = buttonActions.HostileOrdersPause
+	local begin = roblox.Enum.UserInputState.Begin
+	local up = { KeyCode = roblox.Enum.KeyCode.DPadUp }
+	local menu = { KeyCode = roblox.Enum.KeyCode.ButtonStart }
+	local keyboardPause = { KeyCode = roblox.Enum.KeyCode.P }
+	local pass, sink = roblox.Enum.ContextActionResult.Pass, roblox.Enum.ContextActionResult.Sink
+	assert(pause("Pause", begin, up) == sink and find("Resume"), "D-pad Up opens the match menu during play.")
+	local selection = service.GuiService.SelectedObject
+	assert(pause("Pause", begin, up) == pass and find("Resume") and service.GuiService.SelectedObject == selection,
+		"D-pad Up must pass through for native focus inside the match menu.")
+	click("ChangeClass")
+	local picker = assert(find("DeploymentClasses"))
+	assert(pause("Pause", begin, up) == pass and find("DeploymentClasses") == picker,
+		"D-pad Up must pass through inside the class picker.")
+	local back = buttonActions.HostileOrdersBack
+	assert(back("Back", begin, { KeyCode = roblox.Enum.KeyCode.ButtonB }) == sink and find("Resume"))
+	assert(pause("Pause", begin, menu) == sink and not find("Resume"), "Menu still closes the match menu.")
+	assert(pause("Pause", begin, keyboardPause) == sink and find("Resume"), "P still opens the match menu.")
+	assert(pause("Pause", begin, keyboardPause) == sink and not find("Resume"), "P still closes the match menu.")
+end
 assert(not find("EquipmentReadout").Visible, "The HUD must wait for the active character's equipment to replicate.")
 player.Character:SetAttribute("LethalName", "Frag Grenade")
 player.Character:SetAttribute("TacticalName", "Flashbang")
@@ -957,9 +1017,18 @@ assert(find("ResultsSaveStatus").Text == "Saved to profile")
 lobby.OnClientEvent:Fire("MatchReceipt", receipt)
 frame()
 assert(find("ResultsSaveStatus").Text == "Saved to profile", "A stale pending receipt cannot replace saved status")
+local finishedRoster = create("Folder", "ScoreboardRoster", state)
+finishedRoster:SetAttribute("MatchId", "test-result-13")
+local finalRow = create("Folder", "21", finishedRoster)
+for key, value in pairs({ UserId = 21, DisplayName = "Departed player", Team = "Harrow", Kills = 4, Deaths = 5, Assists = 1,
+	Connected = false }) do
+	finalRow:SetAttribute(key, value)
+end
 click("Scoreboard")
-assert(find("Rows"))
+local finalHarrow = assert(find("Rows")).Harrow
+assert(finalHarrow.TeamScore.Text == "27" and finalHarrow.Row1.status.Text == "LEFT" and finalHarrow.Row1.score.Text == "450")
 click("Back")
+finishedRoster:Destroy()
 assert(find("ResultsTotalXP").Text == "+1100 MATCH XP")
 state:SetAttribute("MatchId", "unavailable-result")
 lobby.OnClientEvent:Fire("MatchReceipt", { matchId = "unavailable-result", status = "unavailable" })
@@ -1205,11 +1274,86 @@ do
 	for _ = 1, 3 do fireFrame() end
 	assert(combat.LastAction == beforeFocusLoss, "Losing focus must clear held Fire and pending drag.")
 	inputService.WindowFocused:Fire()
+
+	local lowButton = assert(find("TouchLOW"))
+	local stanceOwner, incidentalTouch = newFinger(), newFinger()
+	local previousStance = movement.LastAction
+	lowButton.InputBegan:Fire(stanceOwner)
+	for _ = 1, 3 do fireFrame() end
+	lowButton.InputBegan:Fire(incidentalTouch)
+	inputService.InputEnded:Fire(incidentalTouch, true)
+	assert(movement.LastAction == previousStance, "Another finger must not finish a held LOW press.")
+	for _ = 1, 2 do fireFrame() end
+	assert(movement.LastAction[1] == "Stance" and movement.LastAction[2] == "Prone", "The first LOW touch owns the hold timer.")
+	local prone = movement.LastAction
+	inputService.InputEnded:Fire(stanceOwner, true)
+	assert(movement.LastAction == prone, "Releasing after a prone hold must not crouch again.")
+	assert(stanceOwner:GetPropertyChangedSignal("UserInputState"):Count() == 0)
+
+	local tap = newFinger()
+	lowButton.InputBegan:Fire(tap)
+	inputService.InputEnded:Fire(tap, true)
+	assert(movement.LastAction ~= prone and movement.LastAction[1] == "Stance" and movement.LastAction[2] == "Crouch",
+		"Lifting the tracked touch outside the button must finish a short press.")
+	local crouched = movement.LastAction
+	tap.UserInputState = roblox.Enum.UserInputState.End
+	tap:GetPropertyChangedSignal("UserInputState"):Fire()
+	assert(movement.LastAction == crouched, "Two release notifications must still produce one stance action.")
+
+	local firing, canceledLow = newFinger(), newFinger()
+	fireButton.InputBegan:Fire(firing)
+	lowButton.InputBegan:Fire(canceledLow)
+	local whileFiring = combat.LastAction
+	canceledLow.UserInputState = roblox.Enum.UserInputState.Cancel
+	canceledLow:GetPropertyChangedSignal("UserInputState"):Fire()
+	for _ = 1, 6 do fireFrame() end
+	assert(movement.LastAction == crouched, "Canceling LOW must leave no queued stance action.")
+	assert(combat.LastAction ~= whileFiring and combat.LastAction[1] == "Fire", "Canceling LOW must not interrupt a held FIRE touch.")
+	inputService.InputEnded:Fire(firing, true)
+
+	local oldTouch = newFinger()
+	lowButton.InputBegan:Fire(oldTouch)
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	for _ = 1, 6 do fireFrame() end
+	assert(movement.LastAction == crouched, "Switching to a controller must abandon the touch hold immediately.")
+
+	local lostTouch = newFinger()
+	lowButton.InputBegan:Fire(lostTouch)
+	inputService.WindowFocusReleased:Fire()
+	inputService.WindowFocused:Fire()
+	for _ = 1, 6 do fireFrame() end
+	assert(movement.LastAction == crouched, "A LOW touch that lost focus must never complete after returning.")
+
 	player.Character:SetAttribute("Automatic", nil)
 	nativePitch, nativeYaw = savedPitch, savedYaw
 end
 
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+do
+	local stanceAction = buttonActions.HostileOrdersStance
+	local inputState = roblox.Enum.UserInputState
+	local buttonB = { KeyCode = roblox.Enum.KeyCode.ButtonB }
+	local beforeCancel = movement.LastAction
+	stanceAction("Stance", inputState.Begin, buttonB)
+	stanceAction("Stance", inputState.Cancel, buttonB)
+	for _ = 1, 5 do frame() end
+	assert(movement.LastAction == beforeCancel, "A canceled controller stance press should not crouch or go prone.")
+	stanceAction("Stance", inputState.Begin, buttonB)
+	stanceAction("Stance", inputState.End, buttonB)
+	assert(movement.LastAction[1] == "Stance" and movement.LastAction[2] == "Crouch")
+	stanceAction("Stance", inputState.Begin, buttonB)
+	for _ = 1, 5 do frame() end
+	assert(movement.LastAction[1] == "Stance" and movement.LastAction[2] == "Prone")
+	stanceAction("Stance", inputState.End, buttonB)
+	player.Character:SetAttribute("MovementState", "Sprint")
+	stanceAction("Stance", inputState.Begin, buttonB)
+	stanceAction("Stance", inputState.End, buttonB)
+	assert(movement.LastAction[1] == "Slide")
+	player.Character:SetAttribute("MovementState", "Stand")
+end
 camera.CFrame = start
 service.UserInputService.AxisX = 0.1
 frame()
