@@ -46,10 +46,23 @@ local function updateScoreboard(record)
 	})
 end
 
+local function clearReplay(plan, notice)
+	if not plan then
+		return
+	end
+	for _, record in ipairs(plan.records) do
+		record.replay = nil
+		if record.player then
+			setAttributes(record.player, { ResultsReplay = false, ResultsReplayNotice = notice or "" })
+		end
+	end
+end
+
 local function sendToLobby(player)
 	player.Team = nil
 	player.Neutral = true
-	setAttributes(player, { InMatch = false, InRange = false, VoteMap = "", LastAttacker = "", RespawnAt = 0 })
+	setAttributes(player, { InMatch = false, InRange = false, VoteMap = "", LastAttacker = "", RespawnAt = 0,
+		ResultsReplay = false, ResultsReplayNotice = "" })
 end
 
 function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRangeLoadout)
@@ -61,6 +74,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 	local spawnBusy = {}
 	local clientReady = {}
 	local recentActions = {}
+	local recentReceiptRequests = {}
 	local waitingForProfile = {}
 	local matchResultsByUser = {}
 	local lastResultShown = {}
@@ -784,6 +798,71 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		return count.Rookwell == config.TeamSize and count.Harrow == config.TeamSize
 	end
 
+	local function canReplay(match, player)
+		return player.Parent == Players and entries[player] ~= nil and match.roster[player.UserId] == entries[player]
+			and player:GetAttribute("ProfileStatus") == "Ready" and Profiles.get(player) ~= nil
+	end
+
+	local function setReplay(match, player, requested)
+		if not Parties.isLeader(player) then
+			player:SetAttribute("ResultsReplayNotice", "Only the party leader can change the replay queue.")
+			return
+		end
+		local currentPlan = entries[player].replay
+		if currentPlan then
+			if not requested then
+				clearReplay(currentPlan, "Replay canceled.")
+			end
+			return
+		elseif not requested then
+			return
+		end
+		local plan = { leader = player, records = {} }
+		for _, member in ipairs(Parties.getMembers(player)) do
+			if not canReplay(match, member) then
+				player:SetAttribute("ResultsReplayNotice", "Your party can queue again from the lobby.")
+				return
+			end
+			table.insert(plan.records, entries[member])
+		end
+		for _, record in ipairs(plan.records) do
+			record.replay = plan
+			setAttributes(record.player, { ResultsReplay = true, ResultsReplayNotice = "" })
+		end
+	end
+
+	local function finishResults(match)
+		local leaders = {}
+		for _, record in match.roster do
+			local plan, player = record.replay, record.player
+			if plan and player == plan.leader then
+				local members = Parties.getMembers(player)
+				local complete = Parties.isLeader(player) and #members == #plan.records
+				for _, member in ipairs(members) do
+					complete = complete and canReplay(match, member) and entries[member].replay == plan
+				end
+				if complete then
+					table.insert(leaders, player)
+				end
+			end
+		end
+		restoreLobby(match, false)
+		for _, leader in ipairs(leaders) do
+			queueParty(leader, match.mode)
+		end
+	end
+
+	local function exitResults(player)
+		local record = entries[player]
+		clearReplay(record.replay, "Replay canceled because a party member returned to the lobby.")
+		record.player = nil
+		updateScoreboard(record)
+		entries[player] = nil
+		clientReady[player] = nil
+		sendToLobby(player)
+		spawnCharacter(player)
+	end
+
 	local function waitPhase(match, seconds, condition)
 		local deadline = now() + seconds
 		repeat
@@ -964,8 +1043,10 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 				deliverMatchResult(player, result)
 			end
 		end
-		waitPhase(match, config.ResultsSeconds)
-		restoreLobby(match, false)
+		waitPhase(match, config.ResultsSeconds, function()
+			return next(entries) ~= nil
+		end)
+		finishResults(match)
 	end
 
 	local function onElimination(attacker, victim, weaponId)
@@ -1109,6 +1190,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		removeFromQueue(player)
 		local record = entries[player]
 		if record then
+			clearReplay(record.replay, "Replay canceled because a party member disconnected.")
 			record.player = nil
 			record.disconnectedAt = now()
 			updateScoreboard(record)
@@ -1120,6 +1202,7 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 		spawnGeneration[player] = nil
 		clientReady[player] = nil
 		recentActions[player] = nil
+		recentReceiptRequests[player] = nil
 		lastResultShown[player] = nil
 	end
 
@@ -1241,15 +1324,27 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 	end
 
 	local function onLobbyAction(player, action, argument, secondary)
-		if type(action) ~= "string" or (recentActions[player] or 0) > now() then
+		if type(action) ~= "string" then
 			return
 		end
-		recentActions[player] = now() + 0.15
+		local cooldowns = if action == "GetMatchReceipt" then recentReceiptRequests else recentActions
+		local time = now()
+		if (cooldowns[player] or 0) > time then
+			return
+		end
+		cooldowns[player] = time + 0.15
 		if action == "GetMatchReceipt" then
 			if type(argument) == "string" and #argument <= 100 then
 				deliverRecentMatchResults(player, argument)
 			elseif not argument and current and current.phase == "Results" then
 				deliverRecentMatchResults(player, current.id)
+			end
+		elseif (action == "ResultsReplay" or action == "ResultsLobby") and current and current.phase == "Results"
+			and entries[player] and argument == current.id then
+			if action == "ResultsLobby" then
+				exitResults(player)
+			elseif type(secondary) == "boolean" then
+				setReplay(current, player, secondary)
 			end
 		elseif action == "Queue" and type(argument) == "string" and modes[argument] and unassigned(player) then
 			queueParty(player, argument)
@@ -1336,6 +1431,29 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			spawnCharacter(player)
 		elseif action == "CampaignSkip" then
 			Campaign.skip(player)
+		elseif action == "CampaignDifficulty" or action == "CampaignRestart" then
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local checkpoint = if action == "CampaignDifficulty" then secondary else argument
+			local notice = ""
+			if not Campaign.isPlaying(player) or not humanoid or humanoid.Health <= 0 or spawnBusy[player] then
+				notice = "Wait until the campaign is ready."
+			elseif type(checkpoint) ~= "string" or checkpoint == "" or checkpoint ~= player:GetAttribute("CampaignCheckpoint") then
+				notice = "The checkpoint changed. Review it and try again."
+			elseif action == "CampaignDifficulty" then
+				if type(argument) == "string" and Campaign.setDifficulty(player, argument) then
+					notice = "Difficulty updated."
+				else
+					notice = "Choose a campaign difficulty."
+				end
+			elseif Campaign.retry(player) then
+				spawnCharacter(player)
+			else
+				notice = "The checkpoint could not be restarted."
+			end
+			player:SetAttribute("CampaignPauseNotice", notice)
+			player:SetAttribute("CampaignPauseAction", action)
+			player:SetAttribute("CampaignPauseRevision", (player:GetAttribute("CampaignPauseRevision") or 0) + 1)
 		elseif action == "CampaignRetry" and Campaign.isActive(player) then
 			if Campaign.retry(player) then
 				spawnCharacter(player)

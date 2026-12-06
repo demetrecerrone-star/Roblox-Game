@@ -15,6 +15,7 @@ local SideModes = require(script.Parent.SideModes)
 local ZombiesInvitations = require(script.Parent.ZombiesInvitations)
 local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
 local ZombiesLore = require(script.Parent.ZombiesLore)
+local ZombiesRecords = require(script.Parent.ZombiesRecords)
 local PartyPanel = require(script.Parent.PartyPanel)
 local MapPreview = require(script.Parent.MapPreview)
 local TeamMinimap = require(script.Parent.TeamMinimap)
@@ -663,6 +664,10 @@ local function buildPause()
 		updatePanel = function()
 			inviteButton.Visible = ZombiesInvitations.canInvite(player)
 		end
+	elseif activity == "Campaign" then
+		updatePanel = SideModes.campaignPause(panelBody, player, lobby, function()
+			navigate("CampaignRestart")
+		end)
 	end
 	menuButton("MatchSettings", "SETTINGS", 24, 266, 332, 56, function()
 		navigate("Settings")
@@ -797,6 +802,13 @@ local function buildZombiesLore(mode)
 	preferredButton, updatePanel = ZombiesLore.open(sideContext(), mode)
 end
 
+local function buildZombiesRecords()
+	header("ZOMBIES RECORDS", "LIFETIME SURVIVAL STATS", function()
+		navigate("ZombiesMenu")
+	end)
+	preferredButton, updatePanel = ZombiesRecords.open(sideContext())
+end
+
 local function buildZombiesCrossQueue()
 	header("CROSS-SERVER ZOMBIES", "Public co-op with players across Roblox servers", function()
 		navigate("ZombiesMenu")
@@ -819,6 +831,14 @@ local function buildCampaign()
 		navigate("Modes")
 	end)
 	preferredButton, updatePanel = SideModes.campaignMenu(sideContext(), player:GetAttribute("CampaignDifficulty"))
+end
+
+local function buildCampaignRestart()
+	header("RESTART CHECKPOINT", "CAMPAIGN", function()
+		navigate("Pause")
+	end)
+	lastFocus.CampaignRestart = nil
+	preferredButton, updatePanel = SideModes.confirmCampaignRestart(sideContext())
 end
 
 local function buildEvidence()
@@ -867,9 +887,11 @@ local function panelAction(action, shortcutOnly)
 				navigate(deploymentBack)
 			elseif overlay == "Settings" and (inMatch() or inRange() or SideModes.active(player)) then
 				navigate("Pause")
+			elseif overlay == "CampaignRestart" then
+				navigate("Pause")
 			elseif overlay == "ZombiesInvitePanel" or overlay == "ZombiesFieldRecords" then
 				navigate("Pause")
-			elseif overlay == "ZombiesCrossQueue" or overlay == "ZombiesLoreArchive" then
+			elseif overlay == "ZombiesCrossQueue" or overlay == "ZombiesLoreArchive" or overlay == "ZombiesRecords" then
 				navigate("ZombiesMenu")
 			elseif overlay == "Evidence" then
 				navigate("CampaignMenu")
@@ -961,7 +983,9 @@ local builders = {
 	ZombiesInvitePanel = buildZombiesInvitePanel,
 	ZombiesLoreArchive = function() buildZombiesLore("archive") end,
 	ZombiesFieldRecords = function() buildZombiesLore("field") end,
+	ZombiesRecords = buildZombiesRecords,
 	CampaignMenu = buildCampaign,
+	CampaignRestart = buildCampaignRestart,
 	Evidence = buildEvidence,
 	Credits = buildCredits,
 }

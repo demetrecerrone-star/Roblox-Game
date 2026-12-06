@@ -183,9 +183,17 @@ function MatchResults.open(panel, player, state, lobby, receiptFor, onScoreboard
 	end)
 	local pageLabel = label(panel, "ResultsPage", 422, 357, 295, 29, 14, Color.Muted)
 
-	local save = label(panel, "ResultsSaveStatus", 24, 396, 381, 26, 15, Color.Muted)
-	local remaining = label(panel, "ResultsCountdown", 421, 396, 234, 26, 14, Color.Muted)
-	local scoreboard = button(panel, "Scoreboard", "SCOREBOARD", 665, 388, 183, 41, onScoreboard)
+	local save = label(panel, "ResultsSaveStatus", 24, 380, 366, 23, 15, Color.Muted)
+	local replayNotice = label(panel, "ResultsReplayNotice", 24, 403, 366, 24, 13, Color.Accent)
+	local remaining = label(panel, "ResultsCountdown", 396, 396, 86, 26, 13, Color.Muted)
+	local returnToLobby = button(panel, "ResultsLobby", "LOBBY", 483, 388, 81, 41, function()
+		lobby:FireServer("ResultsLobby", state:GetAttribute("MatchId"))
+	end)
+	local scoreboard = button(panel, "Scoreboard", "SCOREBOARD", 572, 388, 124, 41, onScoreboard)
+	local replay = button(panel, "ResultsReplay", "PLAY AGAIN", 704, 388, 144, 41, function()
+		lobby:FireServer("ResultsReplay", state:GetAttribute("MatchId"), player:GetAttribute("ResultsReplay") ~= true)
+	end)
+	returnToLobby.NextSelectionRight, scoreboard.NextSelectionLeft = scoreboard, returnToLobby
 
 	renderSection = function()
 		local collection = items[selected] or {}
@@ -265,6 +273,21 @@ function MatchResults.open(panel, player, state, lobby, receiptFor, onScoreboard
 
 	return scoreboard, function()
 		local matchId = state:GetAttribute("MatchId")
+		local canReplay = (player:GetAttribute("PartySize") or 1) <= 1 or player:GetAttribute("PartyLeader") == player.UserId
+		local requested = player:GetAttribute("ResultsReplay") == true
+		replay.Visible = canReplay
+		replay.Text = if requested then "CANCEL QUEUE" else "PLAY AGAIN"
+		scoreboard.NextSelectionRight = if canReplay then replay else nil
+		replay.NextSelectionLeft = scoreboard
+		local notice = player:GetAttribute("ResultsReplayNotice") or ""
+		if notice == "" then
+			if requested then
+				notice = string.format("Queuing %s TDM after results.", state:GetAttribute("Mode") or "")
+			elseif not canReplay then
+				notice = "The party leader can queue again."
+			end
+		end
+		replayNotice.Text = notice
 		local receipt = receiptFor(matchId)
 		if receipt ~= displayed then
 			renderPayout(receipt)

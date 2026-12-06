@@ -283,7 +283,7 @@ local client = create("Folder", "Client")
 for _, name in ipairs({
 	"Controls", "Presentation", "Loadouts", "MatchHud.client", "SideModes", "PartyPanel", "MapPreview", "TeamMinimap",
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "GameplayLook",
-	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "RangePanel",
+	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords", "RangePanel",
 	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses",
 }) do
 	local item = create("ModuleScript", name, client)
@@ -335,7 +335,9 @@ function profile:InvokeServer(action, slot, supplied)
 		self.State.settings = settingsRules.reconcile({ fieldOfView = 80 })
 		self.State.ownedCosmetics["camouflage.bronze.weapon.ar.01"] = true
 	end
-	if action == "setLoadout" then
+	if action == "get" and self.FailRecordsRead then
+		return nil, "Progress unavailable."
+	elseif action == "setLoadout" then
 		self.State.customLoadouts[tostring(slot)] = supplied
 		self.State.savePending = true
 	elseif action == "setSettings" then
@@ -967,6 +969,29 @@ assert(find("ResultsSaveStatus").Text == "Waiting for the match receipt…")
 assert(find("ResultsTotalXP").Text == "MATCH REWARDS")
 assert(not find("XPValueeliminationXP").Visible)
 auditMenu("Post-match Results")
+do
+	state:SetAttribute("Mode", "Hardcore")
+	assert(find("ResultsReplay").Text == "PLAY AGAIN")
+	click("ResultsReplay")
+	action("ResultsReplay", "test-result-13", true)
+	frame()
+	assert(find("ResultsReplay").Text == "PLAY AGAIN", "The next queue should stay unconfirmed until the server replies.")
+	player:SetAttribute("ResultsReplay", true)
+	frame()
+	assert(find("ResultsReplay").Text == "CANCEL QUEUE" and find("ResultsReplayNotice").Text:find("Hardcore TDM", 1, true))
+	click("ResultsReplay")
+	action("ResultsReplay", "test-result-13", false)
+	player:SetAttribute("ResultsReplay", false)
+	player:SetAttribute("PartySize", 2)
+	player:SetAttribute("PartyLeader", partner.UserId)
+	frame()
+	assert(not find("ResultsReplay").Visible and find("ResultsReplayNotice").Text == "The party leader can queue again.")
+	click("ResultsLobby")
+	action("ResultsLobby", "test-result-13")
+	player:SetAttribute("PartySize", 1)
+	player:SetAttribute("PartyLeader", 0)
+	frame()
+end
 player:SetAttribute("LastMatchId", "test-result-13")
 player:SetAttribute("LastMatchXP", 1100)
 player:SetAttribute("LastMatchSaveStatus", "pending")
@@ -1458,6 +1483,61 @@ assert(not find("ZombiesReconnectOffer").Visible)
 click("ComingSoon")
 click("ZombiesMenu")
 auditMenu("Zombies")
+do
+	local previousRank, previousXP, previousRecords = profile.State.zombiesRank, profile.State.zombiesXP, profile.State.zombiesRecords
+	local previousPending = profile.State.savePending
+	profile.State.zombiesRank = 4
+	profile.State.zombiesXP = 225
+	profile.State.zombiesRecords = {
+		quarantine_zero = { highestRound = 15, kills = 240, revives = 3, extractions = 2, questComplete = true },
+		dead_freight = { highestRound = 8, kills = 47, revives = 1 },
+	}
+	profile.State.savePending = true
+	player:SetAttribute("ProfileStatus", "Loading")
+	click("ZombiesRecordsMenu")
+	assert(find("ZombiesRecordsStatus").Text == "Loading your Zombies records…")
+	assert(not find("ZombiesRecordData").Visible and not find("RetryZombiesRecords").Visible)
+	player:SetAttribute("ProfileStatus", "Ready")
+	frame()
+	assert(profile.LastAction[1] == "get" and find("ZombiesRecordData").Visible)
+	assert(find("ZombiesRecordRank").Text == "Zombies Rank 4" and find("ZombiesRecordXP").Text == "225 / 650 XP to Rank 5")
+	assert(find("ZombiesRecordSaveStatus").Text == "Profile save pending")
+	assert(service.GuiService.SelectedObject == find("Back"))
+	local quarantine = assert(find("ZombiesRecordMap1"))
+	assert(quarantine:FindFirstChild("MapTitle").Text == "Quarantine Zero")
+	assert(quarantine:FindFirstChild("highestRound").Text == "15" and quarantine:FindFirstChild("kills").Text == "240")
+	assert(quarantine:FindFirstChild("revives").Text == "3" and quarantine:FindFirstChild("extractions").Text == "2")
+	assert(quarantine:FindFirstChild("QuestStatus").Text == "Story quest complete")
+	local freight = assert(find("ZombiesRecordMap2"))
+	assert(freight:FindFirstChild("kills").Text == "47" and freight:FindFirstChild("extractions").Text == "0")
+	assert(freight:FindFirstChild("QuestStatus").Text == "Story quest incomplete")
+	local ridge = assert(find("ZombiesRecordMap3"))
+	assert(ridge:FindFirstChild("highestRound").Text == "—" and ridge:FindFirstChild("kills").Text == "0")
+	auditMenu("Zombies Records")
+	input("Back")
+	assert(find("ZombiesRecordsMenu") and not find("ZombiesLifetimeRecords"))
+
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	profile.FailRecordsRead = true
+	click("ZombiesRecordsMenu")
+	assert(find("RetryZombiesRecords").Visible and not find("ZombiesRecordData").Visible)
+	assert(find("ZombiesRecordsStatus").Text == "Could not load your Zombies records. Try again.")
+	auditMenu("Zombies Records retry")
+	profile.FailRecordsRead = false
+	profile.State.zombiesRank = 100
+	profile.State.zombiesXP = 0
+	profile.State.savePending = false
+	click("RetryZombiesRecords")
+	assert(find("ZombiesRecordXP").Text == "MAX RANK" and find("ZombiesRankFill").Size.X.Scale == 1)
+	assert(not find("RetryZombiesRecords").Visible and find("ZombiesRecordSaveStatus").Text == "")
+	click("Back")
+	assert(find("ZombiesRecordsMenu"))
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	profile.State.zombiesRank, profile.State.zombiesXP, profile.State.zombiesRecords = previousRank, previousXP, previousRecords
+	profile.State.savePending = previousPending
+end
 profile.State.zombiesRecords.quarantine_zero = { questComplete = true }
 click("ZombiesLoreArchive")
 auditMenu("Zombies Lore Archive")
@@ -1711,11 +1791,67 @@ player:SetAttribute("CampaignPhase", "Gameplay")
 frame()
 assert(world.CurrentCamera.CameraType == roblox.Enum.CameraType.Custom)
 assert(cover.Enabled and cover.Reticle.Visible)
+do
+	local previousInput = service.UserInputService.PreferredInput
+	player:SetAttribute("CampaignTitle", "Contract Day")
+	player:SetAttribute("CampaignCheckpoint", "M1-00")
+	player:SetAttribute("CampaignDifficulty", "Operator")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	input("Pause")
+	auditMenu("Campaign Pause")
+	for _, difficulty in ipairs({ "Recruit", "Operator", "Veteran", "Hardcore" }) do
+		assert(find("CampaignDifficulty" .. difficulty).Selectable)
+	end
+	local veteran = find("CampaignDifficultyVeteran")
+	service.GuiService.SelectedObject = veteran
+	veteran.Activated:Fire()
+	action("CampaignDifficulty", "Veteran", "M1-00")
+	assert(find("CampaignDifficultyOperator").Text:find("ACTIVE", 1, true))
+	assert(not veteran.Text:find("ACTIVE", 1, true), "Difficulty selection must await server confirmation")
+	player:SetAttribute("CampaignDifficulty", "Veteran")
+	player:SetAttribute("CampaignPauseAction", "CampaignDifficulty")
+	player:SetAttribute("CampaignPauseNotice", "Difficulty updated.")
+	player:SetAttribute("CampaignPauseRevision", 1)
+	frame()
+	assert(veteran.Text:find("ACTIVE", 1, true) and find("CampaignPauseNotice").Text == "Difficulty updated.")
+	local before = lobby.LastAction
+	click("CampaignRestart")
+	auditMenu("Campaign Restart Confirmation")
+	assert(service.GuiService.SelectedObject == find("CancelCampaignRestart") and lobby.LastAction == before)
+	input("Back")
+	assert(find("CampaignRestart") and not find("ConfirmCampaignRestart") and lobby.LastAction == before)
+	click("CampaignRestart")
+	player:SetAttribute("CampaignCheckpoint", "M1-01")
+	frame()
+	assert(not find("ConfirmCampaignRestart").Active and find("CampaignRestartNotice").Text:find("changed", 1, true))
+	click("ConfirmCampaignRestart")
+	assert(lobby.LastAction == before, "a stale confirmation must not restart a newer checkpoint")
+	click("CancelCampaignRestart")
+	click("Resume")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+	click("Pause")
+	click("CampaignRestart")
+	click("ConfirmCampaignRestart")
+	action("CampaignRestart", "M1-01")
+	frame()
+	assert(find("ConfirmCampaignRestart") and not find("ConfirmCampaignRestart").Active)
+	player:SetAttribute("CampaignPauseAction", "CampaignRestart")
+	player:SetAttribute("CampaignPauseNotice", "")
+	player:SetAttribute("CampaignPauseRevision", 2)
+	frame()
+	frame()
+	assert(not find("ConfirmCampaignRestart") and cover.Enabled, "Restart should resume after the server accepts")
+	service.UserInputService.PreferredInput = previousInput
+	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+end
 player:SetAttribute("CampaignPhase", "Debrief")
 player:SetAttribute("CampaignNextMission", 2)
 frame()
 click("ActivityPrimary")
-action("CampaignStart", 2, "Operator")
+action("CampaignStart", 2, "Veteran")
 player:SetAttribute("InCampaign", false)
 player:SetAttribute("CampaignPhase", "")
 frame()

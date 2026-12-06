@@ -209,17 +209,28 @@ local function newRuntime()
 	local campaign = {
 		getSpawn = function(player) return if campaignUsers[player] then { Position = { campaign = true } } else nil end,
 		isActive = function(player) return campaignUsers[player] == true end,
-		isPlaying = function(player) return campaignUsers[player] == true end,
+		isPlaying = function(player) return campaignUsers[player] == true and player:GetAttribute("CampaignPhase") == "Gameplay" end,
 		canDamageTarget = function() return false end,
-		start = function(player, mission)
+		start = function(player, mission, difficulty)
 			if mission == "missing" then
 				return false, "This campaign mission is unavailable."
 			end
 			campaignUsers[player] = true
+			player:SetAttribute("CampaignPhase", "Gameplay")
+			player:SetAttribute("CampaignCheckpoint", "M1-00")
+			player:SetAttribute("CampaignDifficulty", difficulty or "Operator")
 			return true
 		end,
 		stop = function(player)
 			campaignUsers[player] = nil
+			player:SetAttribute("CampaignPhase", nil)
+		end,
+		setDifficulty = function(player, difficulty)
+			if not table.find({ "Recruit", "Operator", "Veteran", "Hardcore" }, difficulty) then
+				return false
+			end
+			player:SetAttribute("CampaignDifficulty", difficulty)
+			return true
 		end,
 		retry = function(player)
 			player.campaignRetries = (player.campaignRetries or 0) + 1
@@ -731,6 +742,60 @@ scenario.remove(oldDeparture)
 local returned = scenario.add(8)
 assert(scenario.latestResult(returned).matchId == matchId and #scenario.awards == 11, "repeat reconnect duplicated match application")
 
+do
+	local replayTest = newRuntime()
+	local players = {}
+	for id = 1, 10 do
+		players[id] = replayTest.add(id + 100)
+	end
+	replayTest.group({ players[1], players[2] })
+	replayTest.group({ players[3], players[4] })
+	replayTest.group({ players[5], players[6] })
+	for _, index in { 1, 3, 5, 7, 8, 9, 10 } do
+		replayTest.action(players[index], "Queue", "Hardcore")
+	end
+	replayTest.await("Loading", 20)
+	replayTest.acknowledge()
+	replayTest.await("Active", 12)
+	local replayId = replayTest.state:GetAttribute("MatchId")
+	replayTest.action(players[1], "ResultsReplay", replayId, true)
+	assert(players[1]:GetAttribute("ResultsReplay") == false, "Replay accepted before the match ended")
+	replayTest.await("Results", 220)
+	replayTest.action(players[2], "ResultsReplay", replayId, true)
+	assert(players[2]:GetAttribute("ResultsReplay") == false and players[2]:GetAttribute("ResultsReplayNotice") ~= "",
+		"A non-leader scheduled a replay for the party")
+	replayTest.action(players[1], "ResultsReplay", "stale-match", true)
+	assert(players[1]:GetAttribute("ResultsReplay") == false)
+	replayTest.action(players[3], "GetMatchReceipt", replayId)
+	replayTest.action(players[3], "ResultsReplay", replayId, true)
+	assert(players[3]:GetAttribute("ResultsReplay") and players[4]:GetAttribute("ResultsReplay"),
+		"An immediate replay click after fetching the receipt should confirm the party")
+	assert(players[3]:GetAttribute("QueueMode") == "" and players[4]:GetAttribute("InMatch"),
+		"Replay should preserve the results view until its timer closes")
+	replayTest.action(players[5], "ResultsReplay", replayId, true)
+	replayTest.remove(players[6])
+	assert(players[5]:GetAttribute("ResultsReplay") == false and players[5]:GetAttribute("ResultsReplayNotice"):find("disconnected"),
+		"A disconnected party member should cancel their pending replay")
+	replayTest.action(players[7], "ResultsReplay", replayId, true)
+	replayTest.action(players[9], "ResultsLobby", replayId)
+	assert(not players[9]:GetAttribute("InMatch") and players[9].Team == nil and replayTest.latestResult(players[9]),
+		"Returning to the lobby must keep the player's earned receipt")
+	replayTest.wait(0.16)
+	replayTest.action(players[1], "ResultsReplay", replayId, true)
+	assert(players[1]:GetAttribute("ResultsReplay") and players[2]:GetAttribute("ResultsReplay"))
+	replayTest.action(players[2], "ResultsLobby", replayId)
+	assert(not players[2]:GetAttribute("InMatch") and players[1]:GetAttribute("ResultsReplay") == false,
+		"Returning to the lobby must cancel a previously accepted party replay")
+	replayTest.action(players[7], "ResultsReplay", replayId, false)
+	assert(players[7]:GetAttribute("ResultsReplay") == false)
+	replayTest.wait(1.2)
+	replayTest.phase("Waiting")
+	assert(players[3]:GetAttribute("QueueMode") == "Hardcore" and players[4]:GetAttribute("QueueMode") == "Hardcore"
+		and replayTest.state:GetAttribute("QueueHardcore") == 2 and replayTest.state:GetAttribute("QueueStandard") == 0,
+		"Only the intact confirmed party should rejoin the same playlist")
+	assert(players[3]:GetAttribute("ResultsReplay") == false and players[5]:GetAttribute("QueueMode") == "")
+end
+
 local packing = newRuntime()
 local packed = {}
 for id = 1, 10 do
@@ -869,6 +934,26 @@ assert(not player:GetAttribute("InRange") and not player.Character.root.Position
 side.wait(0.2)
 side.action(player, "CampaignStart", "M01", "Operator")
 assert(side.runtime.GetMode(player) == "Campaign" and player.Character.root.Position.campaign)
+local campaignSpawnCount = #player.spawns
+side.wait(0.2)
+side.action(player, "CampaignDifficulty", "Impossible", "M1-00")
+assert(player:GetAttribute("CampaignDifficulty") == "Operator" and player:GetAttribute("CampaignPauseNotice") ~= "")
+side.wait(0.2)
+side.action(player, "CampaignDifficulty", "Veteran", "M1-00")
+assert(player:GetAttribute("CampaignDifficulty") == "Veteran" and player:GetAttribute("CampaignPauseAction") == "CampaignDifficulty")
+assert(#player.spawns == campaignSpawnCount, "difficulty change should not reload the player")
+side.wait(0.2)
+side.action(player, "CampaignRestart", "M1-01")
+assert(player:GetAttribute("CampaignPauseNotice") ~= "" and not player.campaignRetries)
+player:SetAttribute("CampaignPhase", "Ending")
+side.wait(0.2)
+side.action(player, "CampaignRestart", "M1-00")
+assert(player:GetAttribute("CampaignPauseNotice") ~= "" and not player.campaignRetries)
+player:SetAttribute("CampaignPhase", "Gameplay")
+side.wait(0.2)
+side.action(player, "CampaignRestart", "M1-00")
+assert(player:GetAttribute("CampaignPauseAction") == "CampaignRestart" and player:GetAttribute("CampaignPauseNotice") == "")
+assert(player.campaignRetries == 1 and #player.spawns == campaignSpawnCount + 1 and player.Character.root.Position.campaign)
 side.wait(0.2)
 side.action(player, "ZombiesStart", "quarantine_zero")
 assert(side.runtime.GetMode(player) == "Campaign", "Zombies replaced an active Campaign")
@@ -877,7 +962,7 @@ side.action(player, "Class", Arsenal.Presets[1].id)
 assert(player:GetAttribute("ClassId") == Arsenal.Presets[2].id and player:GetAttribute("ClassSelectionNotice") ~= "")
 side.die(player)
 side.wait(3.05)
-assert(player.campaignRetries == 1 and player.Character.root.Position.campaign, "Campaign death did not restore checkpoint")
+assert(player.campaignRetries == 2 and player.Character.root.Position.campaign, "Campaign death did not restore checkpoint")
 side.action(player, "CampaignLeave")
 assert(side.runtime.GetMode(player) == "Standard" and not player.Character.root.Position.campaign)
 side.wait(0.2)

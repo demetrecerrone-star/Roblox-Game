@@ -182,17 +182,22 @@ function SideModes.zombiesMenu(context)
 		end
 		return true, string.format("Your party of %d will deploy together.", size)
 	end
-	menuButton(context.panel, "ZombiesLoreArchive", "LORE ARCHIVE", 203, 22, 137, 44, function()
+	local archive = menuButton(context.panel, "ZombiesLoreArchive", "LORE ARCHIVE", 203, 22, 130, 44, function()
 		context.navigate("ZombiesLoreArchive")
 	end)
-	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 569, 22, 150, 44, function()
+	archive.TextSize = 14
+	menuButton(context.panel, "ZombiesRecordsMenu", "RECORDS", 342, 22, 94, 44, function()
+		context.navigate("ZombiesRecords")
+	end)
+	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 644, 22, 75, 44, function()
 		context.navigate("Party")
 	end)
-	local cross = menuButton(context.panel, "ZombiesCrossQueueMenu", "CROSS-SERVER", 352, 22, 205, 44, function()
+	local cross = menuButton(context.panel, "ZombiesCrossQueueMenu", "CROSS-SERVER", 445, 22, 190, 44, function()
 		if context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or SideModes.crossQueueState(context.player) == "Waiting" then
 			context.navigate("ZombiesCrossQueue")
 		end
 	end)
+	cross.TextSize = 13
 	cross.Visible = false
 	for index, map in ipairs(catalog.Maps) do
 		local x = 24 + (index - 1) * 279
@@ -270,6 +275,102 @@ function SideModes.zombiesMenu(context)
 			status.TextColor3 = hasNotice and Color.Warning or Color.Muted
 			noticeLabel.Text = ""
 		end
+	end
+end
+
+function SideModes.campaignPause(panel, player, lobby, onRestart)
+	menuLabel(panel, "DIFFICULTY", 374, 126, 474, 27, 17, Color.Text, true)
+	local options = {}
+	local sentAt, revision
+	for index, difficulty in ipairs(difficulties) do
+		local x = 374 + ((index - 1) % 2) * 242
+		local y = 158 + math.floor((index - 1) / 2) * 54
+		options[difficulty] = menuButton(panel, "CampaignDifficulty" .. difficulty, "", x, y, 232, 46, function()
+			local checkpoint = player:GetAttribute("CampaignCheckpoint")
+			if not sentAt and type(checkpoint) == "string" and checkpoint ~= "" and player:GetAttribute("CampaignDifficulty") ~= difficulty then
+				sentAt = workspace:GetServerTimeNow()
+				revision = player:GetAttribute("CampaignPauseRevision")
+				lobby:FireServer("CampaignDifficulty", difficulty, checkpoint)
+			end
+		end)
+	end
+	local notice = menuLabel(panel, "", 374, 267, 474, 43, 15, Color.Muted)
+	notice.Name = "CampaignPauseNotice"
+	notice.TextWrapped = true
+	local restart = menuButton(panel, "CampaignRestart", "RESTART CHECKPOINT", 374, 335, 474, 56, function()
+		local checkpoint = player:GetAttribute("CampaignCheckpoint")
+		if not sentAt and type(checkpoint) == "string" and checkpoint ~= "" then
+			onRestart()
+		end
+	end)
+	return function()
+		local active = player:GetAttribute("CampaignDifficulty")
+		local checkpoint = player:GetAttribute("CampaignCheckpoint")
+		for _, difficulty in ipairs(difficulties) do
+			local button = options[difficulty]
+			button.Text = string.upper(difficulty) .. (active == difficulty and "   •   ACTIVE" or "")
+			button.TextColor3 = if active == difficulty then Color.Accent else Color.Text
+		end
+		if sentAt then
+			if player:GetAttribute("CampaignPauseAction") == "CampaignDifficulty" and player:GetAttribute("CampaignPauseRevision") ~= revision then
+				sentAt = nil
+				notice.Text = player:GetAttribute("CampaignPauseNotice") or ""
+			elseif workspace:GetServerTimeNow() - sentAt >= 5 then
+				sentAt = nil
+				notice.Text = "No response. Try changing difficulty again."
+			else
+				notice.Text = "Changing difficulty…"
+			end
+		end
+		restart.Active = not sentAt and type(checkpoint) == "string" and checkpoint ~= ""
+		restart.TextTransparency = if restart.Active then 0 else 0.4
+	end
+end
+
+function SideModes.confirmCampaignRestart(context)
+	local player = context.player
+	local checkpoint = player:GetAttribute("CampaignCheckpoint")
+	local title = player:GetAttribute("CampaignTitle") or "Campaign"
+	menuLabel(context.panel, title .. (type(checkpoint) == "string" and "   •   " .. checkpoint or ""),
+		24, 121, 824, 35, 22, Color.Text, true)
+	local body = menuLabel(context.panel, "You will return to the last saved checkpoint. Actions and evidence collected since that checkpoint will be lost.",
+		24, 172, 760, 65, 19, Color.Muted)
+	body.TextWrapped = true
+	local notice = menuLabel(context.panel, "", 24, 250, 824, 35, 15, Color.Warning)
+	notice.Name = "CampaignRestartNotice"
+	local sentAt, revision
+	local cancel = menuButton(context.panel, "CancelCampaignRestart", "BACK TO PAUSE", 24, 315, 360, 55, function()
+		context.navigate("Pause")
+	end)
+	local confirm = menuButton(context.panel, "ConfirmCampaignRestart", "RESTART CHECKPOINT", 488, 315, 360, 55, function()
+		if not sentAt and type(checkpoint) == "string" and checkpoint ~= "" and checkpoint == player:GetAttribute("CampaignCheckpoint") then
+			sentAt = workspace:GetServerTimeNow()
+			revision = player:GetAttribute("CampaignPauseRevision")
+			context.lobby:FireServer("CampaignRestart", checkpoint)
+		end
+	end)
+	return cancel, function()
+		local current = type(checkpoint) == "string" and checkpoint ~= "" and checkpoint == player:GetAttribute("CampaignCheckpoint")
+		if sentAt then
+			if player:GetAttribute("CampaignPauseAction") == "CampaignRestart" and player:GetAttribute("CampaignPauseRevision") ~= revision then
+				sentAt = nil
+				local response = player:GetAttribute("CampaignPauseNotice") or ""
+				if response == "" then
+				task.defer(context.navigate, nil)
+					return
+				end
+				notice.Text = response
+			elseif workspace:GetServerTimeNow() - sentAt >= 5 then
+				sentAt = nil
+				notice.Text = "No response. Try restarting the checkpoint again."
+			else
+				notice.Text = "Restarting checkpoint…"
+			end
+		elseif not current then
+			notice.Text = "The checkpoint changed. Return to Campaign to review it."
+		end
+		confirm.Active = not sentAt and current
+		confirm.TextTransparency = if confirm.Active then 0 else 0.4
 	end
 end
 
