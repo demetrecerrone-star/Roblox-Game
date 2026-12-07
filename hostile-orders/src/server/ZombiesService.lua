@@ -26,6 +26,7 @@ local REVIVE_DISTANCE = 9
 local REVIVE_MOVEMENT_TOLERANCE = 2.2
 local ASSIST_WINDOW = 10
 local INVITE_SECONDS = 30
+local HAZARD_RADIUS = 6.5
 
 local function clock()
 	return Workspace:GetServerTimeNow()
@@ -282,7 +283,7 @@ local function makeHazard(run, position, now)
 	marker.Material = Enum.Material.Neon
 	marker.Color = Color3.fromRGB(203, 142, 74)
 	marker.Transparency = 0.52
-	marker.Size = Vector3.new(0.05, 11, 11)
+	marker.Size = Vector3.new(0.05, 2 * HAZARD_RADIUS, 2 * HAZARD_RADIUS)
 	marker.CFrame = CFrame.new(position.X, 0.12, position.Z) * CFrame.Angles(0, 0, math.pi * 0.5)
 	marker.Parent = run.map.effects
 	table.insert(run.hazards, { part = marker, expiresAt = now + 5, nextDamageAt = now + 0.75 })
@@ -586,15 +587,18 @@ local function updateEnemies(run, targets, now, delta)
 			end
 		end
 	end
+end
+
+local function updateHazards(run, targets, now)
 	for index = #run.hazards, 1, -1 do
 		local hazard = run.hazards[index]
 		if now >= hazard.expiresAt then
 			hazard.part:Destroy()
 			table.remove(run.hazards, index)
-		elseif now >= hazard.nextDamageAt then
+		elseif targets and now >= hazard.nextDamageAt then
 			hazard.nextDamageAt = now + 1
 			for _, target in targets do
-				if (hazard.part.Position - target.root.Position).Magnitude < 6.5 then
+				if (hazard.part.Position - target.root.Position).Magnitude < HAZARD_RADIUS then
 					Session.damage(run.session, target.player.UserId, 8, now)
 				end
 			end
@@ -803,13 +807,14 @@ local function step(run, now, delta)
 		retireRun(run)
 		return
 	end
-	if session.phase == "Wave" or session.phase == "Extraction" then
-		local targets = livingTargets(run)
-		if #targets > 0 then
-			updateSpawns(run, targets, now)
-			updateEnemies(run, targets, now, delta)
-			summary = counts(session)
-		end
+	local targets = if session.phase == "Wave" or session.phase == "Extraction" then livingTargets(run) else nil
+	if targets and #targets > 0 then
+		updateSpawns(run, targets, now)
+		updateEnemies(run, targets, now, delta)
+		updateHazards(run, targets, now)
+		summary = counts(session)
+	else
+		updateHazards(run, nil, now)
 	end
 	if now >= run.nextRewardAttempt then
 		for _, seat in run.seats do

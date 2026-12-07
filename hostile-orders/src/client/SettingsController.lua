@@ -21,8 +21,14 @@ function SettingsController.new(player, shared, rules, onChange)
 	local busy = false
 	local loaded = false
 	local saveQueued = false
+	local saveScheduled = false
 	local status = ""
 	local controller = {}
+
+	local function profileAvailable()
+		local profileStatus = player:GetAttribute("ProfileStatus")
+		return profileStatus == "Ready" or profileStatus == "SavePending"
+	end
 
 	local function invoke(action, patch)
 		local remote = shared:FindFirstChild("ProfileRequest") or shared:WaitForChild("ProfileRequest", 5)
@@ -40,11 +46,21 @@ function SettingsController.new(player, shared, rules, onChange)
 		onChange(current)
 	end
 
+	local function scheduleSave(callback)
+		if saveScheduled then
+			return
+		end
+		saveScheduled = true
+		task.delay(0.30, function()
+			saveScheduled = false
+			callback()
+		end)
+	end
+
 	local function finish()
 		busy = false
-		if saveQueued then
-			saveQueued = false
-			task.delay(0.30, controller.save)
+		if saveQueued and profileAvailable() then
+			scheduleSave(controller.save)
 		end
 	end
 
@@ -87,15 +103,21 @@ function SettingsController.new(player, shared, rules, onChange)
 		end
 	end
 
-	function controller.save()
+	local function submit(retrying)
 		if not next(pending) then
 			return
 		end
-		if busy then
+		if not profileAvailable() then
+			saveQueued = true
+			status = "Waiting for your profile…"
+			return
+		end
+		if busy or saveScheduled then
 			saveQueued = true
 			return
 		end
 		busy = true
+		saveQueued = false
 		local sent = pending
 		pending = {}
 		status = "Saving settings…"
@@ -108,17 +130,32 @@ function SettingsController.new(player, shared, rules, onChange)
 			else
 				pending = merge(sent, pending)
 				status = reason
+				if not profileAvailable() then
+					saveQueued = true
+				end
 			end
 			finish()
+			if not snapshot and not retrying and profileAvailable() then
+				scheduleSave(function()
+					submit(true)
+				end)
+			end
 		end)
 	end
 
+	function controller.save()
+		submit(false)
+	end
+
 	player:GetAttributeChangedSignal("ProfileStatus"):Connect(function()
-		if player:GetAttribute("ProfileStatus") == "Ready" then
+		if profileAvailable() then
 			controller.load()
+			if not busy and saveQueued then
+				scheduleSave(controller.save)
+			end
 		end
 	end)
-	if player:GetAttribute("ProfileStatus") == "Ready" then
+	if profileAvailable() then
 		controller.load()
 	end
 	return controller

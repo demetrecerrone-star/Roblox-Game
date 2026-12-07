@@ -284,6 +284,11 @@ local function weaponSpread(actor, weapon, pellets)
 	return default * (1.48 - accuracy / 135) * (1.26 - control / 250) * (aiming and 0.48 or 1)
 end
 
+local function movementBlocksFire(character)
+	local movement = character:GetAttribute("MovementState")
+	return movement == "Sprint" or movement == "TacticalSprint" or movement == "Mantle" or movement == "Vault"
+end
+
 function CombatService.Start(context)
 	local actors = {}
 	local connections = {}
@@ -651,10 +656,7 @@ function CombatService.Start(context)
 
 		if action == "Fire" then
 			local look = unitAim(value)
-			local movement = actor.character:GetAttribute("MovementState")
-			if not look or actor.reloading or now < actor.nextFireAt or movement == "Sprint"
-				or movement == "TacticalSprint" or movement == "Mantle" or movement == "Vault"
-			then
+			if not look or actor.reloading or now < actor.nextFireAt or movementBlocksFire(actor.character) then
 				return
 			end
 			local burst = math.max(1, weapon.burstSize or 1)
@@ -667,7 +669,7 @@ function CombatService.Start(context)
 				task.spawn(function()
 					for _ = 2, burst do
 						task.wait(weapon.fireInterval)
-						if not active(actor) or actor.sequence ~= sequence or actor.reloading then
+						if not active(actor) or actor.sequence ~= sequence or actor.reloading or movementBlocksFire(actor.character) then
 							break
 						end
 						if not fireShot(actor, weapon, look) then
@@ -771,10 +773,11 @@ function CombatService.Start(context)
 			if context.GetMode(actor.player) == "Standard" and actor.character:GetAttribute("perk.recovery") then
 				delay = math.min(4, delay)
 			end
-			if rate > 0 and delay and active(actor) and now - actor.lastDamageAt >= delay then
+			if rate > 0 and delay and active(actor) then
+				local healingTime = math.min(elapsed, now - actor.lastDamageAt - delay)
 				local humanoid = actor.humanoid
-				if humanoid.Health < humanoid.MaxHealth then
-					humanoid.Health = math.min(humanoid.Health + elapsed * rate, humanoid.MaxHealth)
+				if healingTime > 0 and humanoid.Health < humanoid.MaxHealth then
+					humanoid.Health = math.min(humanoid.Health + healingTime * rate, humanoid.MaxHealth)
 				end
 			end
 		end

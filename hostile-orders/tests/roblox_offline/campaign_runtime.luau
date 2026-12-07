@@ -486,23 +486,31 @@ for number, mission in Catalog.Missions do
 			local startPosition = starter.Parent.Position
 			perform(owner, "Begin")
 			assert((owner:GetAttribute("CampaignWaypoint") - startPosition).Magnitude >= 9, "An active encounter must guide players to its area")
+			advance(0)
+			local count = if objective.kind == "defend" then 3 else 4
+			assert(owner:GetAttribute("CampaignObjective") == string.format("Hold the area · 20s · %d guards", count),
+				"An active encounter must show the hold timer and remaining guards")
 			local combatants = {}
 			for _, item in stageFor(owner):GetChildren() do
 				if item:IsA("Model") and item.Name == "Opposing guard" then
 					table.insert(combatants, item)
 				end
 			end
-			assert(#combatants == (if objective.kind == "defend" then 3 else 4))
+			assert(#combatants == count)
 			for _, guard in combatants do
 				assert(Campaign.canDamageTarget(owner, guard) and not Campaign.canDamageTarget(outsider, guard))
 				assert(not Campaign.damageTarget(outsider, guard, 60))
 				assert(not Campaign.damageTarget(owner, guard:FindFirstChild("GameplayAppearance"), 60))
 			end
 			if objective.kind == "defend" then
-				for _, guard in combatants do
+				for guardIndex, guard in combatants do
 					local hit, killed = Campaign.damageTarget(owner, guard, 55)
 					assert(hit and killed and not Campaign.canDamageTarget(owner, guard) and guard.Destroyed)
 					hostileKills += 1
+					if guardIndex == 2 then
+						advance(0.2)
+						assert(owner:GetAttribute("CampaignObjective"):find(" · 1 guard", 1, true))
+					end
 				end
 				advance(0.4)
 			else
@@ -510,12 +518,20 @@ for number, mission in Catalog.Missions do
 				owner.Character:PivotTo(CFrame.new(safe.Position + Vector3.new(120, 0, 0)))
 				advance(22)
 				checkPhase(owner, "Gameplay", mission.checkpoints[index])
+				assert(owner:GetAttribute("CampaignObjective") == "Return to the marked area · 20s left")
 				owner.Character:PivotTo(safe)
 				local body = owner.Character:FindFirstChildOfClass("Humanoid")
 				local initialHealth = body.Health
 				advance(10)
 				assert(body.Health < initialHealth and body.Health > 0)
 				checkPhase(owner, "Gameplay", mission.checkpoints[index])
+				local inside = assert(tonumber(owner:GetAttribute("CampaignObjective"):match("(%d+)s")))
+				assert(inside >= 9 and inside <= 11, "The displayed countdown must show the actual time remaining")
+				owner.Character:PivotTo(CFrame.new(safe.Position + Vector3.new(120, 0, 0)))
+				advance(14)
+				checkPhase(owner, "Gameplay", mission.checkpoints[index])
+				assert(owner:GetAttribute("CampaignObjective") == string.format("Return to the marked area · %ds left", inside))
+				owner.Character:PivotTo(safe)
 				advance(11)
 			end
 		else

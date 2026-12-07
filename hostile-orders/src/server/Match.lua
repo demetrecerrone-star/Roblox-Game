@@ -968,14 +968,15 @@ function Match.create(config, state, lobbyAction, rookwell, harrow, refreshRange
 			end
 		until ready or not stillFull() or now() >= loadDeadline
 		if not ready then
-			restoreLobby(match, true, true)
+			-- A departed player can cancel the roster before the other clients finish streaming.
+			restoreLobby(match, true, stillFull())
 			task.wait(2)
 			return
 		end
 
 		setPhase(match, "Countdown", config.CountdownSeconds)
 		if not waitPhase(match, config.CountdownSeconds, stillFull) or not readyToStart() then
-			restoreLobby(match, true, true)
+			restoreLobby(match, true, stillFull())
 			task.wait(2)
 			return
 		end

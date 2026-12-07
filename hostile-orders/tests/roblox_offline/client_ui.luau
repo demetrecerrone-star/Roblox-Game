@@ -363,6 +363,53 @@ function profile:InvokeServer(action, slot, supplied)
 	return self.State
 end
 
+do
+	local settingsRules = runModule(shared.SettingsRules)
+	local settingsController = runModule(client.SettingsController)
+	local loadingPlayer = create("Player", "LoadingPlayer")
+	local scope = create("Folder", "LoadingProfile")
+	local request = create("RemoteFunction", "ProfileRequest", scope)
+	local saved = settingsRules.reconcile({ fieldOfView = 80, musicVolume = 0.4 })
+	local resume = {}
+	local originalDelay = workspaceTask.delay
+	workspaceTask.delay = function(_, callback)
+		table.insert(resume, callback)
+	end
+	function request:InvokeServer(action, patch)
+		if loadingPlayer:GetAttribute("ProfileStatus") ~= "Ready" then
+			return nil, "Loading settings."
+		end
+		if action == "setSettings" then
+			if self.RejectSave then
+				self.RejectSave = false
+				return nil, "Please wait before trying again."
+			end
+			saved = assert(settingsRules.apply(saved, patch))
+		end
+		return { settings = saved }
+	end
+	local controller = settingsController.new(loadingPlayer, scope, settingsRules, function() end)
+	loadingPlayer:SetAttribute("ProfileStatus", "Loading")
+	controller.edit({ lookSensitivityY = 1.25 })
+	controller.save()
+	loadingPlayer:SetAttribute("ProfileStatus", "Ready")
+	assert(controller.get().fieldOfView == 80 and controller.get().lookSensitivityY == 1.25,
+		"Loading the profile must preserve edits made on the title screen.")
+	assert(#resume == 1, "A settings save requested during profile loading must run when the profile is ready.")
+	table.remove(resume, 1)()
+	assert(saved.lookSensitivityY == 1.25 and saved.musicVolume == 0.4)
+
+	request.RejectSave = true
+	controller.edit({ lookSensitivityY = 1.5 })
+	controller.save()
+	assert(#resume == 1 and saved.lookSensitivityY == 1.25,
+		"The settings request cooldown must delay a save without losing the pending change.")
+	controller.edit({ lookSensitivityY = 1.75 })
+	table.remove(resume, 1)()
+	assert(#resume == 0 and saved.lookSensitivityY == 1.75 and controller.status() == "Settings applied")
+	workspaceTask.delay = originalDelay
+end
+
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
 player:SetAttribute("ProfileStatus", "Ready")
 runModule(client["MatchHud.client"])
@@ -1689,6 +1736,23 @@ do
 	assert(combat.LastAction == beforeFocusLoss, "Losing focus must clear held Fire and pending drag.")
 	inputService.WindowFocused:Fire()
 
+	local oldFire = newFinger()
+	fireButton.InputBegan:Fire(oldFire)
+	local beforeInputSwap = combat.LastAction
+	assert(beforeInputSwap ~= beforeFocusLoss)
+	drag(oldFire, 45, 30)
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	drag(oldFire, 30, 15)
+	fireFrame()
+	yaw = gameplayLook.nativeDelta(start, camera.CFrame)
+	closeAngle(yaw, nativeYaw * 1.25)
+	for _ = 1, 3 do fireFrame() end
+	assert(combat.LastAction == beforeInputSwap and oldFire:GetPropertyChangedSignal("UserInputState"):Count() == 0,
+		"Switching input must discard the old fire touch and its drag even before the next frame.")
+
 	local lowButton = assert(find("TouchLOW"))
 	local stanceOwner, incidentalTouch = newFinger(), newFinger()
 	local previousStance = movement.LastAction
@@ -2328,6 +2392,17 @@ do
 	player:SetAttribute("CampaignWaypoint", origin + roblox.Vector3.new(0, 0, 40))
 	frame()
 	assert(not marker.Visible and notice.Text:find("Turn around", 1, true))
+	for _, difficulty in ipairs({ "Veteran", "Hardcore" }) do
+		player:SetAttribute("CampaignDifficulty", difficulty)
+		onScreen = false
+		frame()
+		assert(not marker.Visible and notice.Text == "Recover the dispatch records", difficulty .. " should omit offscreen navigation hints")
+		onScreen = true
+		frame()
+		assert(marker.Visible and find("CampaignWaypointLabel").Text == "Dispatch Office",
+			difficulty .. " should keep the essential objective marker without a distance readout")
+	end
+	player:SetAttribute("CampaignDifficulty", "Operator")
 	onScreen = true
 	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
 	service.UserInputService:GetPropertyChangedSignal("PreferredInput"):Fire()

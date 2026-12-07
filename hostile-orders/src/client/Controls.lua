@@ -112,11 +112,14 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		end
 	end
 
-	local function releaseTouchFire()
+	local function releaseTouchFire(canceled)
 		fireTouch = nil
 		if fireTouchState then
 			fireTouchState:Disconnect()
 			fireTouchState = nil
+		end
+		if canceled then
+			GameplayLook.takeFireDrag()
 		end
 	end
 
@@ -131,9 +134,8 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	local function resetHeldActions()
 		cancelInspect()
 		heldFire = false
-		releaseTouchFire()
+		releaseTouchFire(true)
 		releaseTouchStance()
-		GameplayLook.takeFireDrag()
 		crouchSince = nil
 		crouchLong = false
 		lastSprintPress = -math.huge
@@ -396,11 +398,8 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 			if fireTouch ~= input then
 				return
 			end
-			if input.UserInputState == Enum.UserInputState.End then
-				releaseTouchFire()
-			elseif input.UserInputState == Enum.UserInputState.Cancel then
-				releaseTouchFire()
-				GameplayLook.takeFireDrag()
+			if input.UserInputState == Enum.UserInputState.End or input.UserInputState == Enum.UserInputState.Cancel then
+				releaseTouchFire(input.UserInputState == Enum.UserInputState.Cancel)
 			end
 		end)
 		startFire()
@@ -445,7 +444,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 
 	UserInputService.InputEnded:Connect(function(input)
 		if input == fireTouch then
-			releaseTouchFire()
+			releaseTouchFire(input.UserInputState == Enum.UserInputState.Cancel)
 		end
 		if input == stanceTouch then
 			finishTouchStance(input.UserInputState == Enum.UserInputState.Cancel)
@@ -460,8 +459,11 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 	GuiService.MenuOpened:Connect(resetHeldActions)
 	player.CharacterRemoving:Connect(resetHeldActions)
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
-		if stanceTouch and UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
-			finishTouchStance(true)
+		if UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
+			releaseTouchFire(true)
+			if stanceTouch then
+				finishTouchStance(true)
+			end
 		end
 	end)
 
@@ -485,8 +487,7 @@ function Controls.start(player, remotes, touchLayer, buildButton, canPlay, onPan
 		local touchVisible = currentPlayable and UserInputService.PreferredInput == Enum.PreferredInput.Touch
 		touchLayer.Visible = touchVisible
 		if not touchVisible and fireTouch then
-			releaseTouchFire()
-			GameplayLook.takeFireDrag()
+			releaseTouchFire(true)
 		end
 		if not touchVisible and stanceTouch then
 			finishTouchStance(true)

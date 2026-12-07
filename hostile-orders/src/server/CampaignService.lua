@@ -16,6 +16,8 @@ local Actors = require(script.Parent.CampaignActors)
 local Campaign = {}
 local sessions = {}
 local occupiedSlots = {}
+local encounterHoldSeconds = 20
+
 local function rootOf(player)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -41,17 +43,21 @@ local function part(parent, name, position, size, color, material, collide)
 	return object
 end
 
+local function setObjective(player, objective)
+	player:SetAttribute("CampaignObjective", objective)
+	player:SetAttribute("CampaignNotice", objective)
+end
+
 local function setDisplay(session, objective, subtitle, speaker)
 	local state = session.state
 	local player = session.player
 	player:SetAttribute("CampaignTitle", state.mission.title)
 	player:SetAttribute("CampaignPhase", state.phase)
-	player:SetAttribute("CampaignObjective", objective)
+	setObjective(player, objective)
 	player:SetAttribute("CampaignCheckpoint", state.checkpoint.id)
 	player:SetAttribute("CampaignDifficulty", state.checkpoint.difficulty)
 	player:SetAttribute("CampaignSubtitle", subtitle or "")
 	player:SetAttribute("CampaignSpeaker", speaker or "")
-	player:SetAttribute("CampaignNotice", objective)
 end
 
 local function setWaypoint(session, position, label)
@@ -425,6 +431,7 @@ local function encounter(session, stage, objective, zone)
 			local elapsed = 0
 			local previous = os.clock()
 			local nextDamage = os.clock() + 2.2
+			local previousObjective
 			while stage.Parent do
 				local alive = 0
 				local root, humanoid = rootOf(session.player)
@@ -457,9 +464,16 @@ local function encounter(session, stage, objective, zone)
 						end
 					end
 				end
-				if alive == 0 or elapsed >= 20 then
+				if alive == 0 or elapsed >= encounterHoldSeconds then
 					objectiveComplete(session, objective)
 					return
+				end
+				local remaining = math.ceil(encounterHoldSeconds - elapsed)
+				local status = if inRoom then string.format("Hold the area · %ds · %d %s", remaining, alive, if alive == 1 then "guard" else "guards")
+					else string.format("Return to the marked area · %ds left", remaining)
+				if status ~= previousObjective then
+					setObjective(session.player, status)
+					previousObjective = status
 				end
 				if threatInRange and current >= nextDamage then
 					local difficulty = Catalog.Difficulties[session.state.checkpoint.difficulty]

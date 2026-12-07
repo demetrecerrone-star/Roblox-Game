@@ -864,6 +864,29 @@ missingAnchor.await("Waiting", 35)
 assert(missingAnchor.state:GetAttribute("QueueStandard") == 9 and not blockedPlayer:GetAttribute("InMatch"),
 	"the missing spawn did not defer only the unplaced player after the loading timeout")
 
+local loadingDeparture = newRuntime()
+local loadingRoster = {}
+for id = 1, 10 do
+	loadingRoster[id] = loadingDeparture.add(id)
+end
+loadingDeparture.group({ loadingRoster[1], loadingRoster[2] })
+for id, participant in ipairs(loadingRoster) do
+	if id ~= 2 then
+		loadingDeparture.action(participant, "Queue", "Standard")
+	end
+end
+loadingDeparture.await("Loading", 10)
+-- No one has had a chance to acknowledge streaming when this player leaves.
+loadingDeparture.remove(loadingRoster[10])
+loadingDeparture.await("Waiting", 5)
+assert(loadingDeparture.state:GetAttribute("QueueStandard") == 9,
+	"a departure during loading dropped the surviving players from matchmaking")
+for id = 1, 9 do
+	local participant = loadingRoster[id]
+	assert(not participant:GetAttribute("InMatch") and participant:GetAttribute("QueueMode") == "Standard")
+	assert(participant:GetAttribute("QueueNotice") == "", "a roster departure was reported as a streaming failure")
+end
+
 local hardcore = newRuntime()
 for id = 1, 10 do
 	hardcore.action(hardcore.add(id), "Queue", "Hardcore")

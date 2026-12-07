@@ -1,5 +1,7 @@
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Catalog = require(ReplicatedStorage:WaitForChild("HostileOrders"):WaitForChild("CampaignCatalog"))
 local Presentation = require(script.Parent.Presentation)
 local Color = Presentation.Color
 
@@ -60,12 +62,14 @@ function CampaignGuidance.mount(parent, player)
 			return nil
 		end
 
-		local distance = string.format("%d studs", math.round((target - root.Position).Magnitude))
+		local difficulty = Catalog.Difficulties[player:GetAttribute("CampaignDifficulty")]
+		local fullGuidance = not difficulty or difficulty.guidance
+		local distance = if fullGuidance then string.format("   •   %d studs", math.round((target - root.Position).Magnitude)) else ""
 		local waypoint = target + Vector3.yAxis * 1.1
 		local projected, onScreen = camera:WorldToScreenPoint(waypoint)
 		if not onScreen or projected.Z <= 0 then
 			marker.Visible = false
-			return directionText(camera.CFrame:PointToObjectSpace(waypoint)) .. "   •   " .. distance
+			return if fullGuidance then directionText(camera.CFrame:PointToObjectSpace(waypoint)) .. distance else nil
 		end
 
 		local viewport = parent.AbsoluteSize
@@ -75,7 +79,7 @@ function CampaignGuidance.mount(parent, player)
 		local horizontalMargin = if touch then 24 else 98
 		local centerClear = math.abs(x - viewport.X * 0.5) > (if touch then 17 else 95)
 			or math.abs(y - viewport.Y * 0.5) > (if touch then 19 else 29)
-		local hint = label .. "   •   " .. distance
+		local hint = label .. distance
 		if character:GetAttribute("Aiming") == true or not centerClear or x < horizontalMargin or x > viewport.X - horizontalMargin
 			or y < 109 or y > viewport.Y - 78 or (touch and not clearOfTouchButtons(parent, x, y)) then
 			marker.Visible = false

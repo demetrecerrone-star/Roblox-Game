@@ -152,15 +152,24 @@ end
 
 function Infected.tick(enemy, target, params, now, delta)
 	if now < (enemy.pausedUntil or 0) then
+		if enemy.telegraphUntil then
+			enemy.telegraphUntil = nil
+			enemy.highlight.Enabled = false
+		end
 		enemy.lastMoveAt = now
 		pose(enemy, "Stagger", now, enemy.pausedUntil - now)
 		return nil
 	end
-	local from = enemy.model:GetPivot().Position
+	local pivot = enemy.model:GetPivot()
+	local from = pivot.Position
 	local to = Vector3.new(target.X, from.Y, target.Z)
-	local distance = (to - from).Magnitude
+	local displacement = to - from
+	local distance = displacement.Magnitude
 	local visible = lineClear(from, to, params)
 	local reach = if enemy.type == "containment_brute" then 7 else 4.6
+	if visible and distance >= 0.05 and distance <= reach and pivot.LookVector:Dot(displacement / distance) < 0.999 then
+		enemy.model:PivotTo(CFrame.lookAt(from, to))
+	end
 
 	if enemy.telegraphUntil then
 		if now >= enemy.telegraphUntil then
@@ -223,11 +232,11 @@ function Infected.tick(enemy, target, params, now, delta)
 		end
 	end
 
-	local displacement = to - from
-	if displacement.Magnitude >= 0.05 then
-		local direction = displacement.Unit
+	local movement = to - from
+	if movement.Magnitude >= 0.05 then
+		local direction = movement.Unit
 		local speed = enemy.stats.speed + (if (enemy.rousedUntil or 0) > now then 2 else 0)
-		local nextPosition = from + direction * math.min(displacement.Magnitude, speed * delta)
+		local nextPosition = from + direction * math.min(movement.Magnitude, speed * delta)
 		enemy.model:PivotTo(CFrame.lookAt(nextPosition, nextPosition + direction))
 		enemy.lastMoveAt = now
 		local closing = visible and distance <= reach + 2.2 and now >= enemy.nextAttack - 0.35

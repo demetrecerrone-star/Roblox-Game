@@ -5,6 +5,7 @@ local InfectedAppearance = require(script.Parent.InfectedAppearance)
 local animationStep = 1 / 24
 local distanceLimitSquared = 126 * 126
 local dressDistanceSquared, undressDistanceSquared = 72 * 72, 88 * 88
+local costumeBuildsPerUpdate = 4
 local identity = CFrame.identity
 local rigs = {}
 local moveParts, moveFrames = {}, {}
@@ -170,6 +171,7 @@ RunService.Heartbeat:Connect(function(delta)
 		return
 	end
 	local now = Workspace:GetServerTimeNow()
+	local costumeBudget = costumeBuildsPerUpdate
 	table.clear(moveParts)
 	table.clear(moveFrames)
 	for model, rig in pairs(rigs) do
@@ -190,8 +192,11 @@ RunService.Heartbeat:Connect(function(delta)
 		local distanceSquared = distance:Dot(distance)
 		if distanceSquared > undressDistanceSquared then
 			clearAppearance(rig)
-		elseif distanceSquared <= dressDistanceSquared and not rig.appearance then
+		elseif distanceSquared <= dressDistanceSquared and not rig.appearance and costumeBudget > 0 then
 			rig.appearance = InfectedAppearance.open(model, rig.joints, rig.kind)
+			if rig.appearance then
+				costumeBudget -= 1
+			end
 		end
 		if distanceSquared > distanceLimitSquared then
 			if rig.visible then

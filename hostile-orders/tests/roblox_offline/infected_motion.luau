@@ -110,7 +110,11 @@ assert(strikeEnd > 100.35 and not Infected.tick(drifter, inReach, {}, 100.40, 0.
 assert(drifter.model:GetAttribute('InfectedPose') == 'Strike')
 assert(not Infected.tick(drifter, inReach, {}, drifter.nextAttack - 0.28, 0.1))
 assert(drifter.model:GetAttribute('InfectedPose') == 'Windup')
-assert(Infected.tick(drifter, inReach, {}, drifter.nextAttack, 0.10) == drifter.stats.damage)
+local meleePivot = drifter.model:GetPivot().Position
+local flanker = meleePivot + Vector3.zAxis * 3
+assert(Infected.tick(drifter, flanker, {}, drifter.nextAttack, 0.10) == drifter.stats.damage)
+assert(drifter.model:GetPivot().Position == meleePivot and drifter.model:GetPivot().LookVector:Dot(Vector3.zAxis) > 0.999,
+	'Infected must face a target that moves behind their swing without lunging')
 local brute = actors.containment_brute
 local bossTarget = brute.model:GetPivot().Position - Vector3.zAxis * 5
 assert(not Infected.tick(brute, bossTarget, {}, 100.0, 0.1))
@@ -123,9 +127,18 @@ world.blocked = true
 assert(not Infected.tick(brute, bossTarget, {}, blockedTime + 0.05, 0.1))
 assert(not brute.highlight.Enabled, 'Blocked line started a boss attack')
 world.blocked = false
-brute.pausedUntil = blockedTime + 1
-assert(not Infected.tick(brute, bossTarget, {}, blockedTime + 0.1, 0.1))
-assert(brute.model:GetAttribute('InfectedPose') == 'Stagger')
+local windupAt = blockedTime + 0.1
+assert(not Infected.tick(brute, bossTarget, {}, windupAt, 0.1) and brute.highlight.Enabled)
+local staggerAt = windupAt + 0.2
+brute.pausedUntil = staggerAt + 2.4
+assert(not Infected.tick(brute, bossTarget, {}, staggerAt, 0.1))
+assert(brute.model:GetAttribute('InfectedPose') == 'Stagger' and not brute.highlight.Enabled,
+	'A stagger interrupts the boss telegraph and clears its glow')
+assert(not Infected.tick(brute, bossTarget, {}, brute.pausedUntil, 0.1), 'Interrupted windup dealt damage on recovery')
+local nextWindupAt = brute.nextAttack + 0.05
+assert(not Infected.tick(brute, bossTarget, {}, nextWindupAt, 0.1) and brute.highlight.Enabled,
+	'The next boss swing needs a fresh telegraph')
+assert(Infected.tick(brute, bossTarget, {}, nextWindupAt + 0.8, 0.1) == brute.stats.damage)
 
 local original = getfenv()
 local heartbeat = signal()
@@ -173,6 +186,16 @@ heartbeat:Fire(0.024)
 assert(batched == 0, 'Motion exceeded the budgeted cadence')
 heartbeat:Fire(0.026)
 assert(batched == 1 and coreMoved == 50)
+local dressed = 0
+for _, actor in actors do
+	if actor.model:FindFirstChild('InfectedAppearance') then
+		dressed += 1
+	end
+end
+assert(dressed == 4, 'Only four costumes should be created in the first crowded animation batch')
+world.Now += 0.05
+heartbeat:Fire(0.05)
+assert(batched == 2 and coreMoved == 50, 'All core rigs must animate while the detail queue fills')
 local uniqueCostumePieces = {
 	drifter = 'Torn Work Shirt',
 	runner = 'Track Shoulder Stripe',

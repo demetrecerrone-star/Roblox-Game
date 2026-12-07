@@ -134,10 +134,16 @@ rawLoader = fixture.serverModuleLoader(workspace, {
 	task = { spawn = function(callback) callback() end, delay = function() end },
 })
 
-local damageNext, damageAmount, coopTest
+local damageNext, damageAmount, coopTest, hazardOnNextSpawn
 local productionInfected = rawLoader("ZombiesInfected")
 dependencies.ZombiesInfected = {
-	spawn = productionInfected.spawn,
+	spawn = function(parent, position, enemy, stats)
+		if hazardOnNextSpawn then
+			hazardOnNextSpawn = false
+			enemy = Catalog.EnemyById.hazard
+		end
+		return productionInfected.spawn(parent, position, enemy, stats)
+	end,
 	tick = function(enemy, target, params, time, delta)
 		if not coopTest then
 			return productionInfected.tick(enemy, target, params, time, delta)
@@ -480,6 +486,37 @@ local function playCurrentWave(arenaModel, player)
 		end
 	end
 	error("The offline Zombies wave failed to end.")
+end
+
+do
+	local tester = newPlayer(879)
+	assert(service.start(tester, "quarantine_zero"))
+	bind(tester)
+	local hazardArena = assert(workspace:FindFirstChild("HostileOrdersZombies_1"))
+	assert(service.ready(tester))
+	advance(0.6)
+	local beforeHazard = Rules.roundPlan(1, 1).total - 1
+	for defeated = 1, beforeHazard do
+		assert(service.damageTarget(tester, assert(findInfected(hazardArena)), 1000, Catalog.StarterFirearm))
+		hazardOnNextSpawn = defeated == beforeHazard
+		advance(0.6)
+	end
+	local hazard = assert(findInfected(hazardArena))
+	assert(hazard:GetAttribute("InfectedType") == "hazard")
+	assert(service.damageTarget(tester, hazard, 1000, Catalog.StarterFirearm))
+	local effects = assert(hazardArena:FindFirstChild("Effects"))
+	local warning = assert(effects:FindFirstChild("Contamination Warning"))
+	assert(warning.Shape == roblox.Enum.PartType.Cylinder and warning.Size.Y == 13 and warning.Size.Z == 13,
+		"The warning disk must represent the maximum 6.5-stud damage radius.")
+	advance(0.2)
+	assert(tester:GetAttribute("ZombiesPhase") == "Preparation" and not warning.Destroyed)
+	advance(4.7)
+	assert(not warning.Destroyed, "The contamination warning should last its full five seconds.")
+	advance(0.2)
+	assert(tester:GetAttribute("ZombiesPhase") == "Preparation" and warning.Destroyed,
+		"Expired contamination warnings must disappear even between waves.")
+	service.stop(tester)
+	print("Hazard warning matched its radius and expired during preparation.")
 end
 
 do

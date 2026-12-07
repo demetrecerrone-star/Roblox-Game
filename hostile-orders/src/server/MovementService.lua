@@ -310,10 +310,13 @@ function MovementService.Start(context)
 			return
 		end
 		local now = clock()
-		if now - (state.lastRequest[action] or -math.huge) < interval then
-			return
+		local releasing = value == false and (action == "Aim" or action == "Sprint" or action == "TacticalSprint")
+		if not releasing then
+			if now - (state.lastRequest[action] or -math.huge) < interval then
+				return
+			end
+			state.lastRequest[action] = now
 		end
-		state.lastRequest[action] = now
 		if state.traversal and action ~= "Aim" and action ~= "Sprint" and action ~= "TacticalSprint" then
 			return
 		end
