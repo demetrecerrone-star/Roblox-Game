@@ -84,55 +84,57 @@ local function makeSound(key, clip, parent)
 	sound.Looped = clip.looped == true
 	sound.SoundGroup = if clip.looped then music else effects
 	sound.RollOffMode = Enum.RollOffMode.InverseTapered
-	sound.RollOffMinDistance = 8
-	sound.RollOffMaxDistance = 90
-	if clip.previewEnd then
+	sound.RollOffMinDistance = clip.minDistance or 8
+	sound.RollOffMaxDistance = clip.maxDistance or 90
+	if clip.finish then
 		sound.PlaybackRegionsEnabled = true
-		sound.PlaybackRegion = NumberRange.new(0, clip.previewEnd)
+		sound.PlaybackRegion = NumberRange.new(clip.start or 0, clip.finish)
 	end
 	sound.Parent = parent
 	return sound
 end
 
-local function playSound(sound)
-	sound.TimePosition = 0
+local function playSound(sound, clip)
+	sound.TimePosition = clip.start or 0
 	sound:Play()
 end
 
 local localVoices = {}
 local preload = {}
 for key, clip in catalog.clips do
-	if clip.granted then
-		local sound = makeSound(key, clip, SoundService)
-		localVoices[key] = { cursor = 1, sound }
-		table.insert(preload, sound)
+	if not clip.disabled then
+		local first = makeSound(key, clip, SoundService)
+		local second = if clip.looped or key == "growl" then nil else makeSound(key, clip, SoundService)
+		localVoices[key] = { cursor = 1, first, second }
+		table.insert(preload, first)
+		if second then
+			table.insert(preload, second)
+		end
 	end
 end
-local rangeShots = {}
-for category, clip in catalog.rangeShots do
-	local key = "range_" .. category
-	local first = makeSound(key, clip, SoundService)
-	local second = makeSound(key, clip, SoundService)
-	rangeShots[category] = { cursor = 1, first, second }
+
+for category, key in catalog.weaponShots do
+	local pair = localVoices[key]
 	local function updateReadiness()
-		player:SetAttribute("HORangePreviewReady_" .. category, first.IsLoaded or second.IsLoaded)
+		player:SetAttribute("HORangePreviewReady_" .. category, pair[1].IsLoaded or pair[2].IsLoaded)
 	end
-	first.Loaded:Connect(updateReadiness)
-	second.Loaded:Connect(updateReadiness)
+	pair[1].Loaded:Connect(updateReadiness)
+	pair[2].Loaded:Connect(updateReadiness)
 	updateReadiness()
-	table.insert(preload, first)
-	table.insert(preload, second)
 end
-if #preload > 0 then
-	task.spawn(function()
-		pcall(function() ContentProvider:PreloadAsync(preload) end)
-	end)
+
+task.spawn(function()
+	pcall(function() ContentProvider:PreloadAsync(preload) end)
+end)
+
+local function canPlay(key)
+	local pair = localVoices[key]
+	return pair and (key == "shot" or pair[1].IsLoaded or (pair[2] and pair[2].IsLoaded))
 end
 
 local function play(key, parent, voices)
-	local clip = catalog.clips[key]
-	if not clip.granted then
-		return
+	if not canPlay(key) then
+		return false
 	end
 	local pair = voices[key]
 	if not pair then
@@ -140,13 +142,18 @@ local function play(key, parent, voices)
 		voices[key] = pair
 	end
 	local index = pair.cursor
+	local clip = catalog.clips[key]
+	if voices == localVoices and key ~= "shot" and not pair[index].IsLoaded then
+		index = 3 - index
+	end
 	local sound = pair[index]
 	if not sound or sound.Parent ~= parent then
 		sound = makeSound(key, clip, parent)
 		pair[index] = sound
 	end
-	playSound(sound)
+	playSound(sound, clip)
 	pair.cursor = 3 - index
+	return true
 end
 
 local decoys = {}
@@ -208,42 +215,32 @@ local function watchPlayer(source)
 		local voices = if private then localVoices else {}
 		local function emit(key)
 			if source.Character ~= character or not catalog.canHear(player, source, matchState) then
-				return
+				return false
 			end
 			local parent = if private then SoundService else character:FindFirstChild("HumanoidRootPart")
-			if parent then
-				play(key, parent, voices)
-			end
+			return parent ~= nil and play(key, parent, voices)
 		end
 		local function listen(attribute, callback)
 			table.insert(characterConnections, character:GetAttributeChangedSignal(attribute):Connect(callback))
 		end
 		listen("ShotPulse", function()
-			local category = character:GetAttribute("WeaponCategory")
-			local pair = rangeShots[category]
-			if private and source.Character == character and pair and player:GetAttribute("HORangeOriginalShots") ~= true
-				and catalog.activity(player, matchState) == "Range" then
-				local index = pair.cursor
-				if not pair[index].IsLoaded then
-					index = 3 - index
-				end
-				local sound = pair[index]
-				if sound.IsLoaded then
-					playSound(sound)
-					pair.cursor = 3 - index
-					return
-				end
+			local inRange = private and catalog.activity(player, matchState) == "Range"
+			local key = catalog.weaponShots[character:GetAttribute("WeaponCategory")]
+			if inRange and player:GetAttribute("HORangeOriginalShots") == true then
+				emit("shot")
+			elseif key and emit(key) then
+				return
+			elseif inRange or key == "shot_ar" or not emit("shot_ar") then
+				emit("shot")
 			end
-			emit(catalog.shotClip(category))
 		end)
 		listen("Reloading", function()
 			if character:GetAttribute("Reloading") == true then
 				emit("reload")
 			end
 		end)
-		for _, attribute in { "EquipmentPulse", "MeleePulse" } do
-			listen(attribute, function() emit("equipment") end)
-		end
+		listen("EquipmentPulse", function() emit("equipment") end)
+		listen("MeleePulse", function() emit("melee") end)
 		if private then
 			for attribute, key in { HitPulse = "hit", EliminationPulse = "confirm" } do
 				listen(attribute, function()
@@ -286,27 +283,120 @@ for _, other in Players:GetPlayers() do
 	observe(other)
 end
 
-local function updateActivityAudio()
-	local activity = catalog.activity(player, matchState)
-	if activity ~= "Range" or player:GetAttribute("HORangeOriginalShots") == true then
-		for _, pair in rangeShots do
-			for _, sound in ipairs(pair) do
-				if sound.IsPlaying then
-					sound:Stop()
-				end
+local infectedFolder, growl
+local nextGrowlAt = 0
+local lastGrowled = {}
+local growlCooldown = 5
+
+local function clearInfectedSound()
+	if growl then
+		growl:Destroy()
+		growl = nil
+	end
+end
+
+RunService.Heartbeat:Connect(function()
+	local phase = player:GetAttribute("ZombiesPhase")
+	if player:GetAttribute("ZombiesActive") ~= true or (phase ~= "Wave" and phase ~= "Extraction") then
+		return
+	end
+	local now = Workspace:GetServerTimeNow()
+	if now < nextGrowlAt or not canPlay("growl") then
+		return
+	end
+	nextGrowlAt = now + 0.3
+	local session = player:GetAttribute("ZombiesSessionId")
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or type(session) ~= "string" or session == "" then
+		return
+	end
+	if not infectedFolder or not infectedFolder.Parent or infectedFolder.Parent:GetAttribute("ZombiesSessionId") ~= session then
+		infectedFolder = nil
+		for _, arena in Workspace:GetChildren() do
+			if arena:GetAttribute("ZombiesSessionId") == session then
+				infectedFolder = arena:FindFirstChild("Infected")
+				break
 			end
 		end
 	end
-	local staging = localVoices.staging and localVoices.staging[1]
-	if not staging then
+	if not infectedFolder then
 		return
 	end
-	if activity == "Lobby" then
-		if not staging.IsPlaying then
-			staging:Play()
+
+	for model, playedAt in lastGrowled do
+		if now - playedAt >= growlCooldown then
+			lastGrowled[model] = nil
 		end
-	else
-		staging:Stop()
+	end
+	local target, targetKind
+	local closest = math.huge
+	local radius = catalog.clips.growl.maxDistance - 5
+	for _, model in infectedFolder:GetChildren() do
+		local kind = model:GetAttribute("InfectedType")
+		local emitter = if kind and model:IsA("Model") then model.PrimaryPart else nil
+		if not emitter or (model:GetAttribute("Health") or 0) <= 0 or lastGrowled[model] then
+			continue
+		end
+		local offset = emitter.Position - root.Position
+		local distanceSquared = offset:Dot(offset)
+		if distanceSquared < radius * radius and distanceSquared < closest then
+			closest = distanceSquared
+			target = model
+			targetKind = kind
+		end
+	end
+	if target then
+		clearInfectedSound()
+		local clip = catalog.clips.growl
+		growl = makeSound("growl", clip, target.PrimaryPart)
+		growl.PlaybackSpeed = if targetKind == "runner" or targetKind == "shrieker" then 1.12
+			elseif targetKind == "containment_brute" or targetKind == "bulwark" then 0.82 else 1
+		playSound(growl, clip)
+		lastGrowled[target] = now
+		nextGrowlAt = now + 1.55
+	end
+end)
+
+local function stopLocalCue(key)
+	for _, sound in ipairs(localVoices[key]) do
+		if sound.IsPlaying then
+			sound:Stop()
+		end
+	end
+end
+
+local function resetInfectedAudio()
+	clearInfectedSound()
+	infectedFolder = nil
+	nextGrowlAt = 0
+	table.clear(lastGrowled)
+	stopLocalCue("wave")
+	stopLocalCue("extraction")
+end
+
+player:GetAttributeChangedSignal("ZombiesSessionId"):Connect(resetInfectedAudio)
+
+local previousActivity
+local function updateActivityAudio()
+	local activity = catalog.activity(player, matchState)
+	if previousActivity and (activity ~= previousActivity
+		or (activity == "Range" and player:GetAttribute("HORangeOriginalShots") == true)) then
+		for _, key in catalog.weaponShots do
+			stopLocalCue(key)
+		end
+	end
+	if activity ~= "Zombies" then
+		resetInfectedAudio()
+	end
+	previousActivity = activity
+	local staging = localVoices.staging and localVoices.staging[1]
+	if staging then
+		if activity == "Lobby" then
+			if not staging.IsPlaying then staging:Play() end
+		else
+			staging:Stop()
+		end
 	end
 end
 
@@ -323,7 +413,11 @@ matchState:GetAttributeChangedSignal("Phase"):Connect(function()
 end)
 player:GetAttributeChangedSignal("ZombiesPhase"):Connect(function()
 	local phase = player:GetAttribute("ZombiesPhase")
-	if player:GetAttribute("ZombiesActive") and (phase == "Wave" or phase == "Extraction") then
-		play("round", SoundService, localVoices)
+	if phase ~= "Wave" and phase ~= "Extraction" then
+		clearInfectedSound()
+		return
+	end
+	if player:GetAttribute("ZombiesActive") == true then
+		play(if phase == "Wave" then "wave" else "extraction", SoundService, localVoices)
 	end
 end)

@@ -17,7 +17,7 @@ Original Roblox FPS for private testing in Experience 4. The game sources and wo
 
 Original listing artwork lives in `assets/hostile-orders-thumbnail.jpg` and `assets/hostile-orders-icon.jpg`. The title screen keeps the full Black Harbor image in view beside **Play**, **Settings**, and the running place's build number. A local harbor illustration and wordmark appear while Roblox loads the image. The mode-selection screen and front-end pages have a locally rendered Black Harbor backdrop.
 
-Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesize_audio.py` with ffmpeg installed to regenerate them. The Firing Range pause menu lets players compare original shot audio with the rifle, pistol, and shotgun clips from the Creator Store listed in `src/shared/AudioCatalog.lua`. Unavailable clips fall back to the original shot.
+Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesize_audio.py` with ffmpeg installed to regenerate them. The Firing Range pause menu compares the original shot with Pro Sound Effects clips from the Creator Store listed in `src/shared/AudioCatalog.lua`. Each firearm family uses its own trimmed clip in combat, with a shared fallback if a clip fails to load. The effects mix includes reloads, equipment, melee, Standard hit and elimination feedback, match and Zombies phase cues, and nearby infected growls scoped to the player's Zombies session.
 
 Inspect your equipped weapon with D-pad Down on Xbox, the configurable **INSPECT** button on Android, or **I** on keyboard. Inspection is a local animation and cancels when you aim, fire, reload, swap, sprint, or use equipment.
 

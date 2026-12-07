@@ -37,7 +37,7 @@ end
 local function createCharacter()
 	local character = fixture({ WeaponCategory = "ar" })
 	local footstep = { Volume = 0.8, IsA = function(_, class) return class == "Sound" end }
-	character.root = { FindFirstChild = function(_, name) return if name == "Running" then footstep else nil end }
+	character.root = { Position = Roblox.Vector3.zero, FindFirstChild = function(_, name) return if name == "Running" then footstep else nil end }
 	footstep.Parent = character.root
 	character.FindFirstChild = function(self, name)
 		assert(name == "HumanoidRootPart")
@@ -57,7 +57,8 @@ end
 local player = createPlayer({ HOMasterVolume = 0.50, HOEffectsVolume = 0.40 })
 local remote = createPlayer({ InMatch = true })
 local matchState = fixture({ Phase = "Waiting", Mode = "Standard" })
-local world = { ChildAdded = signal(), Now = 100 }
+local world = { ChildAdded = signal(), Now = 100, Arenas = {} }
+function world:GetChildren() return self.Arenas end
 function world:FindFirstChild() return nil end
 function world:GetServerTimeNow() return self.Now end
 local preloadedSounds = {}
@@ -80,10 +81,8 @@ local services = {
 	ContentProvider = { PreloadAsync = function(_, sounds) preloadedSounds = table.clone(sounds) end },
 }
 
--- Simulate experience grants while keeping the production catalog's routing and IDs.
-for _, clip in catalog.clips do
-	clip.granted = true
-end
+-- The optional staging asset is simulated separately from the public gameplay clips.
+catalog.clips.staging.disabled = false
 
 local instances = {}
 local played = {}
@@ -99,6 +98,7 @@ setfenv(scriptChunk, setmetatable({
 			table.insert(played, self)
 		end
 		function object:Stop() self.IsPlaying = false end
+		function object:Destroy() self.IsPlaying = false self.Destroyed = true end
 		table.insert(instances, object)
 		return object
 	end },
@@ -107,31 +107,29 @@ setfenv(scriptChunk, setmetatable({
 }, { __index = getfenv(scriptChunk) }))
 scriptChunk()
 
-local remaining = table.clone(catalog.clips)
-local previews = {}
+local preloadedByKey = {}
 for _, sound in preloadedSounds do
 	local key = sound.Name:match("^HostileOrders_(.+)$")
-	local category = key:match("^range_(.+)$")
-	if category then
-		local clip = catalog.rangeShots[category]
-		assert(clip and sound.SoundId == "rbxassetid://" .. clip.id)
-		assert(sound.PlaybackRegionsEnabled and sound.PlaybackRegion.Min == 0)
-		assert(math.abs(sound.PlaybackRegion.Max - clip.previewEnd) < 0.0001)
-		previews[category] = previews[category] or {}
-		table.insert(previews[category], sound)
-		if category ~= "shotgun" then
-			sound.IsLoaded = true
-			sound.Loaded:Fire()
-		end
-	else
-		local clip = remaining[key]
-		assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
-		remaining[key] = nil
+	local clip = catalog.clips[key]
+	assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
+	if clip.finish then
+		assert(sound.PlaybackRegionsEnabled)
+		assert(math.abs(sound.PlaybackRegion.Min - (clip.start or 0)) < 0.0001)
+		assert(math.abs(sound.PlaybackRegion.Max - clip.finish) < 0.0001)
+	end
+	preloadedByKey[key] = preloadedByKey[key] or {}
+	table.insert(preloadedByKey[key], sound)
+	if key ~= "shot_shotgun" then
+		sound.IsLoaded = true
+		sound.Loaded:Fire()
 	end
 end
-assert(next(remaining) == nil, "An audio cue missed the preload")
-for category in catalog.rangeShots do
-	assert(#previews[category] == 2, "Each preview should reuse exactly two voices")
+for key, clip in catalog.clips do
+	assert(#preloadedByKey[key] == (if clip.looped or key == "growl" then 1 else 2), "Incorrect voice pool")
+end
+local previews = {}
+for category, key in catalog.weaponShots do
+	previews[category] = preloadedByKey[key]
 	assert(player:GetAttribute("HORangePreviewReady_" .. category) == (category ~= "shotgun"))
 end
 assert(instances[1].Name == "HostileOrdersEffects" and math.abs(instances[1].Volume - 0.2) < 0.001)
@@ -150,9 +148,9 @@ remote.Character:SetAttribute("ShotPulse", 1)
 assert(#played == 1)
 matchState:SetAttribute("Phase", "Active")
 assert(played[#played].Name == "HostileOrders_round")
-remote.Character:SetAttribute("WeaponCategory", "shotgun")
+remote.Character:SetAttribute("WeaponCategory", "sniper")
 for pulse = 2, 4 do remote.Character:SetAttribute("ShotPulse", pulse) end
-assert(played[3].Name == "HostileOrders_heavy" and played[3].Parent == remote.Character.root)
+assert(played[3].Name == "HostileOrders_shot_sniper" and played[3].Parent == remote.Character.root)
 assert(played[3] ~= played[4] and played[3] == played[5], "positional voices escaped their pool")
 player.Character:SetAttribute("HitPulse", 1)
 assert(played[6].Name == "HostileOrders_hit" and played[6].Parent == services.SoundService)
@@ -193,10 +191,6 @@ assert(played[8].SoundGroup == instances[1], "Decoy output bypassed the effects 
 world.Now += 1
 decoy:SetAttribute("DecoyReportAt", world.Now - 0.75)
 assert(#played == 8, "An already expired report replayed.")
-catalog.clips.shot.granted = false
-decoy:SetAttribute("DecoyReportAt", world.Now)
-assert(#played == 8, "An ungranted decoy clip played.")
-catalog.clips.shot.granted = true
 player:SetAttribute("InRange", true)
 world.Now += 0.08
 decoy:SetAttribute("DecoyReportAt", world.Now)
@@ -222,7 +216,7 @@ assert(#played == 9, "Finishing a reload replayed the reload cue")
 player.Character:SetAttribute("EquipmentPulse", 1)
 assertCue(10, "equipment")
 player.Character:SetAttribute("MeleePulse", 1)
-assertCue(11, "equipment")
+assertCue(11, "melee")
 player.Character:SetAttribute("EliminationPulse", 2)
 assertCue(12, "confirm")
 matchState:SetAttribute("Phase", "Results")
@@ -239,7 +233,7 @@ local function expectShot(category, pulse, sound)
 	assert(fired.SoundGroup == instances[1] and fired.Parent == services.SoundService)
 	if sound then
 		assert(fired == sound, "Incorrect Creator Store preview")
-		assert(fired.TimePosition == fired.PlaybackRegion.Min, "Preview started before its selected report")
+		assert(math.abs(fired.TimePosition - fired.PlaybackRegion.Min) < 0.0001, "Preview started before its selected report")
 	else
 		assert(fired.Name == "HostileOrders_shot", "The standard shot did not play")
 		assert(fired.TimePosition == 0)
@@ -255,18 +249,73 @@ assert(not previews.ar[1].IsPlaying and not previews.ar[2].IsPlaying and not pre
 expectShot("ar", 5)
 player:SetAttribute("HORangeOriginalShots", false)
 expectShot("ar", 6, previews.ar[2])
-catalog.clips.heavy.granted = false
 expectShot("shotgun", 7)
 previews.shotgun[2].IsLoaded = true
 previews.shotgun[2].Loaded:Fire()
 assert(player:GetAttribute("HORangePreviewReady_shotgun") == true)
 expectShot("shotgun", 8, previews.shotgun[2])
-expectShot("smg", 9)
+expectShot("smg", 9, previews.smg[1])
 player:SetAttribute("InCampaign", true)
 player:SetAttribute("InRange", false)
 for _, pair in previews do
 	assert(not pair[1].IsPlaying and not pair[2].IsPlaying, "A preview continued playing after leaving the range")
 end
-expectShot("ar", 10)
+expectShot("ar", 10, previews.ar[1])
+expectShot("launcher", 11, previews.launcher[1])
 
-print("Audio client mock passed session routing, Creator Store previews and fallback, mixing, positional playback, decoys, Hardcore feedback, and disconnect cleanup")
+player:SetAttribute("InCampaign", false)
+player:SetAttribute("InMatch", true)
+matchState:SetAttribute("Phase", "Active")
+for _, sound in previews.shotgun do sound.IsLoaded = false end
+expectShot("shotgun", 12, previews.ar[2])
+player:SetAttribute("InMatch", false)
+
+local function infected(kind, distance)
+	local model = fixture({ InfectedType = kind, Health = 100 })
+	model.PrimaryPart = { Position = Roblox.Vector3.new(distance, 0, 0) }
+	function model:IsA(class) return class == "Model" end
+	return model
+end
+local close = infected("runner", 12)
+local farther = infected("drifter", 22)
+local dead = infected("drifter", 3)
+dead:SetAttribute("Health", 0)
+local outsider = infected("drifter", 2)
+local distant = infected("drifter", 65)
+local function arena(id, models)
+	local map = fixture({ ZombiesSessionId = id })
+	local folder = { Parent = map, GetChildren = function() return models end }
+	function map:FindFirstChild(name) return if name == "Infected" then folder else nil end
+	return map
+end
+world.Arenas = { arena("other", { outsider }), arena("own", { farther, dead, distant, close }) }
+player:SetAttribute("ZombiesSessionId", "own")
+player:SetAttribute("ZombiesActive", true)
+player:SetAttribute("ZombiesPhase", "Preparation")
+local beforeZombies = #played
+services.RunService.Heartbeat:Fire(0.3)
+assert(#played == beforeZombies, "Preparation emitted audio")
+player:SetAttribute("ZombiesPhase", "Wave")
+assertCue(beforeZombies + 1, "wave")
+services.RunService.Heartbeat:Fire(0.3)
+local firstGrowl = played[#played]
+assert(#played == beforeZombies + 2 and firstGrowl.Name == "HostileOrders_growl")
+assert(firstGrowl.Parent == close.PrimaryPart and firstGrowl.RollOffMaxDistance == 44)
+assert(firstGrowl.SoundGroup == instances[1] and firstGrowl.PlaybackSpeed > 1)
+world.Now += 0.6
+services.RunService.Heartbeat:Fire(0.3)
+assert(#played == beforeZombies + 2, "Nearby infected overwhelmed the mix")
+world.Now += 1.1
+services.RunService.Heartbeat:Fire(0.3)
+local secondGrowl = played[#played]
+assert(#played == beforeZombies + 3 and secondGrowl.Parent == farther.PrimaryPart and firstGrowl.Destroyed)
+player:SetAttribute("ZombiesPhase", "Extraction")
+assertCue(beforeZombies + 4, "extraction")
+world.Now += 1.6
+services.RunService.Heartbeat:Fire(0.3)
+assert(#played == beforeZombies + 4, "A dead, distant, or recently heard enemy played")
+local extraction = played[#played]
+player:SetAttribute("ZombiesActive", false)
+assert(secondGrowl.Destroyed and not extraction.IsPlaying, "Zombies audio leaked out of the session")
+
+print("Audio client mock passed weapon families, fallbacks, session isolation, Hardcore, mixing, decoys, and Zombies cues")

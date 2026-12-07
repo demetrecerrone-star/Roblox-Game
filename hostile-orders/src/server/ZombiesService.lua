@@ -883,6 +883,7 @@ local function startRoster(roster, mapId, solo, respawn, allowLateJoin)
 		warn("Hostile Orders could not build Zombies map", mapId, map)
 		return false
 	end
+	map.model:SetAttribute("ZombiesSessionId", session.id)
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Include
 	rayParams.FilterDescendantsInstances = { map.geometry }

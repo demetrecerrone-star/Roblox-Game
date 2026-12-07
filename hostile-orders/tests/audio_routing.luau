@@ -1,4 +1,5 @@
 local audio = require("../src/shared/AudioCatalog")
+local arsenal = require("../src/shared/Arsenal")
 
 local function attrs(values)
 	return { GetAttribute = function(_, attribute) return values[attribute] end }
@@ -29,15 +30,20 @@ assert(audio.canHear(zombieOne, zombieTeammate, match) and not audio.canHear(zom
 assert(not audio.canHear(zombieWaiting, zombieUnassigned, match))
 
 local ids = {}
-local count = 0
 for _, clip in audio.clips do
 	assert(clip.id:match("^%d+$") and not ids[clip.id])
-	assert(clip.volume > 0 and clip.volume < 1)
+	assert(clip.volume > 0 and clip.volume <= 2)
+	if clip.finish then
+		assert(clip.finish > (clip.start or 0))
+	end
 	ids[clip.id] = true
-	count += 1
 end
-assert(count == 8 and audio.clips.staging.looped)
-assert(audio.shotClip("pistol") == "shot")
-assert(audio.shotClip("shotgun") == (if audio.clips.heavy.granted then "heavy" else "shot"))
+assert(audio.clips.staging.looped)
+for category, key in audio.weaponShots do
+	assert(key == "shot_" .. category and audio.clips[key] and audio.clips[key].finish)
+end
+for _, weapon in arsenal.Weapons do
+	assert(weapon.category == "melee" or audio.weaponShots[weapon.category], "Missing shot for weapon family")
+end
 
 print("Passed audio session isolation, private mode routing, and clip selection")
