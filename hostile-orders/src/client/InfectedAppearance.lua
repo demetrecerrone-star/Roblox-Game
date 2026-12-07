@@ -11,6 +11,15 @@ local socket = rgb(57, 52, 48)
 local silt = rgb(117, 110, 92)
 local bone = rgb(179, 176, 150)
 
+local avatarMounts = {
+	["Track Shoulder Stripe"] = { "LeftUpperArm", vector(0, 0.03, -0.40) },
+	["Grimy Bandage"] = { "Head", vector(0.22, -0.17, -0.37) },
+	["Cracked Riot Helmet"] = { "Head", vector(0, 0.32, 0.06) },
+	["Remaining Visor"] = { "Head", vector(-0.19, 0.16, -0.42) },
+	["Riot Vest Scuff"] = { "UpperTorso", vector(0.16, 0.04, -0.41) },
+	["Field Plate Overlap"] = { "UpperTorso", vector(0.05, -0.14, -0.39) },
+}
+
 local outfits = {
 	drifter = function(add, coat)
 		add("Torso", "Torn Work Shirt", vector(0.38, 0.81, 0.19), vector(-0.284, 0.33, -0.52),
@@ -70,7 +79,7 @@ local outfits = {
 	end,
 }
 
-function Appearance.open(model, joints, kind)
+function Appearance.open(model, joints, kind, usingAvatar)
 	local head, torso = joints.Head, joints.Torso
 	if not (head and torso and joints["Left Arm"] and joints["Right Arm"] and joints["Left Leg"] and joints["Right Leg"]) then
 		return nil
@@ -81,12 +90,24 @@ function Appearance.open(model, joints, kind)
 	local scale = torso.part.Size.X / 2.05
 	local skin, coat = head.part.Color, torso.part.Color
 	local bruised = skin:Lerp(silt, 0.42)
-	local nativeFace = model:FindFirstChild("RobloxAvatar") ~= nil
+	local avatar = usingAvatar and model:FindFirstChild("RobloxAvatar")
+	local accessories = avatar and avatar:FindFirstChild("Accessories")
+	local nativeHelmet = accessories and accessories:FindFirstChild("Helmet")
 	local function add(limb, name, size, offset, color, material, shape, roll, yaw)
-		if nativeFace and name == "Sunken Cheek" then
+		if avatar and name == "Sunken Cheek" or nativeHelmet and (name == "Cracked Riot Helmet" or name == "Remaining Visor") then
 			return
 		end
-		local rest = CFrame.new(offset * scale) * CFrame.Angles(0, yaw or 0, roll or 0)
+		local anchor = CFrame.new(offset * scale)
+		local mount = avatar and avatarMounts[name]
+		if mount then
+			local surface = avatar:FindFirstChild(mount[1])
+			local surfaceRest = surface and surface:GetAttribute("InfectedVisualRest")
+			if not surface or not surface:IsA("BasePart") or surface:GetAttribute("InfectedVisualJoint") ~= limb or typeof(surfaceRest) ~= "CFrame" then
+				return
+			end
+			anchor = surfaceRest * CFrame.new(surface.Size * mount[2])
+		end
+		local rest = anchor * CFrame.Angles(0, yaw or 0, roll or 0)
 		local part = Instance.new("Part")
 		part.Name = name
 		part.Size = size * scale
@@ -104,7 +125,7 @@ function Appearance.open(model, joints, kind)
 		table.insert(byJoint[limb], { part = part, rest = rest })
 	end
 
-	if nativeFace then
+	if avatar then
 		outfits[kind](add, coat)
 		folder.Parent = model
 		return { folder = folder, byJoint = byJoint }

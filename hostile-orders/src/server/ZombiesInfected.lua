@@ -110,8 +110,11 @@ local function attachAvatar(model, enemyType, floorY)
 	end
 	local fit = (headAnchor.CFrame.Position.Y - floorY) / height
 	local proportions = Vector3.new(fit * 1.28, fit, fit)
+	local visualCount = 0
 	for _, part in ipairs(body:GetDescendants()) do
 		if part:IsA("BasePart") then
+			local transparency = part.Transparency
+			part.Transparency = 1
 			local jointName = presentationJoints[part:GetAttribute("RobloxBodyPart") or part.Name]
 			local joint = jointName and model:FindFirstChild(jointName)
 			if joint then
@@ -122,15 +125,17 @@ local function attachAvatar(model, enemyType, floorY)
 				part.CastShadow = false
 				part:SetAttribute("InfectedVisualJoint", jointName)
 				part:SetAttribute("InfectedVisualRest", joint.CFrame:ToObjectSpace(part.CFrame))
+				part:SetAttribute("InfectedVisualTransparency", transparency)
+				visualCount += 1
 			end
 		end
 	end
 	for _, proxy in ipairs(model:GetChildren()) do
 		if proxy:IsA("BasePart") then
-			proxy.Transparency = 1
 			proxy.CastShadow = false
 		end
 	end
+	body:SetAttribute("InfectedVisualCount", visualCount)
 	body.Name = "RobloxAvatar"
 	body.Parent = model
 end

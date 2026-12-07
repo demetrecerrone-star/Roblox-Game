@@ -5,6 +5,9 @@ local roblox = require('@lune/roblox')
 local fs = require('@lune/fs')
 local luau = require('@lune/luau')
 local Vector3, CFrame = roblox.Vector3, roblox.CFrame
+local basePartProperties = {
+	'CFrame', 'Size', 'Color', 'CanQuery', 'CanTouch', 'CanCollide', 'Anchored', 'CastShadow', 'Transparency',
+}
 
 local function signal()
 	local handlers = {}
@@ -15,15 +18,19 @@ local function signal()
 end
 local function instance(class)
 	local item = fixture.newInstance(class)
+	item.Transparency = 0
+	item.LocalTransparencyModifier = 0
 	function item:IsA(name)
 		return self.ClassName == name or (name == 'BasePart'
 			and (class == 'Part' or class == 'WedgePart' or class == 'CornerWedgePart' or class == 'MeshPart'))
 	end
 	function item:Clone()
 		local copy = instance(class)
-		for _, key in {'Name', 'CFrame', 'Size', 'Color', 'CanQuery', 'CanTouch', 'CanCollide', 'Anchored', 'CastShadow'} do
+		copy.Name = self.Name
+		for _, key in basePartProperties do
 			copy[key] = self[key]
 		end
+		copy.MeshId, copy.TextureID = self.MeshId, self.TextureID
 		copy.Attributes = table.clone(self.Attributes)
 		return copy
 	end
@@ -76,9 +83,12 @@ local function instantiateTemplate(source)
 	copy.Name = source.Name
 	copy.Attributes = source:GetAttributes()
 	if source:IsA('BasePart') then
-		for _, key in {'CFrame', 'Size', 'Color', 'CanQuery', 'CanTouch', 'CanCollide', 'Anchored', 'CastShadow'} do
+		for _, key in basePartProperties do
 			copy[key] = source[key]
 		end
+	end
+	if source:IsA('MeshPart') then
+		copy.MeshId, copy.TextureID = source.MeshId, source.TextureID
 	end
 	for _, child in source:GetChildren() do
 		instantiateTemplate(child).Parent = copy
@@ -205,6 +215,49 @@ end
 local original = getfenv()
 local heartbeat = signal()
 local deferred = {}
+local scheduled = {}
+local preloads = {}
+local fetchStatus = {}
+local assetStatus = roblox.Enum.AssetFetchStatus
+local contentProvider = {}
+
+function contentProvider:PreloadAsync(ids, callback)
+	local request = { ids = table.clone(ids), thread = coroutine.running() }
+	table.insert(preloads, request)
+	for _, id in request.ids do
+		assert(type(id) == 'string' and id:match('^rbxassetid://%d+$'), 'Preload must use exact asset URI strings')
+		fetchStatus[id] = assetStatus.Loading
+	end
+	local failedId = coroutine.yield()
+	for _, id in request.ids do
+		local status = if id == failedId then assetStatus.Failure else assetStatus.Success
+		fetchStatus[id] = status
+		if callback then
+			callback(id, status)
+		end
+	end
+	request.finished = true
+end
+
+function contentProvider:GetAssetFetchStatus(id)
+	return fetchStatus[id] or assetStatus.None
+end
+
+local function resumeWork(thread, ...)
+	local ok, err = coroutine.resume(thread, ...)
+	assert(ok, err)
+end
+
+local function runScheduled()
+	for index = #scheduled, 1, -1 do
+		local work = scheduled[index]
+		if work.at <= world.Now then
+			table.remove(scheduled, index)
+			resumeWork(work.thread)
+		end
+	end
+end
+
 world.CurrentCamera = { CFrame = CFrame.new(6, 0, 0) }
 local batched = 0
 local coreMoved, costumeMoved = 0, 0
@@ -223,16 +276,30 @@ function world:BulkMoveTo(parts, frames, mode)
 	end
 end
 local environment = setmetatable({
-	game = { GetService = function(_, name) return if name == 'Workspace' then world else { Heartbeat = heartbeat } end },
-	Instance = { new = instance },
-	script = { Parent = { InfectedAppearance = 'InfectedAppearance' } },
-	task = { defer = function(callback, argument)
-		table.insert(deferred, function() callback(argument) end)
+	game = { GetService = function(_, name)
+		if name == 'Workspace' then return world end
+		if name == 'ContentProvider' then return contentProvider end
+		assert(name == 'RunService', name)
+		return { Heartbeat = heartbeat }
 	end },
+	Instance = { new = instance },
+	script = { Parent = { InfectedAppearance = 'InfectedAppearance', InfectedVisualAssets = 'InfectedVisualAssets' } },
+	task = {
+		defer = function(callback, argument) table.insert(deferred, function() callback(argument) end) end,
+		spawn = function(callback, ...) resumeWork(coroutine.create(callback), ...) end,
+		wait = function(seconds)
+			table.insert(scheduled, { thread = coroutine.running(), at = world.Now + seconds })
+			return coroutine.yield()
+		end,
+	},
 }, { __index = function(_, key) return roblox[key] or original[key] end })
+local clientModules = {}
 local function loadClient(name)
+	if clientModules[name] then return clientModules[name] end
 	local chunk = luau.load(fs.readFile('src/client/' .. name .. '.lua'))
-	return setfenv(chunk, environment)()
+	local module = setfenv(chunk, environment)()
+	clientModules[name] = module
+	return module
 end
 environment.require = loadClient
 loadClient('ZombiesMotion.client')
@@ -361,13 +428,39 @@ assert(streamedCostume.Destroyed and not cameraDistance(70), 'Streamed-out rigs 
 templatesEnabled = true
 local realDrifter = Infected.spawn(mobs, Vector3.new(4, 0, 1), Catalog.EnemyById.drifter, { health = 100 }).model
 local realBulwark = Infected.spawn(mobs, Vector3.new(1, 0, 4), Catalog.EnemyById.bulwark, { health = 100 }).model
-for _, model in {realDrifter, realBulwark} do
+local secondDrifter = Infected.spawn(mobs, Vector3.new(0, 0, 2), Catalog.EnemyById.drifter, { health = 100 }).model
+local function avatarOf(model)
+	return assert(model:FindFirstChild('RobloxAvatar'))
+end
+local function assertVisualState(model, ready)
+	local avatar = avatarOf(model)
+	for _, part in avatar:GetDescendants() do
+		if part:IsA('MeshPart') then
+			local expected = if ready then part:GetAttribute('InfectedVisualTransparency') else 1
+			assert(part.Transparency == expected, part.Name .. ' has the wrong imported-mesh visibility')
+		end
+	end
+	for _, proxy in model:GetChildren() do
+		if proxy:IsA('BasePart') and proxy ~= model.PrimaryPart then
+			assert(proxy.Transparency == 0 and proxy.CanQuery, 'The server-side fallback must remain visible and queryable')
+			assert(proxy.LocalTransparencyModifier == (if ready then 1 else 0), 'The local body swap must be all at once')
+		end
+	end
+end
+local function advance(frames)
+	for _ = 1, frames do
+		world.Now += 0.05
+		runScheduled()
+		heartbeat:Fire(0.05)
+	end
+end
+for _, model in {realDrifter, realBulwark, secondDrifter} do
 	local avatar = assert(model:FindFirstChild('RobloxAvatar'))
 	local hitbox = assert(model:FindFirstChild('Head'))
 	local head = assert(avatar:FindFirstChild('Head'))
-	local expectedAsset = if model == realDrifter then 3924238625 else 3924234975
+	local expectedAsset = if model == realBulwark then 3924234975 else 3924238625
 	assert(avatar:GetAttribute('RobloxAssetId') == expectedAsset)
-	assert(head:IsA('MeshPart') and hitbox.Transparency == 1 and hitbox.CanQuery)
+	assert(head:IsA('MeshPart') and hitbox.CanQuery)
 	assert((head.CFrame.Position - hitbox.CFrame.Position).Magnitude < 0.001)
 	local bodyParts = 0
 	for _, part in avatar:GetDescendants() do
@@ -377,19 +470,110 @@ for _, model in {realDrifter, realBulwark} do
 			bodyParts += 1
 		end
 	end
-	assert(bodyParts == (if model == realDrifter then 15 else 17))
+	assert(bodyParts == (if model == realBulwark then 17 else 15))
+	assert(avatar:GetAttribute('InfectedVisualCount') == bodyParts)
+	assertVisualState(model, false)
 	world.DescendantAdded:Fire(model)
 end
 world.CurrentCamera.CFrame = CFrame.identity
-for _ = 1, 3 do
-	world.Now += 0.05
-	heartbeat:Fire(0.05)
+advance(3)
+assert(#preloads == 2, 'Matching Drifters must share one pending mesh request')
+assertVisualState(realDrifter, false)
+assertVisualState(secondDrifter, false)
+assertVisualState(realBulwark, false)
+local fallbackAppearance = assert(realDrifter:FindFirstChild('InfectedAppearance'))
+assert(fallbackAppearance:FindFirstChild('Weathered Jaw'), 'Fallback needs its full procedural wardrobe')
+
+local drifterAsset = avatarOf(realDrifter):FindFirstChild('UpperTorso').MeshId
+local drifterPreload, bulwarkPreload
+for _, request in preloads do
+	if table.find(request.ids, drifterAsset) then
+		drifterPreload = request
+	else
+		bulwarkPreload = request
+	end
 end
-local visualHead = realDrifter:FindFirstChild('RobloxAvatar'):FindFirstChild('Head')
+assert(drifterPreload and bulwarkPreload, 'Each native body needs its own visual dependency set')
+
+local function assertDependencies(model, request)
+	local expected = {}
+	for _, part in avatarOf(model):GetDescendants() do
+		if part:IsA('MeshPart') then
+			for _, id in {part.MeshId, part.TextureID} do
+				if id ~= '' then expected[id] = true end
+			end
+		end
+	end
+	for _, id in request.ids do
+		assert(expected[id], 'Duplicate or unrelated preload entry ' .. id)
+		expected[id] = nil
+	end
+	assert(next(expected) == nil, 'Preload must include all body meshes and textures')
+end
+assertDependencies(realDrifter, drifterPreload)
+assertDependencies(realBulwark, bulwarkPreload)
+
+resumeWork(bulwarkPreload.thread)
+resumeWork(drifterPreload.thread, drifterAsset)
+advance(3)
+assertVisualState(realBulwark, true)
+assertVisualState(realDrifter, false)
+assertVisualState(secondDrifter, false)
+assert(#preloads == 2 and #scheduled == 1, 'Failure should queue one delayed retry')
+assert(realDrifter:FindFirstChild('InfectedAppearance') == fallbackAppearance)
+
+world.Now = scheduled[1].at + 0.01
+runScheduled()
+assert(#preloads == 3 and table.find(preloads[3].ids, drifterAsset), 'Retry should reuse the exact Drifter dependencies')
+assertVisualState(realDrifter, false)
+resumeWork(preloads[3].thread)
+advance(3)
+assertVisualState(realDrifter, true)
+assertVisualState(secondDrifter, true)
+assert(#preloads == 3 and #scheduled == 0 and fallbackAppearance.Destroyed)
+
+local cachedDrifter = Infected.spawn(mobs, Vector3.new(2, 0, 2), Catalog.EnemyById.drifter, { health = 100 }).model
+world.DescendantAdded:Fire(cachedDrifter)
+advance(3)
+assertVisualState(cachedDrifter, true)
+assert(#preloads == 3, 'A newly streamed Drifter must reuse its already loaded dependencies')
+
+local visualHead = avatarOf(realDrifter):FindFirstChild('Head')
 local headHitbox = realDrifter:FindFirstChild('Head')
 local relative = headHitbox.CFrame:ToObjectSpace(visualHead.CFrame)
 assert((relative.Position - visualHead:GetAttribute('InfectedVisualRest').Position).Magnitude < 0.003)
 local appearance = assert(realDrifter:FindFirstChild('InfectedAppearance'))
 assert(appearance:FindFirstChild('Torn Work Shirt') and not appearance:FindFirstChild('Weathered Jaw'),
 	'Official meshes should have class-specific dress details without a second procedural face')
-print('Infected motion passed: eight costumes, visual-only geometry, pose attachment, hit regions, attack timing, distance and cadence budgets')
+
+local streamedHead = visualHead:Clone()
+streamedHead.Transparency = 1
+world.DescendantRemoving:Fire(visualHead)
+visualHead:Destroy()
+advance(3)
+assertVisualState(realDrifter, false)
+assert(realDrifter:FindFirstChild('InfectedAppearance'):FindFirstChild('Weathered Jaw'),
+	'Partial streaming must restore the fallback look')
+streamedHead.Parent = avatarOf(realDrifter)
+world.DescendantAdded:Fire(streamedHead)
+advance(3)
+assertVisualState(realDrifter, true)
+assert(#preloads == 3, 'Streaming a known piece back in should reuse the verified dependencies')
+
+local failedDrifter = Infected.spawn(mobs, Vector3.new(2, 0, 4), Catalog.EnemyById.drifter, { health = 100 }).model
+local missingTexture = 'rbxassetid://1'
+avatarOf(failedDrifter):FindFirstChild('Head').TextureID = missingTexture
+world.DescendantAdded:Fire(failedDrifter)
+advance(3)
+assert(#preloads == 4 and table.find(preloads[4].ids, missingTexture), 'A changed texture must have its own readiness result')
+resumeWork(preloads[4].thread, missingTexture)
+assert(#scheduled == 1)
+world.Now = scheduled[1].at + 0.01
+runScheduled()
+assert(#preloads == 5 and table.find(preloads[5].ids, missingTexture))
+resumeWork(preloads[5].thread, missingTexture)
+advance(50)
+assertVisualState(failedDrifter, false)
+assertVisualState(realDrifter, true)
+assert(#preloads == 5 and #scheduled == 0, 'A permanently failed fetch should stop retrying without hiding the fallback')
+print('Infected motion passed: eight costumes, mesh readiness and retry, pose attachment, hit regions, attack timing, distance and cadence budgets')

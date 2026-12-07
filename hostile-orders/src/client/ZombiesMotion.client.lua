@@ -1,6 +1,7 @@
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local InfectedAppearance = require(script.Parent.InfectedAppearance)
+local InfectedVisualAssets = require(script.Parent.InfectedVisualAssets)
 
 local animationStep = 1 / 24
 local distanceLimitSquared = 126 * 126
@@ -38,8 +39,37 @@ local function clearAppearance(rig)
 	end
 end
 
+local function refreshAvatar(rig)
+	local ready = rig.visualRequest ~= nil and rig.visualRequest.ready
+	if ready == rig.usingAvatar then
+		return
+	end
+	clearAppearance(rig)
+	rig.usingAvatar = ready
+	for _, visual in ipairs(rig.visualParts) do
+		visual.Transparency = if ready then visual:GetAttribute("InfectedVisualTransparency") else 1
+	end
+	for _, joint in pairs(rig.joints) do
+		joint.part.LocalTransparencyModifier = if ready then 1 else 0
+	end
+end
+
+local function ownerOfVisual(item)
+	local ancestor = item.Parent
+	while ancestor do
+		if ancestor.Name == "RobloxAvatar" then
+			return rigs[ancestor.Parent]
+		end
+		if rigs[ancestor] then
+			return nil
+		end
+		ancestor = ancestor.Parent
+	end
+	return nil
+end
+
 local function watch(item)
-	local parentRig = rigs[item.Parent]
+	local parentRig = rigs[item.Parent] or ownerOfVisual(item)
 	if parentRig and (item:IsA("BasePart") or item.Name == "RobloxAvatar") then
 		parentRig.dirty = true
 	elseif item:IsA("Model") then
@@ -56,8 +86,11 @@ Workspace.DescendantRemoving:Connect(function(item)
 	if removed then
 		rigs[item] = nil
 		task.defer(clearAppearance, removed)
-	elseif item:IsA("BasePart") and rigs[item.Parent] then
-		rigs[item.Parent].dirty = true
+	else
+		local parentRig = rigs[item.Parent] or ownerOfVisual(item)
+		if parentRig and (item:IsA("BasePart") or item.Name == "RobloxAvatar") then
+			parentRig.dirty = true
+		end
 	end
 end)
 for _, descendant in Workspace:GetDescendants() do
@@ -65,7 +98,6 @@ for _, descendant in Workspace:GetDescendants() do
 end
 
 local function findJoints(model, rig)
-	clearAppearance(rig)
 	local updated = {}
 	for _, child in model:GetChildren() do
 		if posedParts[child.Name] and child:IsA("BasePart") then
@@ -83,18 +115,24 @@ local function findJoints(model, rig)
 	end
 	rig.joints = updated
 	local avatar = model:FindFirstChild("RobloxAvatar")
-	rig.visuals = {}
+	local visuals, visualParts = {}, {}
 	if avatar then
 		for _, part in ipairs(avatar:GetDescendants()) do
 			local jointName = part:GetAttribute("InfectedVisualJoint")
 			local rest = part:GetAttribute("InfectedVisualRest")
-			if part:IsA("BasePart") and updated[jointName] and typeof(rest) == "CFrame" then
-				local pieces = rig.visuals[jointName] or {}
+			if part:IsA("BasePart") and updated[jointName] and typeof(rest) == "CFrame"
+				and type(part:GetAttribute("InfectedVisualTransparency")) == "number" then
+				local pieces = visuals[jointName] or {}
 				table.insert(pieces, { part = part, rest = rest })
-				rig.visuals[jointName] = pieces
+				visuals[jointName] = pieces
+				table.insert(visualParts, part)
 			end
 		end
 	end
+	rig.visuals, rig.visualParts = visuals, visualParts
+	local enoughParts = avatar and #visualParts >= 15 and #visualParts == avatar:GetAttribute("InfectedVisualCount")
+	rig.visualRequest = if enoughParts then InfectedVisualAssets.prepare(visualParts) else nil
+	rig.usingAvatar = nil
 	rig.dirty = false
 end
 
@@ -170,7 +208,9 @@ local function move(rig, anchor, name, started, finished, speed, now, delta)
 			local frame = anchor * (if torsoBound then joint.offset * joint.rest else joint.rest * joint.offset)
 			table.insert(moveParts, joint.part)
 			table.insert(moveFrames, frame)
-			queuePieces(rig.visuals[partName], frame)
+			if rig.usingAvatar then
+				queuePieces(rig.visuals[partName], frame)
+			end
 			queuePieces(details and details[partName], frame)
 		end
 	end
@@ -200,6 +240,7 @@ RunService.Heartbeat:Connect(function(delta)
 		if rig.dirty then
 			findJoints(model, rig)
 		end
+		refreshAvatar(rig)
 		local health = model:GetAttribute("Health")
 		if health and rig.health and health < rig.health then
 			rig.hurtAt = now
@@ -211,7 +252,7 @@ RunService.Heartbeat:Connect(function(delta)
 		if distanceSquared > undressDistanceSquared then
 			clearAppearance(rig)
 		elseif distanceSquared <= dressDistanceSquared and not rig.appearance and costumeBudget > 0 then
-			rig.appearance = InfectedAppearance.open(model, rig.joints, rig.kind)
+			rig.appearance = InfectedAppearance.open(model, rig.joints, rig.kind, rig.usingAvatar)
 			if rig.appearance then
 				costumeBudget -= 1
 			end
@@ -223,7 +264,9 @@ RunService.Heartbeat:Connect(function(delta)
 						local frame = anchor * joint.rest
 						table.insert(moveParts, joint.part)
 						table.insert(moveFrames, frame)
+					if rig.usingAvatar then
 						queuePieces(rig.visuals[partName], frame)
+					end
 					end
 					joint.offset = identity
 				end
