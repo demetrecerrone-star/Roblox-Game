@@ -25,6 +25,13 @@ function ResponsiveLayout.panel(viewport, density, scrolling, gamepad)
 	}
 end
 
+function ResponsiveLayout.nativeMenu(viewport, maximumWidth, gamepad)
+	local x = if gamepad then math.clamp(math.floor(viewport.X * 0.025), 11, 40) else 11
+	local y = if gamepad then math.clamp(math.floor(viewport.Y * 0.025), 8, 24) else 8
+	local width, height = math.max(1, viewport.X - 2 * x), math.max(1, viewport.Y - 2 * y)
+	return { x = x, y = y, width = width, height = height, contentWidth = math.min(width, maximumWidth) }
+end
+
 function ResponsiveLayout.centered(viewportWidth, requestedWidth, leftEdge, rightEdge)
 	local left = math.max(0, leftEdge)
 	local right = math.max(left + 1, math.min(viewportWidth, rightEdge))

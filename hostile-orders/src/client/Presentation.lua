@@ -53,14 +53,16 @@ function Presentation.stroke(parent, color, transparency)
 	return stroke
 end
 
-function Presentation.button(parent, name, text, position, size, callback)
+function Presentation.button(parent, name, text, position, size, callback, primary)
 	local button = Instance.new("TextButton")
+	local background = if primary then Color.Accent else Color.Surface
+	local highlight = if primary then Color.Text else Color.Hover
 	button.Name = name
 	button.Position = position
 	button.Size = size
 	button.BorderSizePixel = 0
-	button.BackgroundColor3 = Color.Surface
-	button.TextColor3 = Color.Text
+	button.BackgroundColor3 = background
+	button.TextColor3 = if primary then Color.Background else Color.Text
 	button.Font = Enum.Font.GothamBold
 	button.Text = text
 	button.TextSize = 15
@@ -74,14 +76,14 @@ function Presentation.button(parent, name, text, position, size, callback)
 	local stroke = Presentation.stroke(button)
 	local function repaint()
 		local selected = game:GetService("GuiService").SelectedObject == button
-		button.BackgroundColor3 = selected and Color.Hover or Color.Surface
+		button.BackgroundColor3 = selected and highlight or background
 		stroke.Color = selected and Color.Accent or Color.Border
 		stroke.Thickness = selected and 2 or 1
 	end
 	button.SelectionGained:Connect(repaint)
 	button.SelectionLost:Connect(repaint)
 	button.MouseEnter:Connect(function()
-		button.BackgroundColor3 = Color.Hover
+		button.BackgroundColor3 = highlight
 	end)
 	button.MouseLeave:Connect(repaint)
 	if callback then

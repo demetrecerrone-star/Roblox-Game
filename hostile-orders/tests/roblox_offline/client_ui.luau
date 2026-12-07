@@ -285,7 +285,7 @@ for _, name in ipairs({
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "CampaignGuidance", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords",
 	"ZombiesCombatHud", "RangePanel",
-	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses",
+	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses", "TitleMenu", "LobbyMenu",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -520,6 +520,46 @@ local function input(name)
 end
 
 assert(service.GuiService.SelectedObject.Name == "Continue")
+do
+	local inputService = service.UserInputService
+	local safe = assert(find("Screen"))
+	local original = safe.AbsoluteSize
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	for _, dimensions in ipairs({ { 480, 224 }, { 568, 250 }, { 674, 300 }, { 932, 409 }, { 320, 192 } }) do
+		safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
+		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		frame()
+		validateMenuBounds("Native Android title")
+		local menu, viewport = assert(find("Menu")), assert(find("MenuViewport"))
+		local art, dock = assert(find("TitleKeyArt")), assert(find("TitleModePanel"))
+		local play, settings = assert(find("Continue")), assert(find("TitleSettings"))
+		assert(menu:FindFirstChildOfClass("UIScale").Scale == 1)
+		assert(math.abs(art.Size.Y.Offset - art.Size.X.Offset * 9 / 16) <= 0.5, "Keep the complete title art in frame.")
+		assert(play.Text == "PLAY" and play.Size.Y.Offset >= 48 and settings.Size.Y.Offset >= 44)
+		assert(play.Size.X.Offset >= 44 and settings.Size.X.Offset >= 44)
+		if dimensions[1] >= 480 then
+			assert(not viewport.ScrollingEnabled and art.Position.X.Offset + art.Size.X.Offset <= dock.Position.X.Offset)
+			assert(play.Position.Y.Offset + play.Size.Y.Offset <= settings.Position.Y.Offset)
+		else
+			assert(art.Position.Y.Offset + art.Size.Y.Offset <= dock.Position.Y.Offset and viewport.ScrollingEnabled)
+			assert(play.Position.X.Offset + play.Size.X.Offset <= settings.Position.X.Offset)
+		end
+	end
+	safe.AbsoluteSize = roblox.Vector2.new(480, 224)
+	safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+	click("TitleSettings")
+	assert(find("LookSettings") and not find("Continue"))
+	click("Back")
+	assert(find("Continue") and not find("JoinStandard"), "Backing out of title settings returns to the title.")
+	safe.AbsoluteSize = original
+	safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+	inputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+	inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+	frame()
+	assert(service.GuiService.SelectedObject.Name == "Continue" and find("Continue").Text == "A  PLAY")
+	assert(find("Continue").NextSelectionDown == find("TitleSettings"))
+end
 local titleArt = assert(find("BlackHarborTitleArtwork"))
 local titleFallback = assert(find("TitleFallback"))
 local titleVersion = assert(find("TitleBuildVersion"))
@@ -589,7 +629,6 @@ assert(profile.State.settings.controllerDeadzone == 0.20 and screen:GetAttribute
 do
 	local inputService = service.UserInputService
 	local safe = assert(find("Screen"))
-	local saved = profile.State.settings.touchOffsets.fire
 	local beforeEditorListeners = inputService.InputChanged:Count()
 	local function chooseInput(preference)
 		inputService.PreferredInput = preference
@@ -624,6 +663,79 @@ do
 	chooseInput(roblox.Enum.PreferredInput.Touch)
 	assert(find("OpenTouchHudEditor").Visible)
 	auditMenu("Touch Settings with fullscreen editor")
+	do
+		local originalViewport = safe.AbsoluteSize
+		local settingsTabs = { "DisplaySettings", "LookSettings", "TouchSettings", "AudioSettings" }
+		for _, dimensions in ipairs({ { 480, 224 }, { 568, 250 }, { 674, 300 }, { 932, 409 } }) do
+			safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
+			safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+			frame()
+			for _, tabName in ipairs(settingsTabs) do
+				click(tabName)
+				frame()
+				validateMenuBounds("Native Android " .. tabName)
+				local menu, viewport = assert(find("Menu")), assert(find("MenuViewport"))
+				assert(menu:FindFirstChildOfClass("UIScale").Scale == 1, "Touch settings must use physical pixel sizing.")
+				assert(viewport.ScrollingEnabled, "The full settings page must remain scrollable in landscape.")
+				local function rect(element)
+					if element == menu then
+						return { x = 0, y = 0, width = menu.Size.X.Offset, height = menu.Size.Y.Offset }
+					end
+					local parent = rect(element.Parent)
+					local anchor = element.AnchorPoint or roblox.Vector2.zero
+					local width = parent.width * element.Size.X.Scale + element.Size.X.Offset
+					local height = parent.height * element.Size.Y.Scale + element.Size.Y.Offset
+					return { x = parent.x + parent.width * element.Position.X.Scale + element.Position.X.Offset - width * anchor.X,
+						y = parent.y + parent.height * element.Position.Y.Scale + element.Position.Y.Offset - height * anchor.Y,
+						width = width, height = height }
+				end
+				local targets = {}
+				for _, item in ipairs(menu:GetDescendants()) do
+					if item:IsA("GuiButton") and item.Visible then
+						local box = rect(item)
+						assert(box.width >= 44 and box.height >= 44, "Touch target is smaller than 44px: " .. item.Name)
+						for _, other in ipairs(targets) do
+							assert(box.x + box.width <= other.x + 0.01 or other.x + other.width <= box.x + 0.01
+								or box.y + box.height <= other.y + 0.01 or other.y + other.height <= box.y + 0.01,
+								"Touch targets overlap: " .. item.Name .. " and " .. other.name)
+						end
+						box.name = item.Name
+						table.insert(targets, box)
+					end
+				end
+				local tabs = rect(assert(find("SettingsTabs")))
+				assert(tabs.y + tabs.height <= viewport.Size.Y.Offset, "Settings tabs must be available before scrolling.")
+				local apply = rect(assert(find("SaveSettings")))
+				assert(apply.y + apply.height <= viewport.CanvasSize.Y.Offset, "Apply must be reachable by scrolling.")
+				if tabName == "TouchSettings" then
+					local launcher = rect(assert(find("OpenTouchHudEditor")))
+					assert(launcher.y + launcher.height <= viewport.Size.Y.Offset, "Drag to Edit HUD must be available before scrolling.")
+				end
+			end
+		end
+		safe.AbsoluteSize = originalViewport
+		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		frame()
+		click("LookSettings")
+		local horizontal = screen:GetAttribute("LookSensitivity")
+		local vertical = screen:GetAttribute("LookSensitivityY")
+		click("LookSensitivityY")
+		assert(screen:GetAttribute("LookSensitivityY") ~= vertical and screen:GetAttribute("LookSensitivity") == horizontal)
+		for _ = 1, 7 do click("LookSensitivityY") end
+		assert(screen:GetAttribute("LookSensitivityY") == vertical)
+		click("DisplaySettings")
+		local reduceFlashes = profile.State.settings.reduceFlashes
+		click("ReduceFlash")
+		click("SaveSettings")
+		frame()
+		assert(profile.LastAction[1] == "setSettings" and profile.State.settings.reduceFlashes ~= reduceFlashes)
+		assert(find("SettingsStatus").Text == "Settings applied")
+		click("ReduceFlash")
+		click("SaveSettings")
+		assert(profile.State.settings.reduceFlashes == reduceFlashes)
+		click("TouchSettings")
+	end
+	local saved = profile.State.settings.touchOffsets.fire
 	local editor, fireButton = openEditor()
 	local viewport = safe.AbsoluteSize
 	local finger = fingerAt(fireButton, viewport)
@@ -686,6 +798,64 @@ do
 	assert(inputService.InputChanged:Count() == beforeEditorListeners, "Closing the editor must release global drag listeners.")
 end
 click("Back")
+do
+	local safe = assert(find("Screen"))
+	local inputService = service.UserInputService
+	local original = safe.AbsoluteSize
+	local previousInput = inputService.PreferredInput
+	local function preference(value)
+		inputService.PreferredInput = value
+		inputService:GetPropertyChangedSignal("PreferredInput"):Fire()
+		frame()
+	end
+	state:SetAttribute("ZombiesAvailable", true)
+	state:SetAttribute("CampaignAvailable", true)
+	preference(roblox.Enum.PreferredInput.Touch)
+	for _, dimensions in ipairs({ { 480, 224 }, { 568, 250 }, { 674, 300 } }) do
+		safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
+		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		frame()
+		local viewport, menu = find("MenuViewport"), find("Menu")
+		local scale = menu:FindFirstChildOfClass("UIScale").Scale
+		local buttons = {}
+		for _, name in ipairs({ "JoinStandard", "JoinHardcore", "LobbyZombies", "LobbyCampaign", "Loadouts", "Barracks", "Party", "Settings", "FiringRange" }) do
+			local control = assert(find(name), name)
+			assert(control.Visible and control.Selectable and control.Size.Y.Offset * scale >= 44, "Compact lobby target is too small: " .. name)
+			assert(menu.Position.Y.Offset + (control.Position.Y.Offset + control.Size.Y.Offset) * scale <= viewport.Size.Y.Offset,
+				"Core lobby route requires scrolling: " .. name)
+			for _, other in ipairs(buttons) do
+				assert(control.Position.X.Offset + control.Size.X.Offset <= other.Position.X.Offset
+					or other.Position.X.Offset + other.Size.X.Offset <= control.Position.X.Offset
+					or control.Position.Y.Offset + control.Size.Y.Offset <= other.Position.Y.Offset
+					or other.Position.Y.Offset + other.Size.Y.Offset <= control.Position.Y.Offset,
+					"Compact lobby actions overlap: " .. name .. " and " .. other.Name)
+			end
+			table.insert(buttons, control)
+		end
+		validateMenuBounds("Compact lobby")
+	end
+	safe.AbsoluteSize = original
+	safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+	frame()
+	click("LobbyZombies")
+	assert(not find("JoinStandard") and find("ZombiesRecordsMenu"), "The lobby must open Zombies directly.")
+	click("Back")
+	assert(find("JoinStandard"), "Back from direct Zombies entry returns to the lobby.")
+	click("LobbyCampaign")
+	assert(not find("JoinStandard") and find("Mission1"), "The lobby must open Campaign directly.")
+	click("Back")
+	assert(find("JoinStandard"), "Back from direct Campaign entry returns to the lobby.")
+	player:SetAttribute("QueueMode", "Standard")
+	frame()
+	assert(not find("LobbyZombies").Selectable and not find("LobbyCampaign").Selectable)
+	click("JoinStandard")
+	action("Leave")
+	player:SetAttribute("QueueMode", "")
+	state:SetAttribute("ZombiesAvailable", nil)
+	state:SetAttribute("CampaignAvailable", nil)
+	preference(previousInput)
+	assert(service.GuiService.SelectedObject and service.GuiService.SelectedObject.Name == "JoinStandard", "The lobby defaults to Standard gamepad focus.")
+end
 click("JoinStandard")
 action("Queue", "Standard")
 player:SetAttribute("InMatch", true)

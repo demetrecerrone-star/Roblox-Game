@@ -24,6 +24,8 @@ local TeammateMarkers = require(script.Parent.TeammateMarkers)
 local RangePanel = require(script.Parent.RangePanel)
 local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
+local TitleMenu = require(script.Parent.TitleMenu)
+local LobbyMenu = require(script.Parent.LobbyMenu)
 local TouchHudEditor = require(script.Parent.TouchHudEditor)
 local Color = Presentation.Color
 
@@ -217,6 +219,11 @@ local render
 local loadoutEditor
 local closeTouchEditor
 local deploymentBack
+local modeBack
+local nativePanelLayout
+local nativeSettings = false
+local initialSettingsTab
+local readSettingsTab
 
 local function inMatch()
 	return player:GetAttribute("InMatch") == true
@@ -228,7 +235,30 @@ local function timeText(seconds)
 end
 
 local function fitPanel()
-	local layout = ResponsiveLayout.panel(full.AbsoluteSize, panelDensity, menuAllowsScroll, UserInputService.PreferredInput == Enum.PreferredInput.Gamepad)
+	local gamepad = UserInputService.PreferredInput == Enum.PreferredInput.Gamepad
+	local native = renderedPage == "Title" or renderedPage == "Lobby" or nativeSettings
+	local layout = if native then ResponsiveLayout.nativeMenu(full.AbsoluteSize, if renderedPage == "Title" then 1360 else 1120, gamepad)
+		else ResponsiveLayout.panel(full.AbsoluteSize, panelDensity, menuAllowsScroll, gamepad)
+	if native then
+		if nativePanelLayout then
+			for _, element in ipairs(panelBody:GetDescendants()) do
+				local baseSize = element:GetAttribute("OriginalTextSize")
+				if baseSize then
+					element.TextSize = baseSize
+					element:SetAttribute("OriginalTextSize", nil)
+				end
+			end
+		end
+		local contentHeight = if nativePanelLayout then nativePanelLayout(layout.contentWidth, layout.height) else layout.height
+		contentHeight = math.max(1, math.ceil(contentHeight or layout.height))
+		layout.scale = 1
+		layout.top = math.max(0, math.floor((layout.height - contentHeight) * 0.5))
+		layout.canvasHeight = math.max(layout.height, contentHeight)
+		layout.scrolls = contentHeight > layout.height
+		panel.Size = UDim2.fromOffset(layout.contentWidth, contentHeight)
+	else
+		panel.Size = UDim2.fromOffset(ResponsiveLayout.PanelWidth, ResponsiveLayout.PanelHeight)
+	end
 	panelWindow.Position = UDim2.fromOffset(layout.x, layout.y)
 	panelWindow.Size = UDim2.fromOffset(layout.width, layout.height)
 	panelWindow.CanvasSize = UDim2.new(1, 0, 0, layout.canvasHeight)
@@ -267,15 +297,17 @@ local playerSettings = SettingsController.new(player, shared, SettingsRules, set
 settingChanged(playerSettings.get())
 
 local function scaleMenuText()
+	local native = renderedPage == "Title" or renderedPage == "Lobby" or nativeSettings
+	local multiplier = if native then panelDensity else math.max(panelDensity, 1)
 	for _, element in ipairs(panelBody:GetDescendants()) do
 		if element:IsA("TextLabel") or element:IsA("TextButton") or element:IsA("TextBox") then
 			local baseSize = element:GetAttribute("OriginalTextSize")
-			if baseSize or panelDensity > 1 then
+			if baseSize or multiplier ~= 1 then
 				if not baseSize then
 					baseSize = element.TextSize
 					element:SetAttribute("OriginalTextSize", baseSize)
 				end
-				element.TextSize = math.round(baseSize * math.max(panelDensity, 1))
+				element.TextSize = math.round(baseSize * multiplier)
 			end
 		end
 	end
@@ -366,6 +398,9 @@ local function navigate(name)
 	if overlay == "Settings" and name ~= "Settings" then
 		playerSettings.save()
 	end
+	if (name == "ZombiesMenu" or name == "CampaignMenu") and (renderedPage == "Lobby" or renderedPage == "Modes") then
+		modeBack = if renderedPage == "Modes" then "Modes" else nil
+	end
 	overlay = name
 	render()
 end
@@ -385,175 +420,24 @@ local function header(title, detail, backAction)
 end
 
 local function buildTitle()
-	local backdrop = Color3.fromRGB(20, 25, 30)
-	local keyArt = Presentation.frame(panelBody, "TitleKeyArt", UDim2.fromOffset(24, 57), UDim2.fromOffset(576, 324), backdrop)
-	keyArt.ClipsDescendants = true
-	Presentation.stroke(keyArt)
-	local accent = Presentation.frame(keyArt, "TitleAccent", UDim2.fromOffset(36, 109), UDim2.fromOffset(4, 105), Color.Accent)
-	local fallback = Presentation.label(keyArt, "HOSTILE\nORDERS", UDim2.fromOffset(56, 84), UDim2.fromOffset(500, 154), 57, Color.Text, true)
-	fallback.Name = "TitleFallback"
-	local artwork = Instance.new("ImageLabel")
-	artwork.Name = "BlackHarborTitleArtwork"
-	artwork.Size = UDim2.fromScale(1, 1)
-	artwork.BackgroundTransparency = 1
-	artwork.BorderSizePixel = 0
-	artwork.ScaleType = Enum.ScaleType.Fit
-	if game.PlaceId > 0 then
-		artwork.Image = ("rbxthumb://type=GameThumbnail&id=%d&w=768&h=432"):format(game.PlaceId)
-	end
-	artwork.Parent = keyArt
-
-	local menu = Presentation.frame(panelBody, "TitleModePanel", UDim2.fromOffset(620, 57), UDim2.fromOffset(228, 324), Color.Surface)
-	Presentation.stroke(menu)
-	Presentation.frame(menu, "TitleRule", UDim2.fromOffset(26, 41), UDim2.fromOffset(44, 2), Color.Accent)
-	Presentation.label(menu, "Multiplayer", UDim2.fromOffset(26, 63), UDim2.fromOffset(178, 33), 24, Color.Text, true)
-	Presentation.label(menu, "Zombies", UDim2.fromOffset(26, 103), UDim2.fromOffset(178, 33), 24, Color.Text, true)
-	Presentation.label(menu, "Campaign", UDim2.fromOffset(26, 143), UDim2.fromOffset(178, 33), 24, Color.Text, true)
-	preferredButton = Presentation.button(menu, "Continue", "PLAY", UDim2.fromOffset(26, 199), UDim2.fromOffset(176, 57), function()
+	preferredButton, updatePanel, nativePanelLayout = TitleMenu.open(panelBody, state, function()
 		opened = true
 		render()
+	end, function()
+		navigate("Settings")
 	end)
-	preferredButton.TextSize = 19
-	local prompt = Presentation.label(menu, "", UDim2.fromOffset(26, 263), UDim2.fromOffset(176, 26), 13, Color.Muted)
-	prompt.TextXAlignment = Enum.TextXAlignment.Center
-	local build = Presentation.label(menu, "", UDim2.fromOffset(26, 294), UDim2.fromOffset(176, 20), 12, Color.Muted, true)
-	build.Name = "TitleBuildVersion"
-	build.TextXAlignment = Enum.TextXAlignment.Center
-	updatePanel = function()
-		accent.Visible = not artwork.IsLoaded
-		fallback.Visible = accent.Visible
-		prompt.Text = if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then "Press A to play" else ""
-		local version = state:GetAttribute("PlaceVersion")
-		build.Text = if type(version) == "number" then (if version > 0 then string.format("Build %d", version) else "Local build") else ""
-	end
 end
 
 local function buildLobby()
-	header("HOSTILE ORDERS", "MULTIPLAYER     •     TEAM DEATHMATCH")
-	local rank = label("", 640, 30, 208, 30, 15, Color.Accent, true)
-	rank.TextXAlignment = Enum.TextXAlignment.Right
-	local queueStatus = label("", 24, 310, 824, 27, 16, Color.Accent, true)
-	queueStatus.Name = "LobbyQueueStatus"
-	local inviteBanner = menuButton("ZombiesInbox", "ZOMBIES INVITE", 24, 307, 285, 32, function()
-		navigate("ZombiesInbox")
-	end)
-	inviteBanner.Visible = false
-	local reconnectBanner = menuButton("ZombiesReconnectOffer", "REJOIN ZOMBIES", 635, 307, 213, 32, function()
-		if ZombiesReconnect.offer(player) then
-			navigate("ZombiesReconnect")
-		end
-	end)
-	reconnectBanner.Visible = false
-	local selectedClass = label("", 24, 346, 443, 25, 14, Color.Muted)
-	local cancelZombies = menuButton("CancelZombiesQueue", "CANCEL ZOMBIES QUEUE", 265, 340, 196, 40, function()
-		if SideModes.crossQueueState(player) == "Waiting" then
-			lobby:FireServer("ZombiesCrossCancel")
-		elseif SideModes.zombiesQueueMap(player) then
-			lobby:FireServer("ZombiesCancelQueue")
-		end
-	end)
-	cancelZombies.TextSize = 13
-	cancelZombies.Visible = false
-	local joinButtons = {}
-	local playlists = {
-		{ "Standard", "100 health, regeneration, full HUD", "Friendly fire off" },
-		{ "Hardcore", "30 health, minimal HUD", "Friendly fire on, no healing or stim" },
-	}
-	for index, playlist in ipairs(playlists) do
-		local mode, rules, secondaryRule = playlist[1], playlist[2], playlist[3]
-		local x = 24 + (index - 1) * 420
-		local card = Presentation.frame(panelBody, mode .. "Card", UDim2.fromOffset(x, 113), UDim2.fromOffset(404, 189), Color.Surface)
-		Presentation.stroke(card)
-		Presentation.frame(card, "Accent", UDim2.fromOffset(0, 0), UDim2.fromOffset(404, 3), index == 1 and Color.Accent or Color.Harrow)
-		Presentation.label(card, mode .. " TDM", UDim2.fromOffset(15, 10), UDim2.fromOffset(375, 37), 25, Color.Text, true)
-		Presentation.label(card, rules, UDim2.fromOffset(15, 52), UDim2.fromOffset(375, 22), 15, Color.Muted)
-		Presentation.label(card, secondaryRule, UDim2.fromOffset(15, 77), UDim2.fromOffset(375, 21), 14, Color.Muted)
-		Presentation.label(card, "5v5  •  First to 50  •  8 minutes", UDim2.fromOffset(15, 103), UDim2.fromOffset(375, 24), 14, Color.Text)
-		joinButtons[index] = Presentation.button(card, "Join" .. mode, "QUEUE", UDim2.fromOffset(15, 133), UDim2.fromOffset(374, 43), function()
-			if player:GetAttribute("QueueMode") == mode then
-				lobby:FireServer("Leave")
-			else
-				local leader = player:GetAttribute("PartyLeader") or 0
-				if leader == 0 or leader == player.UserId then
-					lobby:FireServer("Queue", mode)
-				end
-			end
-		end)
-	end
-	preferredButton = joinButtons[1]
-
-	local partyButton = menuButton("Party", "PARTY", 472, 340, 165, 40, function()
-		navigate("Party")
-	end)
-	local rangeButton = menuButton("FiringRange", "FIRING RANGE", 648, 340, 200, 40, function()
-		lobby:FireServer("Range")
-	end)
-	menuButton("Loadouts", "LOADOUTS", 24, 385, 185, 40, function()
-		navigate("Loadouts")
-	end)
-	menuButton("Barracks", "BARRACKS", 219, 385, 154, 40, function()
-		navigate("Barracks")
-	end)
-	menuButton("Settings", "SETTINGS", 383, 385, 145, 40, function()
-		navigate("Settings")
-	end)
-	menuButton("ComingSoon", "OTHER MODES", 538, 385, 160, 40, function()
-		navigate("Modes")
-	end)
-	menuButton("Credits", "CREDITS", 708, 385, 140, 40, function()
-		navigate("Credits")
-	end)
-
-	updatePanel = function()
-		local queue = player:GetAttribute("QueueMode")
-		local classId = player:GetAttribute("ClassId")
-		local class = Arsenal.getPreset(classId or "")
-		rank.Text = string.format("RANK %d   |   PRESTIGE %d", player:GetAttribute("Rank") or 1, player:GetAttribute("Prestige") or 0)
-		selectedClass.Text = "Class  •  " .. (class and class.displayName or (classId and string.match(classId, "^class%.custom%.(%d)$") and "Custom " .. string.match(classId, "%d$") or "Assault"))
-		local queued = queue and queue ~= ""
-		queueStatus.Text = queued and (queue .. " queue  •  Waiting for a full 5v5 match") or "Select a playlist to queue"
-		rangeButton.Visible = not queued
-		local crossState = SideModes.crossQueueState(player)
-		local crossQueue = SideModes.describeCrossQueue(player, ZombiesCatalog)
-		local localQueue = SideModes.describeZombiesQueue(player, ZombiesCatalog)
-		local zombiesQueue = crossQueue or localQueue
-		cancelZombies.Visible = crossState == "Waiting" or localQueue ~= nil
-		cancelZombies.Text = crossState == "Waiting" and "CANCEL CROSS-SERVER" or "CANCEL ZOMBIES QUEUE"
-		selectedClass.Size = UDim2.fromOffset(cancelZombies.Visible and 232 or 443, 25)
-		local inviteId = ZombiesInvitations.current(player)
-		inviteBanner.Visible = inviteId ~= nil
-		reconnectBanner.Visible = ZombiesReconnect.offer(player) ~= nil
-		queueStatus.Visible = not inviteBanner.Visible or zombiesQueue ~= nil
-		local statusX = inviteBanner.Visible and 324 or 24
-		local statusEnd = reconnectBanner.Visible and 626 or 848
-		queueStatus.Position = UDim2.fromOffset(statusX, 310)
-		queueStatus.Size = UDim2.fromOffset(statusEnd - statusX, 27)
-		if inviteId then
-			local inviter = player:GetAttribute("ZombiesInviteName") or ""
-			inviteBanner.Text = inviter ~= "" and ("ZOMBIES INVITE   •   " .. inviter) or "ZOMBIES INVITE"
-		end
-		local leader = player:GetAttribute("PartyLeader") or 0
-		local isPartyMember = leader ~= 0 and leader ~= player.UserId
-		local partySize = player:GetAttribute("PartySize") or 1
-		partyButton.Text = (player:GetAttribute("PartyInviteFrom") or 0) ~= 0 and "PARTY INVITE" or ("PARTY  " .. partySize .. "/5")
-		if zombiesQueue then
-			queueStatus.Text = zombiesQueue
-		else
-			for _, attribute in ipairs({ "ZombiesReconnectNotice", "QueueNotice", "LobbyNotice", "PartyNotice" }) do
-				local notice = player:GetAttribute(attribute)
-				if type(notice) == "string" and notice ~= "" then
-					queueStatus.Text = notice
-					break
-				end
-			end
-		end
-		for index, playlist in ipairs(playlists) do
-			local mode = playlist[1]
-			local count = state:GetAttribute("Queue" .. mode) or 0
-			joinButtons[index].Text = queue == mode and ("CANCEL QUEUE  •  " .. count .. " WAITING")
-				or (isPartyMember and "PARTY LEADER QUEUES" or ("QUEUE " .. string.upper(mode) .. "  •  " .. count .. " WAITING"))
-		end
-	end
+	preferredButton, updatePanel, nativePanelLayout = LobbyMenu.open({
+		parent = panelBody,
+		player = player,
+		state = state,
+		lobby = lobby,
+		arsenal = Arsenal,
+		zombiesCatalog = ZombiesCatalog,
+		navigate = navigate,
+	})
 end
 
 local function buildParty()
@@ -714,11 +598,24 @@ local function buildDeployment()
 end
 
 local function buildSettings()
-	header("SETTINGS", "Display, controls, and audio preferences.", function()
+	local function goBack()
 		navigate((inMatch() or inRange() or SideModes.active(player)) and "Pause" or nil)
-	end)
-	preferredButton, updatePanel = SettingsPanel.open(panelBody, playerSettings, function(target)
+	end
+	local heading, backButton
+	if nativeSettings then
+		heading = label("SETTINGS", 16, 6, 260, 43, 23, Color.Text, true)
+		backButton = menuButton("Back", "BACK", 0, 4, 96, 44, goBack)
+		Presentation.frame(panelBody, "HeaderRule", UDim2.fromOffset(16, 53), UDim2.new(1, -32, 0, 1), Color.Border)
+	else
+		header("SETTINGS", "Display, controls, and audio preferences.", goBack)
+	end
+	local settingsLayout
+	preferredButton, updatePanel, settingsLayout, readSettingsTab = SettingsPanel.open(panelBody, playerSettings, function(target)
 		preferredButton = target
+		if nativePanelLayout then
+			panelWindow.CanvasPosition = Vector2.zero
+			fitPanel()
+		end
 		focusMenu()
 	end, function()
 		if closeTouchEditor or UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
@@ -730,7 +627,14 @@ local function buildSettings()
 			playerSettings.save()
 			dismissTouchEditor()
 		end, dismissTouchEditor)
-	end)
+	end, nativeSettings, initialSettingsTab)
+	if settingsLayout then
+		nativePanelLayout = function(width, height)
+			heading.Size = UDim2.fromOffset(math.max(1, width - 132), 43)
+			backButton.Position = UDim2.fromOffset(math.max(16, width - 112), 4)
+			return settingsLayout(width, height)
+		end
+	end
 end
 
 local function buildModes()
@@ -801,7 +705,7 @@ local function buildZombies()
 	local public = state:GetAttribute("ZombiesPublicQueueAvailable") == true
 	local detail = public and "SOLO, PRIVATE PARTY, OR PUBLIC QUEUE" or (coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW")
 	header("ZOMBIES", detail, function()
-		navigate("Modes")
+		navigate(modeBack)
 	end)
 	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
 end
@@ -840,7 +744,7 @@ end
 
 local function buildCampaign()
 	header("CAMPAIGN", "SOLO STORY PREVIEW", function()
-		navigate("Modes")
+		navigate(modeBack)
 	end)
 	preferredButton, updatePanel = SideModes.campaignMenu(sideContext(), player:GetAttribute("CampaignDifficulty"))
 end
@@ -908,7 +812,7 @@ local function panelAction(action, shortcutOnly)
 			elseif overlay == "Evidence" then
 				navigate("CampaignMenu")
 			elseif overlay == "ZombiesMenu" or overlay == "CampaignMenu" then
-				navigate("Modes")
+				navigate(modeBack)
 			elseif loadoutEditor and loadoutEditor.back and (overlay == "Loadouts" or overlay == "Barracks") then
 				loadoutEditor.back()
 			else
@@ -1244,7 +1148,8 @@ render = function()
 	previousActivity = activity
 	previousInterlude = interlude
 	local page = phasePage(phase, joined, activity, interlude)
-	if page ~= renderedPage or (page == "SideInterlude" and activityChanged) then
+	local touchSettingsPage = page == "Settings" and UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	if page ~= renderedPage or touchSettingsPage ~= nativeSettings or (page == "SideInterlude" and activityChanged) then
 		dismissTouchEditor()
 		local selection = GuiService.SelectedObject
 		if renderedPage and selectable(selection) then
@@ -1256,6 +1161,10 @@ render = function()
 		loadoutEditor = nil
 		updatePanel = nil
 		preferredButton = nil
+		initialSettingsTab = if page == "Settings" and renderedPage == "Settings" and readSettingsTab then readSettingsTab() else nil
+		readSettingsTab = nil
+		nativePanelLayout = nil
+		nativeSettings = touchSettingsPage
 		renderedPage = page
 		panelShade.Visible = page ~= nil
 		local cinematic = page == "SideInterlude" and sceneInterlude(activity, interlude)
@@ -1275,6 +1184,9 @@ render = function()
 			else
 				builders[page]()
 			end
+		end
+		if nativePanelLayout then
+			fitPanel()
 		end
 		if controls then
 			if page then
