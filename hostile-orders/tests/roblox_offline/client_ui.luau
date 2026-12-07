@@ -285,7 +285,7 @@ for _, name in ipairs({
 	"SettingsController", "SettingsPanel", "TouchLayout", "Camera.client", "CampaignCamera", "CampaignGuidance", "GameplayLook",
 	"ModelPreview", "ZombiesInvitations", "WeaponActions", "ResponsiveLayout", "ZombiesReconnect", "ZombiesLore", "ZombiesRecords",
 	"ZombiesCombatHud", "RangePanel",
-	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses", "TitleMenu", "LobbyMenu",
+	"MatchResults", "Scoreboard", "TouchHudEditor", "DeploymentClasses", "TitleMenu", "LobbyMenu", "MenuBackdrop",
 }) do
 	local item = create("ModuleScript", name, client)
 	item.FilePath = "./src/client/" .. name .. ".lua"
@@ -441,6 +441,7 @@ runModule(client["MatchHud.client"])
 runModule(client["Camera.client"])
 local screen = playerGui:FindFirstChild("HostileOrdersHUD")
 local cover = playerGui:FindFirstChild("HostileOrdersAimOverlay")
+local harborBackdrop = assert(playerGui:FindFirstChild("HostileOrdersMenuBackdrop"))
 
 local function find(name)
 	for _, item in screen:GetDescendants() do
@@ -468,6 +469,17 @@ local function frame()
 	end
 end
 local compactSizes = { { 480, 224 }, { 568, 250 }, { 674, 300 }, { 1280, 720 } }
+
+local function contrast(first, second)
+	local function luminance(color)
+		local function linear(value)
+			return if value <= 0.04045 then value / 12.92 else ((value + 0.055) / 1.055) ^ 2.4
+		end
+		return 0.2126 * linear(color.R) + 0.7152 * linear(color.G) + 0.0722 * linear(color.B)
+	end
+	local a, b = luminance(first), luminance(second)
+	return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05)
+end
 
 local function validateMenuBounds(page)
 	local viewport = assert(find("MenuViewport"), page)
@@ -593,6 +605,20 @@ end
 
 assert(service.GuiService.SelectedObject.Name == "Continue")
 do
+	assert(harborBackdrop.Enabled and harborBackdrop.DisplayOrder < screen.DisplayOrder and harborBackdrop.DisplayOrder < cover.DisplayOrder)
+	assert(harborBackdrop.ScreenInsets == roblox.Enum.ScreenInsets.None and not harborBackdrop.ClipToDeviceSafeArea)
+	local sky = assert(harborBackdrop:FindFirstChild("HarborSky"))
+	local scene = assert(sky:FindFirstChild("BlackHarborScene"))
+	local wash = assert(sky:FindFirstChild("HarborWash"))
+	assert(scene.CurrentCamera and scene.BackgroundTransparency == 1 and wash.ZIndex > (scene.ZIndex or 1))
+	assert(sky.Size == roblox.UDim2.fromScale(1, 1) and scene.Size == sky.Size)
+	local skyColors = sky:FindFirstChildOfClass("UIGradient").Color.Keypoints
+	assert(sky.BackgroundColor3 == roblox.Color3.new(1, 1, 1), "A white base preserves the sky gradient's colors.")
+	assert(skyColors[2].Value.G > 0.5 and skyColors[2].Value.B > 0.45, "The harbor horizon should be bright enough to show.")
+	local harbor = scene:FindFirstChild("Harbor")
+	assert(#harbor:GetChildren() <= 90 and harbor:FindFirstChild("Gantry Beam") and harbor:FindFirstChild("Patrol Hull"))
+end
+do
 	local inputService = service.UserInputService
 	local safe = assert(find("Screen"))
 	local original = safe.AbsoluteSize
@@ -644,11 +670,15 @@ frame()
 assert(titleVersion.Text == "Local build")
 assert(titleArt.Image == "rbxthumb://type=GameThumbnail&id=140058432352225&w=768&h=432")
 assert(titleFallback.Visible)
+assert(find("TitleWordmarkHostile").Text == "HOSTILE" and find("TitleWordmarkOrders").Text == "ORDERS")
+assert(find("TitleWordmarkHostile").TextScaled and find("TitleWordmarkOrders").TextScaled)
 titleArt.IsLoaded = true
 frame()
 assert(not titleFallback.Visible and service.GuiService.SelectedObject.Name == "Continue")
 click("Continue")
 assert(not find("BlackHarborTitleArtwork"), "title art remained mounted when leaving the title screen")
+assert(harborBackdrop.Enabled and find("MenuBackground").BackgroundTransparency == 1 and find("Menu").BackgroundTransparency >= 0.4,
+	"The lobby should let the harbor scene show behind the controls.")
 assert(screen:GetAttribute("BaseFOV") == 80, "Persisted FOV loaded")
 click("Settings")
 auditMenu("Settings")
@@ -883,16 +913,31 @@ do
 	state:SetAttribute("ZombiesAvailable", true)
 	state:SetAttribute("CampaignAvailable", true)
 	preference(roblox.Enum.PreferredInput.Touch)
-	for _, dimensions in ipairs({ { 480, 224 }, { 568, 250 }, { 674, 300 } }) do
+	for _, dimensions in ipairs({ { 320, 192 }, { 360, 200 }, { 480, 224 }, { 568, 250 }, { 674, 300 }, { 932, 409 } }) do
 		safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
 		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
 		frame()
 		local viewport, menu = find("MenuViewport"), find("Menu")
 		local scale = menu:FindFirstChildOfClass("UIScale").Scale
+		local wordmark, band = assert(find("LobbyTitle")), assert(find("LobbyTitleBand"))
+		assert(wordmark.Text:gsub("\n", " ") == "HOSTILE ORDERS" and wordmark.TextSize >= 18)
+		assert(wordmark.Size.X.Offset >= wordmark.TextSize * (if dimensions[1] < 800 then 9 else 4.4))
+		assert(contrast(wordmark.TextColor3, band.BackgroundColor3) >= 7)
+		for _, name in ipairs({ "LobbyMultiplayer", "LobbyZombies", "LobbyCampaign", "JoinStandard", "JoinHardcore" }) do
+			local control = assert(find(name))
+			assert(contrast(control.TextColor3, control.BackgroundColor3) >= 4.5, name .. " needs stronger contrast")
+		end
+		local core = { "JoinStandard", "JoinHardcore", "LobbyZombies", "LobbyCampaign" }
+		if dimensions[1] >= 480 then
+			for _, name in ipairs({ "Loadouts", "Barracks", "Party", "Settings", "FiringRange" }) do
+				table.insert(core, name)
+			end
+		end
 		local buttons = {}
-		for _, name in ipairs({ "JoinStandard", "JoinHardcore", "LobbyZombies", "LobbyCampaign", "Loadouts", "Barracks", "Party", "Settings", "FiringRange" }) do
+		for _, name in ipairs(core) do
 			local control = assert(find(name), name)
-			assert(control.Visible and control.Selectable and control.Size.Y.Offset * scale >= 44, "Compact lobby target is too small: " .. name)
+			assert(control.Visible and control.Selectable and control.Size.Y.Offset * scale >= 44 and control.Size.X.Offset * scale >= 44,
+				"Compact lobby target is too small: " .. name)
 			assert(menu.Position.Y.Offset + (control.Position.Y.Offset + control.Size.Y.Offset) * scale <= viewport.Size.Y.Offset,
 				"Core lobby route requires scrolling: " .. name)
 			for _, other in ipairs(buttons) do
@@ -905,6 +950,37 @@ do
 			table.insert(buttons, control)
 		end
 		validateMenuBounds("Compact lobby")
+	end
+	for _, dimensions in ipairs({ { 360, 200 }, { 480, 224 }, { 932, 409 } }) do
+		safe.AbsoluteSize = roblox.Vector2.new(table.unpack(dimensions))
+		safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+		for _, route in ipairs({ { from = "LobbyZombies", play = "Play1" }, { from = "LobbyCampaign", play = "ContinueCampaign" } }) do
+			click(route.from)
+			frame()
+			validateMenuBounds(route.from)
+			local viewport, menu = find("MenuViewport"), find("Menu")
+			assert(harborBackdrop.Enabled and menu.BackgroundTransparency == 1 and menu:FindFirstChildOfClass("UIScale").Scale == 1)
+			local controls = { "Back", route.play }
+			if route.play == "Play1" and dimensions[1] >= 480 then
+				table.insert(controls, "Play2")
+				table.insert(controls, "Play3")
+			elseif route.play == "ContinueCampaign" then
+				table.insert(controls, "Difficulty")
+			end
+			for _, name in ipairs(controls) do
+				local button = assert(find(name), name)
+				assert(button.Visible and button.Active and button.Size.Y.Offset >= 44 and button.Size.X.Offset >= 44, name .. " touch target")
+				local bottom = button.Size.Y.Offset
+				local ancestor = button
+				while ancestor ~= viewport do
+					bottom += ancestor.Position.Y.Offset
+					ancestor = ancestor.Parent
+				end
+				assert(bottom <= viewport.Size.Y.Offset,
+					name .. " should be visible immediately at " .. dimensions[1] .. "x" .. dimensions[2])
+			end
+			click("Back")
+		end
 	end
 	safe.AbsoluteSize = original
 	safe:GetPropertyChangedSignal("AbsoluteSize"):Fire()
@@ -927,6 +1003,16 @@ do
 	state:SetAttribute("CampaignAvailable", nil)
 	preference(previousInput)
 	assert(service.GuiService.SelectedObject and service.GuiService.SelectedObject.Name == "JoinStandard", "The lobby defaults to Standard gamepad focus.")
+	state:SetAttribute("ZombiesAvailable", true)
+	state:SetAttribute("CampaignAvailable", true)
+	for _, route in ipairs({ { from = "LobbyZombies", play = "Play1" }, { from = "LobbyCampaign", play = "ContinueCampaign" } }) do
+		click(route.from)
+		assert(service.GuiService.SelectedObject == find(route.play))
+		input("Back")
+		assert(service.GuiService.SelectedObject == find("JoinStandard"))
+	end
+	state:SetAttribute("ZombiesAvailable", nil)
+	state:SetAttribute("CampaignAvailable", nil)
 end
 click("JoinStandard")
 action("Queue", "Standard")
@@ -937,6 +1023,7 @@ state:SetAttribute("Vote2", "whiteout")
 state:SetAttribute("Vote3", "ironworks")
 frame()
 assert(find("MapArtwork"), "Map vote artwork did not mount")
+assert(not harborBackdrop.Enabled, "The menu backdrop must clear on entering a match.")
 auditMenu("Map Vote")
 click("Map1")
 action("Vote", "black_harbor")
@@ -2370,6 +2457,8 @@ player:SetAttribute("CampaignCameraRevision", 1)
 player:SetAttribute("CampaignSubtitle", "Follow me.")
 frame()
 assert(find("CampaignLowerThird").Visible and string.find(find("CampaignSceneSubtitle").Text, "Follow me.", 1, true))
+assert(not harborBackdrop.Enabled and find("MenuBackground").BackgroundTransparency == 1,
+	"The menu backdrop must clear during Campaign cinematics.")
 auditMenu("Campaign Cinematic")
 assert(world.CurrentCamera.CameraType == roblox.Enum.CameraType.Scriptable and world.CurrentCamera.FieldOfView == 64)
 assert(world.CurrentCamera.CFrame.Position == roblox.Vector3.new(1, 6, 2), "Reduced motion holds the comfort frame")

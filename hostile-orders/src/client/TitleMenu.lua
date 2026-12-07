@@ -9,13 +9,60 @@ local function place(control, x, y, width, height)
 	control.Size = UDim2.fromOffset(width, height)
 end
 
+local function drawFallback(art)
+	local rgb = Color3.fromRGB
+	local fallback = Presentation.frame(art, "TitleFallback", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), rgb(255, 255, 255))
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(rgb(51, 74, 69), rgb(22, 32, 37))
+	gradient.Rotation = 26
+	gradient.Parent = fallback
+
+	local function shape(name, x, y, w, h, color)
+		return Presentation.frame(fallback, name, UDim2.fromScale(x, y), UDim2.fromScale(w, h), color)
+	end
+	local function beam(x1, y1, x2, y2, thickness)
+		local dx, dy = x2 - x1, (y2 - y1) * 9 / 16
+		local girder = shape("HarborGirder", (x1 + x2) * 0.5, (y1 + y2) * 0.5,
+			math.sqrt(dx * dx + dy * dy), thickness, rgb(30, 45, 47))
+		girder.AnchorPoint = Vector2.new(0.5, 0.5)
+		girder.Rotation = math.deg(math.atan2(dy, dx))
+	end
+
+	-- A harbor silhouette keeps the title screen presentable while Roblox is fetching the key art.
+	beam(0.77, 0.17, 0.77, 0.84, 0.043)
+	beam(0.61, 0.39, 0.97, 0.39, 0.038)
+	beam(0.77, 0.17, 0.61, 0.39, 0.016)
+	beam(0.77, 0.17, 0.97, 0.39, 0.016)
+	beam(0.70, 0.39, 0.70, 0.58, 0.012)
+	beam(0.75, 0.39, 0.75, 0.58, 0.012)
+	shape("HarborCargo", 0.675, 0.56, 0.10, 0.10, rgb(78, 91, 73))
+	shape("HarborQuay", 0, 0.85, 1, 0.15, rgb(23, 34, 36))
+	shape("HarborHorizon", 0, 0.85, 1, 0.012, rgb(80, 103, 93))
+	shape("HarborWarehouse", 0.82, 0.69, 0.16, 0.16, rgb(34, 47, 48))
+	for index = 0, 2 do
+		shape("HarborWindow", 0.84 + index * 0.044, 0.73, 0.025, 0.032, rgb(187, 155, 103))
+	end
+
+	local mark = shape("TitleWordmarkAccent", 0.061, 0.25, 0.009, 0.43, Color.Accent)
+	mark.ZIndex = 2
+	local function word(name, text, y, color)
+		local wordmark = Presentation.label(fallback, text, UDim2.fromScale(0.09, y), UDim2.fromScale(0.55, 0.235), 48, color, true)
+		wordmark.Name = name
+		wordmark.Font = Enum.Font.GothamBlack
+		wordmark.TextScaled = true
+		wordmark.TextTruncate = Enum.TextTruncate.None
+		wordmark.ZIndex = 2
+	end
+	word("TitleWordmarkHostile", "HOSTILE", 0.23, Color.Text)
+	word("TitleWordmarkOrders", "ORDERS", 0.455, Color.Accent)
+	return fallback
+end
+
 function TitleMenu.open(parent, state, onPlay, onSettings)
 	local art = Presentation.frame(parent, "TitleKeyArt", UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 0), Color.Background)
 	art.ClipsDescendants = true
 	Presentation.stroke(art)
-	local fallback = Presentation.label(art, "HOSTILE\nORDERS", UDim2.fromScale(0.075, 0.15), UDim2.fromScale(0.85, 0.7), 54, Color.Text, true)
-	fallback.Name = "TitleFallback"
-	fallback.TextScaled = true
+	local fallback = drawFallback(art)
 
 	local artwork = Instance.new("ImageLabel")
 	artwork.Name = "BlackHarborTitleArtwork"

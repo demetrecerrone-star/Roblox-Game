@@ -71,6 +71,42 @@ local function menuLabel(parent, text, x, y, width, height, size, color, bold)
 	return Presentation.label(parent, text, UDim2.fromOffset(x, y), UDim2.fromOffset(width, height), size, color, bold)
 end
 
+local function placeModeElement(element, x, y, width, height)
+	element.Position = UDim2.fromOffset(x, y)
+	element.Size = UDim2.fromOffset(width, height)
+end
+
+local function modeButton(parent, name, text, action, primary)
+	local button = Presentation.button(parent, name, text, UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 0), action, primary)
+	button.TextWrapped = true
+	button.TextTruncate = Enum.TextTruncate.None
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 6)
+	padding.PaddingRight = UDim.new(0, 6)
+	padding.Parent = button
+	return button
+end
+
+local function modeText(parent, name, text, size, color, bold)
+	local label = menuLabel(parent, text, 0, 0, 0, 0, size, color, bold)
+	label.Name = name
+	label.TextWrapped = true
+	label.TextTruncate = Enum.TextTruncate.None
+	return label
+end
+
+local function modeHeader(context, title, subtitle)
+	local heading = modeText(context.panel, "ModeTitle", title, 24, Color.Text, true)
+	local detail = menuLabel(context.panel, subtitle, 0, 0, 0, 0, 14, Color.Muted)
+	local back = modeButton(context.panel, "Back", "BACK", context.back)
+	return back, detail, function(width)
+		local backWidth = math.min(104, math.floor(width / 3))
+		placeModeElement(heading, 0, 0, width - backWidth - 8, 32)
+		placeModeElement(detail, 0, 32, width - backWidth - 8, 20)
+		placeModeElement(back, width - backWidth, 0, backWidth, 48)
+	end
+end
+
 function SideModes.zombiesQueueMap(player)
 	if player:GetAttribute("InMatch") == true or player:GetAttribute("InRange") == true or SideModes.active(player) then
 		return nil
@@ -164,9 +200,8 @@ end
 
 function SideModes.zombiesMenu(context)
 	local catalog = require(context.shared:WaitForChild("ZombiesCatalog"))
-	local first
-	local teamLaunch = {}
-	local publicOptions = {}
+	local back, detail, placeHeader = modeHeader(context, "ZOMBIES", "Survival")
+	local cards = {}
 	local function coopStatus()
 		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
 		if not available then
@@ -183,40 +218,36 @@ function SideModes.zombiesMenu(context)
 		end
 		return true, string.format("Your party of %d will deploy together.", size)
 	end
-	local archive = menuButton(context.panel, "ZombiesLoreArchive", "LORE ARCHIVE", 203, 22, 130, 44, function()
+	local archive = modeButton(context.panel, "ZombiesLoreArchive", "LORE ARCHIVE", function()
 		context.navigate("ZombiesLoreArchive")
 	end)
-	archive.TextSize = 14
-	menuButton(context.panel, "ZombiesRecordsMenu", "RECORDS", 342, 22, 94, 44, function()
+	local records = modeButton(context.panel, "ZombiesRecordsMenu", "RECORDS", function()
 		context.navigate("ZombiesRecords")
 	end)
-	local party = menuButton(context.panel, "ZombiesParty", "PARTY", 644, 22, 75, 44, function()
+	local party = modeButton(context.panel, "ZombiesParty", "PARTY", function()
 		context.navigate("Party")
 	end)
-	local cross = menuButton(context.panel, "ZombiesCrossQueueMenu", "CROSS-SERVER", 445, 22, 190, 44, function()
+	local cross = modeButton(context.panel, "ZombiesCrossQueueMenu", "CROSS-SERVER", function()
 		if context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or SideModes.crossQueueState(context.player) == "Waiting" then
 			context.navigate("ZombiesCrossQueue")
 		end
 	end)
-	cross.TextSize = 13
-	cross.Visible = false
+	local allTools = { party, cross, records, archive }
 	for index, map in ipairs(catalog.Maps) do
-		local x = 24 + (index - 1) * 279
-		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(x, 111), UDim2.fromOffset(266, 266), Color.Surface)
+		local panel = Presentation.frame(context.panel, map.id, UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 0), Color.Panel)
 		Presentation.stroke(panel)
-		menuLabel(panel, map.name, 13, 12, 240, 37, 20, Color.Text, true)
-		local objective = menuLabel(panel, map.objective, 13, 51, 238, 57, 15, Color.Muted)
-		objective.TextWrapped = true
+		local title = modeText(panel, "MapName", map.name, 17, Color.Text, true)
+		local objective = modeText(panel, "MapObjective", map.objective, 13, Color.Muted)
 		objective.TextYAlignment = Enum.TextYAlignment.Top
-		local play = menuButton(panel, "Play" .. index, "PLAY SOLO", 13, 112, 240, 44, function()
+		local play = modeButton(panel, "Play" .. index, "PLAY SOLO", function()
 			context.lobby:FireServer("ZombiesStart", map.id)
-		end)
-		teamLaunch[index] = menuButton(panel, "Coop" .. index, "DEPLOY PARTY", 13, 162, 240, 44, function()
+		end, true)
+		local coop = modeButton(panel, "Coop" .. index, "DEPLOY PARTY", function()
 			if coopStatus() then
 				context.lobby:FireServer("ZombiesCoopStart", map.id)
 			end
 		end)
-		publicOptions[index] = menuButton(panel, "ZombiesQueue" .. index, "QUEUE PUBLIC", 13, 212, 240, 44, function()
+		local public = modeButton(panel, "ZombiesQueue" .. index, "QUEUE PUBLIC", function()
 			local queued = SideModes.zombiesQueueMap(context.player)
 			if context.state:GetAttribute("ZombiesPublicQueueAvailable") == true then
 				if queued == map.id then
@@ -226,35 +257,147 @@ function SideModes.zombiesMenu(context)
 				end
 			end
 		end)
-		publicOptions[index].Visible = false
-		first = first or play
+		cards[index] = { panel = panel, title = title, objective = objective, play = play, coop = coop, public = public }
 	end
-	local status = menuLabel(context.panel, "", 24, 381, 824, 21, 14, Color.Muted)
-	status.Name = "ZombiesQueueStatus"
-	local noticeLabel = menuLabel(context.panel, "", 24, 405, 824, 22, 13, Color.Muted)
-	return first, function()
+	local status = modeText(context.panel, "ZombiesQueueStatus", "", 14, Color.Muted, true)
+	local noticeLabel = modeText(context.panel, "ZombiesMenuNotice", "", 14, Color.Muted)
+	local measured = false
+	local function layout(width, height)
+		if width < 180 then
+			return height
+		end
+		measured = true
+		placeHeader(width)
+		local density = context.readSettings().uiScale
+		local narrowButtonHeight = math.ceil(48 + 80 * math.max(0, density - 1))
+		local inColumns = width >= 450
+		local gap = 10
+		local cardY = 56
+		local contentY = cardY
+		local cardWidth = if inColumns then math.floor((width - gap * (#cards - 1)) / #cards) else width
+		local activeColumns = {}
+		for index, card in ipairs(cards) do
+			local x = if inColumns then (index - 1) * (cardWidth + gap) else 0
+			local y = if inColumns then cardY else contentY
+			local inset = 10
+			local inside = cardWidth - inset * 2
+			local titleHeight = if inColumns then math.ceil(40 * math.max(1, density)) else 26
+			local horizontal = not inColumns and cardWidth >= 280
+			local primaryWidth = if horizontal then math.clamp(math.floor(inside * 0.33), 96, 148) else inside
+			local textWidth = if horizontal then inside - primaryWidth - gap else inside
+			local objectiveHeight = math.ceil((if textWidth < 165 then 48 else 38) * math.max(1, density))
+			placeModeElement(card.title, inset, 8, textWidth, titleHeight)
+			local briefingFirst = y + titleHeight + objectiveHeight + 62 <= height
+			local objectiveY = if horizontal or briefingFirst then titleHeight + 8 else titleHeight + 66
+			local playX = if horizontal then cardWidth - inset - primaryWidth else inset
+			local playY = if horizontal then 12 elseif briefingFirst then objectiveY + objectiveHeight + 4 else titleHeight + 12
+			placeModeElement(card.play, playX, playY, primaryWidth, 50)
+			placeModeElement(card.objective, inset, objectiveY, textWidth, objectiveHeight)
+			local rowY = math.max(objectiveY + objectiveHeight, playY + 50) + 4
+			local coOp = card.coop.Visible
+			local public = card.public.Visible
+			local sameRow = horizontal and coOp and public
+			local actionWidth = if sameRow then math.floor((inside - gap) / 2) else inside
+			local actionHeight = if actionWidth < 180 then narrowButtonHeight else 48
+			if sameRow then
+				placeModeElement(card.coop, inset, rowY, actionWidth, actionHeight)
+				placeModeElement(card.public, inset + actionWidth + gap, rowY, actionWidth, actionHeight)
+				rowY += actionHeight + 6
+			else
+				for _, option in ipairs({ card.coop, card.public }) do
+					if option.Visible then
+						placeModeElement(option, inset, rowY, inside, actionHeight)
+						rowY += actionHeight + 6
+					end
+				end
+			end
+			local cardHeight = rowY + 4
+			placeModeElement(card.panel, x, y, cardWidth, cardHeight)
+			contentY = math.max(contentY, y + cardHeight + gap)
+			local actions = { card.play }
+			for _, option in ipairs({ card.play, card.coop, card.public }) do
+				option.NextSelectionUp, option.NextSelectionDown = nil, nil
+				option.NextSelectionLeft, option.NextSelectionRight = nil, nil
+				if option ~= card.play and option.Visible and option.Selectable then
+					table.insert(actions, option)
+				end
+			end
+			activeColumns[index] = actions
+			if sameRow and card.coop.Selectable and card.public.Selectable then
+				card.coop.NextSelectionRight, card.public.NextSelectionLeft = card.public, card.coop
+			end
+		end
+		local tools = {}
+		for _, button in ipairs(allTools) do
+			if button.Visible then
+				table.insert(tools, button)
+			end
+		end
+		local utilityColumns = if inColumns then #tools else 2
+		local toolWidth = math.floor((width - gap * (utilityColumns - 1)) / utilityColumns)
+		local toolHeight = if toolWidth < 180 then narrowButtonHeight else 48
+		local finalActions = {}
+		back.NextSelectionDown = cards[1].play
+		for column, actions in ipairs(activeColumns) do
+			local preceding = activeColumns[column - 1]
+			local following = activeColumns[column + 1]
+			for row, action in ipairs(actions) do
+				if inColumns then
+					action.NextSelectionLeft = preceding and preceding[row]
+					action.NextSelectionRight = following and following[row]
+				end
+				action.NextSelectionUp = actions[row - 1] or (not inColumns and preceding and preceding[#preceding]) or back
+				action.NextSelectionDown = actions[row + 1]
+					or (not inColumns and following and following[1]) or tools[if inColumns then column else 1] or tools[1]
+			end
+			finalActions[column] = actions[#actions]
+		end
+		for index, tool in ipairs(tools) do
+			local column = (index - 1) % utilityColumns + 1
+			local row = math.floor((index - 1) / utilityColumns)
+			placeModeElement(tool, (column - 1) * (toolWidth + gap), contentY + row * (toolHeight + 6), toolWidth, toolHeight)
+			tool.NextSelectionLeft = if column > 1 then tools[index - 1] else nil
+			tool.NextSelectionRight = if column < utilityColumns then tools[index + 1] else nil
+			tool.NextSelectionUp = tools[index - utilityColumns] or finalActions[if inColumns then math.min(column, #cards) else #cards]
+			tool.NextSelectionDown = tools[index + utilityColumns]
+		end
+		contentY += math.ceil(#tools / utilityColumns) * (toolHeight + 6)
+		local statusHeight = if width < 500 then math.ceil(48 * math.max(1, density)) else 36
+		for _, message in ipairs({ status, noticeLabel }) do
+			if message.Visible then
+				placeModeElement(message, 2, contentY, width - 4, statusHeight)
+				contentY += statusHeight + 2
+			end
+		end
+		return contentY + 4
+	end
+
+	local function update()
 		local available = context.state:GetAttribute("ZombiesCoopAvailable") == true
 		local crossState = SideModes.crossQueueState(context.player)
-		cross.Visible = context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or crossState == "Waiting"
+		local showCross = context.state:GetAttribute("ZombiesCrossQueueAvailable") == true or crossState == "Waiting"
+		local needsLayout = cross.Visible ~= showCross or party.Visible ~= available
+		cross.Visible = showCross
 		cross.Text = crossState == "Waiting" and "CROSS-SERVER QUEUED" or "CROSS-SERVER"
 		local public = context.state:GetAttribute("ZombiesPublicQueueAvailable") == true
 		local queued = SideModes.zombiesQueueMap(context.player)
-		local multiplayerQueued = (context.player:GetAttribute("QueueMode") or "") ~= ""
-		for index, button in ipairs(publicOptions) do
-			local isPreference = queued == catalog.Maps[index].id
-			button.Visible = public
-			button.Selectable = not multiplayerQueued
-			button.Active = not multiplayerQueued
-			button.TextTransparency = multiplayerQueued and 0.38 or 0
-			button.Text = isPreference and "CANCEL PUBLIC QUEUE" or (queued and "PREFER THIS MAP" or "QUEUE PUBLIC")
-		end
+		local canPublicQueue = (context.player:GetAttribute("QueueMode") or "") == ""
 		local canLaunch, summary = coopStatus()
+		detail.Text = if queued then "Public queue active" elseif crossState == "Waiting" then "Cross-server queue active"
+			elseif public or available then "Solo and co-op survival" else "Solo survival"
 		party.Visible = available
-		for _, button in ipairs(teamLaunch) do
-			button.Visible = available
-			button.Selectable = canLaunch
-			button.Active = canLaunch
-			button.TextTransparency = canLaunch and 0 or 0.38
+		for index, card in ipairs(cards) do
+			local isPreference = queued == catalog.Maps[index].id
+			needsLayout = needsLayout or card.public.Visible ~= public or card.public.Selectable ~= canPublicQueue or card.coop.Selectable ~= canLaunch
+			card.public.Visible = public
+			card.public.Selectable = canPublicQueue
+			card.public.Active = canPublicQueue
+			card.public.TextTransparency = canPublicQueue and 0 or 0.38
+			card.public.Text = isPreference and "CANCEL PUBLIC QUEUE" or (queued and "PREFER THIS MAP" or "QUEUE PUBLIC")
+			card.coop.Visible = available
+			card.coop.Selectable = canLaunch
+			card.coop.Active = canLaunch
+			card.coop.TextTransparency = canLaunch and 0 or 0.38
 		end
 		local notice = context.player:GetAttribute("ZombiesQueueNotice")
 		if type(notice) ~= "string" or notice == "" then
@@ -276,7 +419,17 @@ function SideModes.zombiesMenu(context)
 			status.TextColor3 = hasNotice and Color.Warning or Color.Muted
 			noticeLabel.Text = ""
 		end
+		local showStatus = status.Text ~= ""
+		local showNotice = noticeLabel.Text ~= ""
+		needsLayout = needsLayout or status.Visible ~= showStatus or noticeLabel.Visible ~= showNotice
+		status.Visible = showStatus
+		noticeLabel.Visible = showNotice
+		if needsLayout and measured and context.reflow then
+			context.reflow()
+		end
 	end
+	update()
+	return cards[1].play, update, layout
 end
 
 function SideModes.campaignPause(panel, player, lobby, onRestart)
@@ -377,51 +530,135 @@ end
 
 function SideModes.campaignMenu(context, initialDifficulty)
 	local catalog = require(context.shared:WaitForChild("CampaignCatalog"))
+	local back, _, placeHeader = modeHeader(context, "CAMPAIGN", string.format("Solo story • %d missions", #catalog.Missions))
 	local found = table.find(difficulties, initialDifficulty) or 2
 	local selected = nil
+	local inspected = nil
 	local levelButton
-	levelButton = menuButton(context.panel, "Difficulty", difficulties[found], 603, 114, 246, 46, function()
+	local function difficultyText()
+		return "DIFFICULTY\n" .. difficulties[found]
+	end
+	levelButton = modeButton(context.panel, "Difficulty", difficultyText(), function()
 		found = found % #difficulties + 1
-		levelButton.Text = difficulties[found]
+		levelButton.Text = difficultyText()
 	end)
-
-	local summary = menuLabel(context.panel, "", 604, 166, 244, 106, 15, Color.Muted)
-	summary.TextWrapped = true
-	summary.TextYAlignment = Enum.TextYAlignment.Top
-	local start = menuButton(context.panel, "ContinueCampaign", "", 603, 285, 246, 55, function()
+	levelButton.TextSize = 14
+	local start = modeButton(context.panel, "ContinueCampaign", "", function()
 		local choice = selected or (context.player:GetAttribute("CampaignHasCheckpoint") == true and "continue" or 1)
 		context.lobby:FireServer("CampaignStart", choice, difficulties[found])
-	end)
-
-	local list = Presentation.scroller(context.panel, "CampaignMissions", UDim2.fromOffset(24, 114), UDim2.fromOffset(560, 253))
-	local options = {}
-	for index, mission in ipairs(catalog.Missions) do
-		options[index] = Presentation.listButton(list, "Mission" .. index, mission.title, function()
-			local unlocked = context.player:GetAttribute("CampaignUnlockedThrough") or 1
-			if index > unlocked then
-				summary.Text = "Complete the preceding mission to unlock " .. mission.title .. "."
-				return
-			end
-			selected = index
-			summary.Text = mission.briefing
-			start.Text = "PLAY " .. string.upper(mission.title)
-		end, index)
-	end
-	local status = menuLabel(context.panel, "", 24, 374, 824, 31, 14, Color.Warning)
-	menuButton(context.panel, "EvidenceArchive", "EVIDENCE ARCHIVE", 603, 349, 246, 43, function()
+	end, true)
+	local status = modeText(context.panel, "CampaignMenuNotice", "", 14, Color.Warning)
+	local brief = Presentation.frame(context.panel, "CampaignBriefing", UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 0), Color.Panel)
+	Presentation.stroke(brief)
+	local briefTitle = modeText(brief, "BriefingTitle", "", 16, Color.Text, true)
+	local summary = modeText(brief, "MissionSummary", "", 14, Color.Muted)
+	summary.TextYAlignment = Enum.TextYAlignment.Top
+	local evidence = modeButton(context.panel, "EvidenceArchive", "EVIDENCE ARCHIVE", function()
 		context.navigate("Evidence")
 	end)
-	return start, function()
+
+	local listTitle = modeText(context.panel, "CampaignMissionHeading", "MISSIONS", 16, Color.Text, true)
+	local list = Presentation.scroller(context.panel, "CampaignMissions", UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 0))
+	local options = {}
+	local function showSelection()
 		local unlocked = context.player:GetAttribute("CampaignUnlockedThrough") or 1
-		if not selected then
-			start.Text = context.player:GetAttribute("CampaignHasCheckpoint") == true and "CONTINUE CAMPAIGN" or "PLAY CONTRACT DAY"
+		local hasCheckpoint = context.player:GetAttribute("CampaignHasCheckpoint") == true
+		local mission = catalog.Missions[inspected or 1]
+		local selectedMission = selected and catalog.Missions[selected]
+		start.Text = if selectedMission then "PLAY " .. string.upper(selectedMission.title)
+			elseif hasCheckpoint then "CONTINUE CAMPAIGN" else "PLAY CONTRACT DAY"
+		briefTitle.Text = if not inspected and hasCheckpoint then "Saved checkpoint" else mission.title
+		summary.Text = if not inspected and hasCheckpoint then "Continue from your last saved checkpoint."
+			elseif inspected and inspected > unlocked then "Complete the preceding mission to unlock this mission."
+			else mission.briefing
+	end
+	local missionRow = 52
+	for index, mission in ipairs(catalog.Missions) do
+		local option = Presentation.listButton(list, "Mission" .. index, mission.title, function()
+			inspected = index
+			local unlocked = context.player:GetAttribute("CampaignUnlockedThrough") or 1
+			if index <= unlocked then
+				selected = index
+			end
+			showSelection()
+		end, index)
+		option.Size = UDim2.new(1, -10, 0, missionRow)
+		option.TextWrapped = true
+		option.TextTruncate = Enum.TextTruncate.None
+		option:FindFirstChildOfClass("UIPadding").PaddingRight = UDim.new(0, 8)
+		options[index] = option
+	end
+	back.NextSelectionDown = levelButton
+	start.NextSelectionUp, start.NextSelectionRight = back, levelButton
+	levelButton.NextSelectionUp, levelButton.NextSelectionLeft, levelButton.NextSelectionDown = back, start, evidence
+	evidence.NextSelectionUp, evidence.NextSelectionDown = levelButton, options[1]
+	local measured = false
+	local function layout(width, height)
+		if width < 180 then
+			return height
 		end
+		measured = true
+		placeHeader(width)
+		local gap = 10
+		local difficultyWidth = math.clamp(math.floor(width * 0.33), 94, 204)
+		placeModeElement(start, 0, 60, width - difficultyWidth - gap, 52)
+		placeModeElement(levelButton, width - difficultyWidth, 60, difficultyWidth, 52)
+		local contentY = 122
+		local density = context.readSettings().uiScale
+		if status.Visible then
+			local statusHeight = if width < 500 then math.ceil(42 * math.max(1, density)) else 32
+			placeModeElement(status, 2, contentY, width - 4, statusHeight)
+			contentY += statusHeight + 4
+		end
+		local inColumns = width >= 420
+		local listWidth = if inColumns then math.floor((width - gap) * 0.54) else width
+		local briefX = if inColumns then listWidth + gap else 0
+		local briefWidth = width - briefX
+		local summaryHeight = math.ceil((if briefWidth < 235 then 82 elseif briefWidth < 360 then 58 else 44) * math.max(1, density))
+		local briefHeight = 44 + summaryHeight
+		placeModeElement(brief, briefX, contentY, briefWidth, briefHeight)
+		placeModeElement(briefTitle, 11, 4, briefWidth - 22, 34)
+		placeModeElement(summary, 11, 39, briefWidth - 22, summaryHeight)
+		local evidenceY = contentY + briefHeight + gap
+		placeModeElement(evidence, briefX, evidenceY, briefWidth, 48)
+		local listY = if inColumns then contentY else evidenceY + 58
+		placeModeElement(listTitle, 0, listY, listWidth, 25)
+		local listHeight = if inColumns then math.clamp(height - listY - 31, 164, 350) else #options * (missionRow + 5) - 5
+		placeModeElement(list, 0, listY + 29, listWidth, listHeight)
+		if not inColumns and list.ScrollingEnabled ~= false then
+			list.CanvasPosition = Vector2.zero
+		end
+		list.ScrollingEnabled = inColumns
+		list.ScrollBarThickness = if inColumns then 5 else 0
+		start.NextSelectionDown = if inColumns then options[1] else evidence
+		evidence.NextSelectionLeft = if inColumns then options[1] else nil
+		for index, option in ipairs(options) do
+			option.NextSelectionUp = options[index - 1] or (if inColumns then start else evidence)
+			option.NextSelectionDown = options[index + 1]
+			option.NextSelectionRight = if inColumns then evidence else nil
+		end
+		return math.max(listY + 29 + listHeight, evidenceY + 48) + 4
+	end
+
+	local function update()
+		local unlocked = context.player:GetAttribute("CampaignUnlockedThrough") or 1
+		showSelection()
 		for index, option in ipairs(options) do
 			local mission = catalog.Missions[index]
 			option.Text = mission.title .. (unlocked >= index and "" or "   •   Locked")
+			option.TextColor3 = if inspected == index then Color.Accent elseif unlocked >= index then Color.Text else Color.Muted
 		end
 		status.Text = context.player:GetAttribute("CampaignNotice") or context.player:GetAttribute("LobbyNotice") or ""
+		local showStatus = status.Text ~= ""
+		if status.Visible ~= showStatus then
+			status.Visible = showStatus
+			if measured and context.reflow then
+				context.reflow()
+			end
+		end
 	end
+	update()
+	return start, update, layout
 end
 
 function SideModes.evidenceMenu(context)

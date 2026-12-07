@@ -5,6 +5,13 @@ local ZombiesReconnect = require(script.Parent.ZombiesReconnect)
 
 local LobbyMenu = {}
 local Color = Presentation.Color
+local rgb = Color3.fromRGB
+local composition = {
+	Standard = { Background = rgb(37, 53, 48), Highlight = rgb(50, 70, 61), Outline = rgb(108, 128, 99) },
+	Hardcore = { Background = rgb(54, 49, 44), Highlight = rgb(73, 60, 49), Outline = rgb(140, 111, 76) },
+	Zombies = { Background = rgb(83, 59, 54), Highlight = rgb(105, 73, 63), Outline = rgb(168, 118, 95) },
+	Campaign = { Background = rgb(47, 69, 74), Highlight = rgb(57, 85, 91), Outline = rgb(97, 139, 147) },
+}
 
 local playlists = {
 	{ mode = "Standard", color = Color.Accent, rules = "100 HP • Regeneration • Full HUD" },
@@ -41,8 +48,8 @@ function LobbyMenu.open(context)
 		element.Name = name
 		return element
 	end
-	local function button(name, text, callback)
-		local element = Presentation.button(parent, name, text, empty, empty, callback)
+	local function button(name, text, callback, palette)
+		local element = Presentation.button(parent, name, text, empty, empty, callback, false, palette)
 		element.TextWrapped = true
 		element.TextTruncate = Enum.TextTruncate.None
 		return element
@@ -66,22 +73,26 @@ function LobbyMenu.open(context)
 		item.TextTransparency = if available then 0 else 0.28
 	end
 
-	local title = label("LobbyTitle", "HOSTILE ORDERS", 18, Color.Text, true)
+	local titleBand = Presentation.frame(parent, "LobbyTitleBand", empty, empty, rgb(32, 49, 51))
+	local title = label("LobbyTitle", "HOSTILE ORDERS", 23, Color.Text, true)
+	title.Font = Enum.Font.GothamBlack
 	local rank = label("LobbyRank", "", 12, Color.Accent, true)
 	local class = label("LobbyClass", "", 12, Color.Muted, false)
 	rank.TextXAlignment, class.TextXAlignment = Enum.TextXAlignment.Right, Enum.TextXAlignment.Right
-	local activeMode = label("LobbyMultiplayer", "MULTIPLAYER", 14, Color.Accent, true)
-	activeMode.BackgroundColor3 = Color.Surface
+	local activeMode = label("LobbyMultiplayer", "MULTIPLAYER", 15, Color.Background, true)
+	activeMode.BackgroundColor3 = Color.Accent
 	activeMode.BackgroundTransparency = 0
 	activeMode.TextXAlignment = Enum.TextXAlignment.Center
-	Presentation.stroke(activeMode, Color.Accent, 0.4)
+	local modeCorner = Instance.new("UICorner")
+	modeCorner.CornerRadius = UDim.new(0, 3)
+	modeCorner.Parent = activeMode
 	local zombiesMode = button("LobbyZombies", "ZOMBIES", function()
 		if canBrowse("Zombies") then go("ZombiesMenu") end
-	end)
+	end, composition.Zombies)
 	local campaignMode = button("LobbyCampaign", "CAMPAIGN", function()
 		if canBrowse("Campaign") then go("CampaignMenu") end
-	end)
-	local status = label("LobbyQueueStatus", "", 13, Color.Accent, false)
+	end, composition.Campaign)
+	local status = label("LobbyQueueStatus", "", 13, Color.Text, false)
 
 	local queueButtons, details = {}, {}
 	for index, playlist in ipairs(playlists) do
@@ -92,12 +103,12 @@ function LobbyMenu.open(context)
 			elseif canQueue() then
 				lobby:FireServer("Queue", mode)
 			end
-		end)
+		end, composition[mode])
 		card.TextXAlignment = Enum.TextXAlignment.Left
 		card.TextYAlignment = Enum.TextYAlignment.Top
 		card.TextColor3 = playlist.color
 		local padding = Instance.new("UIPadding")
-		padding.PaddingLeft, padding.PaddingRight = UDim.new(0, 11), UDim.new(0, 8)
+		padding.PaddingLeft, padding.PaddingRight = UDim.new(0, 9), UDim.new(0, 7)
 		padding.PaddingTop = UDim.new(0, 5)
 		padding.Parent = card
 		local detail = Presentation.label(card, playlist.rules, UDim2.fromOffset(0, 22), UDim2.new(1, 0, 0, 15), 12, Color.Muted)
@@ -125,46 +136,82 @@ function LobbyMenu.open(context)
 	end)
 	local extra = { cancel, rejoin, invite, route("ComingSoon", "MODE DETAILS", "Modes"), route("Credits", "CREDITS") }
 	local modes = { activeMode, zombiesMode, campaignMode }
-	local lastWidth, lastHeight = 458, 238
+	local lastWidth, lastHeight = 458, 208
 	local lastVisibility
 
 	local function layout(width, height)
-		lastWidth, lastHeight = math.max(1, width), math.max(238, height)
-		local wide = lastWidth >= 650
-		local x = if wide then 14 else 7
-		local areaWidth = math.max(1, lastWidth - x * 2)
-		local gap = if wide then 8 else 5
-		local extraHeight = math.clamp(math.floor((lastHeight - 238) / 7), 0, 22)
-		local titleHeight, tapHeight, cardHeight = 23 + extraHeight, 44 + extraHeight, 46 + extraHeight * 2
-		local headerY = 4
-		local modeY = headerY + titleHeight + 4
+		lastWidth, lastHeight = math.max(1, width), math.max(1, height)
+		local wide = lastWidth >= 740 and lastHeight >= 300
+		local tight = lastWidth < 440 or lastHeight < 208
+		local inset = if wide then 16 else 6
+		local gap = if wide then 9 else 5
+		local railWidth = math.floor(lastWidth * 0.26)
+		local x = if wide then railWidth + inset * 2 else inset
+		local areaWidth = math.max(1, lastWidth - x - inset)
+		local roomy = not wide and lastHeight >= 285
+		local tapHeight = if wide then 56 elseif roomy then 50 else 44
+		local cardHeight = if wide then 68 elseif roomy then 54 elseif tight then 58 else 50
+		local headerHeight = if tight then 28 else 34
+		local modeY = if wide then inset else inset + headerHeight + 4
 		local cardsY = modeY + tapHeight + 4
-		local statusY = cardsY + cardHeight + 3
+		local statusY = cardsY + cardHeight + 2
 		local primaryY = statusY + 20
-		local extrasY = primaryY + tapHeight + 2
-		local rankWidth = if wide then 166 else 142
-		local titleWidth = math.floor(areaWidth * 0.43)
-		bounds(title, x, headerY, titleWidth, titleHeight)
-		bounds(class, x + titleWidth + 4, headerY, math.max(1, areaWidth - rankWidth - titleWidth - 10), titleHeight)
-		bounds(rank, x + areaWidth - rankWidth, headerY, rankWidth, titleHeight)
-		title.TextSize = if wide then 23 else 17
+		local extrasY = primaryY + tapHeight + 4
+		local contentHeight = extrasY + tapHeight + inset
+
+		local inlineRank = not wide and lastWidth >= 395
+		local prestige = player:GetAttribute("Prestige") or 0
+		local level = player:GetAttribute("Rank") or 1
+		rank.Text = if tight and prestige == 0 then "RANK " .. level
+			elseif tight then string.format("RANK %d · P%d", level, prestige)
+			else string.format("RANK %d  •  PRESTIGE %d", level, prestige)
+		class.Visible = wide or lastWidth >= 558
+		title.Text = if wide then "HOSTILE\nORDERS" else "HOSTILE ORDERS"
+		title.TextSize = if wide then math.floor(railWidth * 0.143) elseif tight then 22 else 24
 		rank.TextSize, class.TextSize = if wide then 14 else 12, if wide then 14 else 12
-		bounds(status, x, statusY, areaWidth, 18)
+		rank.TextXAlignment = if wide then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right
+		class.TextXAlignment = rank.TextXAlignment
+		local rankWidth = if tight then 92 else 174
+		if wide then
+			bounds(titleBand, inset, inset, railWidth, contentHeight - inset * 2)
+			bounds(title, inset + 14, inset + 11, railWidth - 28, 120)
+			bounds(rank, inset + 14, inset + 140, railWidth - 28, 24)
+			bounds(class, inset + 14, inset + 166, railWidth - 28, 24)
+		else
+			local titleWidth = if inlineRank then math.min(areaWidth - rankWidth - 20, 258) else areaWidth - 16
+			bounds(titleBand, inset, inset, areaWidth, headerHeight)
+			bounds(title, inset + 8, inset, titleWidth, headerHeight)
+			bounds(class, inset + titleWidth + 11, inset, math.max(1, areaWidth - titleWidth - rankWidth - 20), headerHeight)
+			if inlineRank then
+				bounds(rank, inset + areaWidth - rankWidth - 8, inset, rankWidth, headerHeight)
+			else
+				bounds(rank, x, contentHeight - inset + 3, areaWidth - 4, 20)
+				contentHeight += 23
+			end
+		end
+		titleBand.BackgroundTransparency = if wide then 0.14 else 0
+		bounds(status, x + 4, statusY, areaWidth - 8, 18)
 		distribute(modes, x, modeY, areaWidth, tapHeight, gap)
 		distribute(queueButtons, x, cardsY, areaWidth, cardHeight, gap)
 		distribute(utility, x, primaryY, areaWidth, tapHeight, gap)
 		distribute(extra, x, extrasY, areaWidth, tapHeight, gap)
+		for _, mode in ipairs(modes) do
+			mode.TextSize = if wide then 19 elseif tight then 13 else 15
+		end
 		for index, card in ipairs(queueButtons) do
-			card.TextSize = if wide then 18 else 15
-			details[index].Position = UDim2.fromOffset(0, if wide then cardHeight - 27 else cardHeight - 24)
-			details[index].TextSize = if wide then 14 else 12
+			card.TextSize = if wide then 18 elseif tight then 14 else 15
+			local detail = details[index]
+			detail.Position = UDim2.fromOffset(0, if wide then 33 else 20)
+			detail.Size = UDim2.new(1, 0, 0, if tight then 32 else 21)
+			detail.TextWrapped = tight
+			detail.TextSize = if wide then 14 else 12
 		end
 		for _, row in ipairs({ utility, extra }) do
 			for _, item in ipairs(row) do
 				item.TextSize = if wide then 15 else 12
 			end
 		end
-		return extrasY + tapHeight + 2
+		return contentHeight
 	end
 
 	local function update()
@@ -173,7 +220,6 @@ function LobbyMenu.open(context)
 		local preset = context.arsenal.getPreset(classId)
 		local custom = string.match(classId, "^class%.custom%.([1-5])$")
 		class.Text = "CLASS  " .. (preset and preset.displayName or (custom and "Custom " .. custom or "Assault"))
-		rank.Text = string.format("RANK %d  •  PRESTIGE %d", player:GetAttribute("Rank") or 1, player:GetAttribute("Prestige") or 0)
 		party.Text = if (player:GetAttribute("PartyInviteFrom") or 0) ~= 0 then "PARTY INVITE"
 			else string.format("PARTY  %d/5", player:GetAttribute("PartySize") or 1)
 		enabled(zombiesMode, canBrowse("Zombies"))
@@ -212,13 +258,15 @@ function LobbyMenu.open(context)
 			local count = state:GetAttribute("Queue" .. mode) or 0
 			local current = queue == mode
 			local card = queueButtons[index]
-			card.Text = if current then "CANCEL " .. string.upper(mode) .. " QUEUE" else string.upper(mode) .. " TDM"
+			card.Text = if current and lastWidth < 440 then "CANCEL QUEUE"
+				elseif current then "CANCEL " .. string.upper(mode) .. " QUEUE" else string.upper(mode) .. " TDM"
 			details[index].Text = if current then count .. " waiting"
 				elseif leaderEligible then (if count > 0 then count .. " waiting  •  " else "") .. playlist.rules
 				else "Party leader queues"
 			enabled(card, current or leaderEligible)
 		end
-		local visibility = table.concat({ tostring(range.Visible), tostring(cancel.Visible), tostring(rejoin.Visible), tostring(invite.Visible) })
+		local visibility = table.concat({ tostring(range.Visible), tostring(cancel.Visible), tostring(rejoin.Visible), tostring(invite.Visible),
+			tostring(player:GetAttribute("Rank")), tostring(player:GetAttribute("Prestige")) })
 		if visibility ~= lastVisibility then
 			lastVisibility = visibility
 			layout(lastWidth, lastHeight)

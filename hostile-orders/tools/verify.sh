@@ -32,7 +32,7 @@ assert {
                  "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
                  "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "TeamMinimap", "TeammateMarkers", "CampaignLayouts",
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
-                 "TitleMenu", "LobbyMenu", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
+                 "TitleMenu", "LobbyMenu", "MenuBackdrop", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
                  "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance", "InfectedVisualAssets", "RobloxModelAssets")
 } <= items

@@ -15,13 +15,13 @@ Original Roblox FPS for private testing in Experience 4. The game sources and wo
 - Procedural character poses cover R6 and R15 traversal, with reduced-motion and first-person transition options. Subtitle, flash, controller aim and vibration, touch layout, and independent audio volumes save to the profile. **Settings → Look** lets players tune horizontal and vertical sensitivity separately for camera look, iron and reflex ADS, and magnified scopes. Existing sensitivity values carry forward on both axes.
 - Iron sights use slim front posts, reflex optics have clear windows with centered dots, and magnified scopes show a round sight picture with a fine reticle and optic-specific zoom.
 
-Original listing artwork lives in `assets/hostile-orders-thumbnail.jpg` and `assets/hostile-orders-icon.jpg`. The title screen keeps the full Black Harbor image in view beside **Play**, **Settings**, and the running place's build number. It falls back to a text title while Roblox loads the image.
+Original listing artwork lives in `assets/hostile-orders-thumbnail.jpg` and `assets/hostile-orders-icon.jpg`. The title screen keeps the full Black Harbor image in view beside **Play**, **Settings**, and the running place's build number. A local harbor illustration and wordmark appear while Roblox loads the image. The mode-selection screen and front-end pages have a locally rendered Black Harbor backdrop.
 
 Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesize_audio.py` with ffmpeg installed to regenerate them. The client loads only assets granted to Experience 4 in `src/shared/AudioCatalog.lua`.
 
 Inspect your equipped weapon with D-pad Down on Xbox, the configurable **INSPECT** button on Android, or **I** on keyboard. Inspection is a local animation and cancels when you aim, fire, reload, swap, sprint, or use equipment.
 
-On Android, the lobby gives Standard, Hardcore, Zombies, and Campaign their own buttons. Settings has full-size tabs for Display, Look, Touch Controls, and Audio. In a match, hold **FIRE** to keep shooting. Drag the firing thumb to aim, or aim with a second finger. Open **Settings → Touch Controls → Drag to Edit HUD** to move the action buttons at gameplay size and apply the layout to your profile.
+On Android, the lobby gives Standard, Hardcore, Zombies, and Campaign their own buttons. The Zombies and Campaign pages keep a play button and Back in view on compact landscape screens. Settings has full-size tabs for Display, Look, Touch Controls, and Audio. In a match, hold **FIRE** to keep shooting. Drag the firing thumb to aim, or aim with a second finger. Open **Settings → Touch Controls → Drag to Edit HUD** to move the action buttons at gameplay size and apply the layout to your profile.
 
 ## Model sources
 

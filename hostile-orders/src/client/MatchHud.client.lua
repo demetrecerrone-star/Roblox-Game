@@ -26,11 +26,13 @@ local SettingsController = require(script.Parent.SettingsController)
 local SettingsPanel = require(script.Parent.SettingsPanel)
 local TitleMenu = require(script.Parent.TitleMenu)
 local LobbyMenu = require(script.Parent.LobbyMenu)
+local MenuBackdrop = require(script.Parent.MenuBackdrop)
 local TouchHudEditor = require(script.Parent.TouchHudEditor)
 local Color = Presentation.Color
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
+local menuBackdrop = MenuBackdrop.mount(playerGui)
 local shared = ReplicatedStorage:WaitForChild("HostileOrders")
 local state = shared:WaitForChild("MatchState")
 local remotes = shared:WaitForChild("Remotes")
@@ -175,10 +177,6 @@ matchNotice.Name = "MatchNotice"
 matchNotice.TextXAlignment = Enum.TextXAlignment.Center
 
 local panelShade = Presentation.frame(full, "MenuBackground", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), Color.Background, 0.05)
-local gradient = Instance.new("UIGradient")
-gradient.Color = ColorSequence.new(Color3.fromRGB(188, 201, 190), Color3.fromRGB(90, 103, 97))
-gradient.Rotation = 30
-gradient.Parent = panelShade
 local panelWindow = Instance.new("ScrollingFrame")
 panelWindow.Name = "MenuViewport"
 panelWindow.BackgroundTransparency = 1
@@ -234,9 +232,14 @@ local function timeText(seconds)
 	return string.format("%02d:%02d", math.floor(whole / 60), whole % 60)
 end
 
+local function usesNativePanel()
+	return renderedPage == "Title" or renderedPage == "Lobby" or renderedPage == "ZombiesMenu"
+		or renderedPage == "CampaignMenu" or nativeSettings
+end
+
 local function fitPanel()
 	local gamepad = UserInputService.PreferredInput == Enum.PreferredInput.Gamepad
-	local native = renderedPage == "Title" or renderedPage == "Lobby" or nativeSettings
+	local native = usesNativePanel()
 	local layout = if native then ResponsiveLayout.nativeMenu(full.AbsoluteSize, if renderedPage == "Title" then 1360 else 1120, gamepad)
 		else ResponsiveLayout.panel(full.AbsoluteSize, panelDensity, menuAllowsScroll, gamepad)
 	if native then
@@ -297,7 +300,7 @@ local playerSettings = SettingsController.new(player, shared, SettingsRules, set
 settingChanged(playerSettings.get())
 
 local function scaleMenuText()
-	local native = renderedPage == "Title" or renderedPage == "Lobby" or nativeSettings
+	local native = usesNativePanel()
 	local multiplier = if native then panelDensity else math.max(panelDensity, 1)
 	for _, element in ipairs(panelBody:GetDescendants()) do
 		if element:IsA("TextLabel") or element:IsA("TextButton") or element:IsA("TextBox") then
@@ -701,13 +704,10 @@ local function buildZombiesInvitePanel()
 end
 
 local function buildZombies()
-	local coop = state:GetAttribute("ZombiesCoopAvailable") == true
-	local public = state:GetAttribute("ZombiesPublicQueueAvailable") == true
-	local detail = public and "SOLO, PRIVATE PARTY, OR PUBLIC QUEUE" or (coop and "SOLO OR PARTY SURVIVAL" or "SOLO SURVIVAL PREVIEW")
-	header("ZOMBIES", detail, function()
-		navigate(modeBack)
-	end)
-	preferredButton, updatePanel = SideModes.zombiesMenu(sideContext())
+	local context = sideContext()
+	context.back = function() navigate(modeBack) end
+	context.reflow = fitPanel
+	preferredButton, updatePanel, nativePanelLayout = SideModes.zombiesMenu(context)
 end
 
 local function buildZombiesLore(mode)
@@ -743,10 +743,10 @@ local function buildZombiesTransfer()
 end
 
 local function buildCampaign()
-	header("CAMPAIGN", "SOLO STORY PREVIEW", function()
-		navigate(modeBack)
-	end)
-	preferredButton, updatePanel = SideModes.campaignMenu(sideContext(), player:GetAttribute("CampaignDifficulty"))
+	local context = sideContext()
+	context.back = function() navigate(modeBack) end
+	context.reflow = fitPanel
+	preferredButton, updatePanel, nativePanelLayout = SideModes.campaignMenu(context, player:GetAttribute("CampaignDifficulty"))
 end
 
 local function buildCampaignRestart()
@@ -1148,6 +1148,14 @@ render = function()
 	previousActivity = activity
 	previousInterlude = interlude
 	local page = phasePage(phase, joined, activity, interlude)
+	local frontEnd = page ~= nil and not joined and not practicing and activity == nil
+	local cinematic = page == "SideInterlude" and sceneInterlude(activity, interlude)
+	local standalone = page == "Title" or page == "ZombiesMenu" or page == "CampaignMenu"
+	menuBackdrop.Enabled = frontEnd
+	panelShade.BackgroundTransparency = (cinematic or frontEnd) and 1 or 0.05
+	panel.BackgroundTransparency = if cinematic or standalone then 1 elseif page == "Lobby" and frontEnd then 0.45 else 0
+	panel.BackgroundColor3 = if page == "Lobby" then Color3.fromRGB(27, 40, 43) else Color.Panel
+	panelStroke.Enabled = not cinematic and not standalone
 	local touchSettingsPage = page == "Settings" and UserInputService.PreferredInput == Enum.PreferredInput.Touch
 	if page ~= renderedPage or touchSettingsPage ~= nativeSettings or (page == "SideInterlude" and activityChanged) then
 		dismissTouchEditor()
@@ -1167,13 +1175,9 @@ render = function()
 		nativeSettings = touchSettingsPage
 		renderedPage = page
 		panelShade.Visible = page ~= nil
-		local cinematic = page == "SideInterlude" and sceneInterlude(activity, interlude)
 		menuAllowsScroll = not cinematic and page ~= "Title"
 		panelWindow.CanvasPosition = Vector2.zero
 		fitPanel()
-		panelShade.BackgroundTransparency = cinematic and 1 or 0.05
-		panel.BackgroundTransparency = cinematic and 1 or 0
-		panelStroke.Enabled = not cinematic
 		gui:SetAttribute("MenuVisible", page ~= nil)
 		Presentation.clear(panelBody)
 		if page then

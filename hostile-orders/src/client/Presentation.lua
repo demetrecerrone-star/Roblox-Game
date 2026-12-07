@@ -53,10 +53,11 @@ function Presentation.stroke(parent, color, transparency)
 	return stroke
 end
 
-function Presentation.button(parent, name, text, position, size, callback, primary)
+function Presentation.button(parent, name, text, position, size, callback, primary, palette)
 	local button = Instance.new("TextButton")
-	local background = if primary then Color.Accent else Color.Surface
-	local highlight = if primary then Color.Text else Color.Hover
+	local background = if palette then palette.Background elseif primary then Color.Accent else Color.Surface
+	local highlight = if palette then palette.Highlight elseif primary then Color.Text else Color.Hover
+	local outline = if palette then palette.Outline else Color.Border
 	button.Name = name
 	button.Position = position
 	button.Size = size
@@ -73,11 +74,11 @@ function Presentation.button(parent, name, text, position, size, callback, prima
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, 3)
 	corner.Parent = button
-	local stroke = Presentation.stroke(button)
+	local stroke = Presentation.stroke(button, outline)
 	local function repaint()
 		local selected = game:GetService("GuiService").SelectedObject == button
 		button.BackgroundColor3 = selected and highlight or background
-		stroke.Color = selected and Color.Accent or Color.Border
+		stroke.Color = selected and Color.Accent or outline
 		stroke.Thickness = selected and 2 or 1
 	end
 	button.SelectionGained:Connect(repaint)
