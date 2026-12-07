@@ -39,13 +39,14 @@ local function clearAppearance(rig)
 end
 
 local function watch(item)
-	if item:IsA("Model") then
+	local parentRig = rigs[item.Parent]
+	if parentRig and (item:IsA("BasePart") or item.Name == "RobloxAvatar") then
+		parentRig.dirty = true
+	elseif item:IsA("Model") then
 		local enemyType = item:GetAttribute("InfectedType")
 		if motions[enemyType] and not rigs[item] then
 			rigs[item] = { kind = enemyType, shape = motions[enemyType], joints = {}, dirty = true, health = item:GetAttribute("Health") }
 		end
-	elseif item:IsA("BasePart") and rigs[item.Parent] then
-		rigs[item.Parent].dirty = true
 	end
 end
 
@@ -81,6 +82,19 @@ local function findJoints(model, rig)
 		end
 	end
 	rig.joints = updated
+	local avatar = model:FindFirstChild("RobloxAvatar")
+	rig.visuals = {}
+	if avatar then
+		for _, part in ipairs(avatar:GetDescendants()) do
+			local jointName = part:GetAttribute("InfectedVisualJoint")
+			local rest = part:GetAttribute("InfectedVisualRest")
+			if part:IsA("BasePart") and updated[jointName] and typeof(rest) == "CFrame" then
+				local pieces = rig.visuals[jointName] or {}
+				table.insert(pieces, { part = part, rest = rest })
+				rig.visuals[jointName] = pieces
+			end
+		end
+	end
 	rig.dirty = false
 end
 
@@ -104,6 +118,15 @@ local function limbGoal(name, joint, shape, gait, reach, brace, strike, flinch, 
 	end
 	local legTuck = crawler and 0.12 or 0
 	return swing(joint.pivotY, gait * shape.legSwing * -side - legTuck + 0.09 * strike, side * legTuck * 0.52)
+end
+
+local function queuePieces(pieces, frame)
+	if pieces then
+		for _, piece in ipairs(pieces) do
+			table.insert(moveParts, piece.part)
+			table.insert(moveFrames, frame * piece.rest)
+		end
+	end
 end
 
 local function move(rig, anchor, name, started, finished, speed, now, delta)
@@ -147,13 +170,8 @@ local function move(rig, anchor, name, started, finished, speed, now, delta)
 			local frame = anchor * (if torsoBound then joint.offset * joint.rest else joint.rest * joint.offset)
 			table.insert(moveParts, joint.part)
 			table.insert(moveFrames, frame)
-			local pieces = details and details[partName]
-			if pieces then
-				for _, piece in ipairs(pieces) do
-					table.insert(moveParts, piece.part)
-					table.insert(moveFrames, frame * piece.rest)
-				end
-			end
+			queuePieces(rig.visuals[partName], frame)
+			queuePieces(details and details[partName], frame)
 		end
 	end
 end
@@ -200,10 +218,12 @@ RunService.Heartbeat:Connect(function(delta)
 		end
 		if distanceSquared > distanceLimitSquared then
 			if rig.visible then
-				for _, joint in pairs(rig.joints) do
+				for partName, joint in pairs(rig.joints) do
 					if joint.part.Parent then
+						local frame = anchor * joint.rest
 						table.insert(moveParts, joint.part)
-						table.insert(moveFrames, anchor * joint.rest)
+						table.insert(moveFrames, frame)
+						queuePieces(rig.visuals[partName], frame)
 					end
 					joint.offset = identity
 				end

@@ -4,7 +4,20 @@
     "$className": "DataModel",
     "ReplicatedStorage": {
       "HostileOrders": {
-        "$path": "src/shared"
+        "$path": "src/shared",
+        "RobloxWeaponTemplates": {
+          "$className": "Folder",
+          "$path": "assets/roblox-weapon-templates"
+        },
+        "RobloxOperatorPreview": {
+          "$path": "assets/roblox-model-templates/Soldier.rbxmx"
+        }
+      }
+    },
+    "ServerStorage": {
+      "HostileOrdersModelTemplates": {
+        "$className": "Folder",
+        "$path": "assets/roblox-model-templates"
       }
     },
     "ServerScriptService": {

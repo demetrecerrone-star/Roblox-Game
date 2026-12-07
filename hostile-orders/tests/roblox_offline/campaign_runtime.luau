@@ -247,6 +247,7 @@ local stored, saves = {}, 0
 local modules = {
 	CampaignCatalog = Catalog,
 	CampaignRules = Rules,
+	RobloxModelAssets = {clone = function() return nil end},
 	ProfileService = {
 		getCampaignProgress = function(player)
 			if player:GetAttribute("ProfileStatus") ~= "Ready" then

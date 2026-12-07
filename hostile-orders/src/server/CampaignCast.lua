@@ -1,5 +1,6 @@
 local TweenService = game:GetService("TweenService")
 local Operators = require(script.Parent.OperatorService)
+local Assets = require(script.Parent.RobloxModelAssets)
 
 local Cast = {}
 local rgb = Color3.fromRGB
@@ -20,11 +21,11 @@ local wardrobes = {
 	},
 	Witness = {
 		skin = rgb(115, 77, 63), hair = rgb(55, 35, 29), coat = rgb(179, 134, 79),
-		shirt = rgb(77, 111, 111), trousers = rgb(76, 71, 66), shoes = rgb(50, 44, 39),
+		shirt = rgb(77, 111, 111), trousers = rgb(76, 71, 66), shoes = rgb(50, 44, 39), body = "CivilianWoman",
 	},
 	Vale = {
 		skin = rgb(216, 165, 136), hair = rgb(131, 118, 113), coat = rgb(54, 49, 66),
-		shirt = rgb(165, 168, 175), trousers = rgb(45, 42, 51), shoes = rgb(31, 29, 34),
+		shirt = rgb(165, 168, 175), trousers = rgb(45, 42, 51), shoes = rgb(31, 29, 34), body = "CivilianWoman",
 	},
 	RelaySecurity = {
 		skin = rgb(155, 111, 90), hair = rgb(49, 41, 40), coat = rgb(63, 73, 79),
@@ -38,11 +39,11 @@ local wardrobes = {
 	},
 }
 
-local function part(parent, name, position, size, color, material, options)
+local function part(parent, name, frame, size, color, material, options)
 	local object = Instance.new("Part")
 	object.Name = name
 	object.Size = size
-	object.CFrame = CFrame.new(position)
+	object.CFrame = frame
 	object.Color = color
 	object.Material = material
 	object.Anchored = true
@@ -57,30 +58,34 @@ local function part(parent, name, position, size, color, material, options)
 	return object
 end
 
-local function tailoring(model, name, style)
+local function tailoring(model, name, style, native)
 	local torso = Vector3.new(0, 1.62, 0)
-	local face = Vector3.new(0, 2.48, 0)
+	local torsoPart, head = model:FindFirstChild("UpperTorso"), model:FindFirstChild("Head")
+	local torsoScale = torsoPart.Size / Vector3.new(1.38, 0.96, 0.7)
+	local headScale = head.Size / Vector3.new(0.78, 0.88, 0.73)
 	local clothing = Instance.new("Folder")
 	clothing.Name = "CampaignWardrobe"
 	clothing.Parent = model
 	local function trim(label, position, size, color, options)
-		part(clothing, label, position, size, color, fabric, options)
+		part(clothing, label, torsoPart.CFrame * CFrame.new((position - torso) * torsoScale), size * torsoScale, color, fabric, options)
 	end
 	local function feature(label, position, size, color, options)
-		local object = part(clothing, label, face + position, size, color, smooth, options)
+		local object = part(clothing, label, head.CFrame * CFrame.new(position * headScale), size * headScale, color, smooth, options)
 		object:SetAttribute("HeadFeature", true)
 	end
 
-	feature("Hair cap", Vector3.new(0, 0.31, 0.09), Vector3.new(0.77, 0.36, 0.72), style.hair, {round = true})
-	feature("Hair part", Vector3.new(0.16, 0.2, -0.16), Vector3.new(0.43, 0.23, 0.52), style.hair, {round = true, roll = 0.24})
-	for _, sign in {-1, 1} do
-		feature("Eye", Vector3.new(sign * 0.134, 0.03, -0.341), Vector3.new(0.075, 0.042, 0.032),
-			rgb(40, 37, 36), {round = true})
-		feature("Brow", Vector3.new(sign * 0.137, 0.093, -0.34), Vector3.new(0.099, 0.026, 0.029),
-			style.hair, {roll = sign * 0.12})
+	if not native then
+		feature("Hair cap", Vector3.new(0, 0.31, 0.09), Vector3.new(0.77, 0.36, 0.72), style.hair, {round = true})
+		feature("Hair part", Vector3.new(0.16, 0.2, -0.16), Vector3.new(0.43, 0.23, 0.52), style.hair, {round = true, roll = 0.24})
+		for _, sign in {-1, 1} do
+			feature("Eye", Vector3.new(sign * 0.134, 0.03, -0.341), Vector3.new(0.075, 0.042, 0.032),
+				rgb(40, 37, 36), {round = true})
+			feature("Brow", Vector3.new(sign * 0.137, 0.093, -0.34), Vector3.new(0.099, 0.026, 0.029),
+				style.hair, {roll = sign * 0.12})
+		end
+		feature("Mouth", Vector3.new(0, -0.139, -0.344), Vector3.new(0.14, 0.025, 0.026),
+			style.skin:Lerp(rgb(83, 48, 44), 0.36), {round = true})
 	end
-	feature("Mouth", Vector3.new(0, -0.139, -0.344), Vector3.new(0.14, 0.025, 0.026),
-		style.skin:Lerp(rgb(83, 48, 44), 0.36), {round = true})
 
 	if name == "Mercer" then
 		for _, sign in {-1, 1} do
@@ -107,6 +112,8 @@ local function tailoring(model, name, style)
 		end
 		trim("Silk tie", torso + Vector3.new(0, 0.17, -0.423), Vector3.new(0.105, 0.47, 0.054), rgb(153, 93, 104))
 		trim("Pocket square", torso + Vector3.new(-0.39, 0.13, -0.416), Vector3.new(0.215, 0.073, 0.04), rgb(224, 198, 190))
+	elseif style.guard and native then
+		trim(style.crest, torso + Vector3.new(-0.39, 0.12, -0.435), Vector3.new(0.22, 0.105, 0.046), style.trim)
 	elseif style.guard then
 		feature("Cap shell", Vector3.new(0, 0.335, 0.05), Vector3.new(0.86, 0.35, 0.78), style.coat, {round = true})
 		feature("Cap brim", Vector3.new(0, 0.275, -0.27), Vector3.new(0.68, 0.075, 0.43), style.shoes, {round = true})
@@ -135,7 +142,7 @@ local function makeWardrobeRig(name)
 	local style = wardrobes[name] or wardrobes.Witness
 	local model = Instance.new("Model")
 	local function limb(label, x, y, z, width, height, depth, color, isHead)
-		return part(model, label, Vector3.new(x, y, z), Vector3.new(width, height, depth), color,
+		return part(model, label, CFrame.new(x, y, z), Vector3.new(width, height, depth), color,
 			if isHead then smooth else fabric, if isHead then {round = true} else nil)
 	end
 
@@ -164,21 +171,78 @@ local function poseGroup(partName)
 	return nil
 end
 
+local function tint(part, color)
+	part.Color = if part:IsA("MeshPart") and part.TextureID ~= "" then Color3.new(1, 1, 1):Lerp(color, 0.4) else color
+end
+
+local function dressOperator(model, identity)
+	local hasHeadwear = false
+	for _, detail in model:GetDescendants() do
+		if detail:GetAttribute("RobloxBodyPart") == "Head" then
+			hasHeadwear = true
+			break
+		end
+	end
+	Operators.Apply(nil, model, identity.FactionId, identity.Id)
+	local colors = model:FindFirstChildOfClass("BodyColors")
+	local skin, shirt, trousers = colors.HeadColor3, colors.TorsoColor3, colors.LeftLegColor3
+	colors:Destroy()
+	for _, limb in model:GetChildren() do
+		if limb:IsA("BasePart") then
+			local color = if limb.Name == "Head" then skin
+				elseif limb.Name:find("Hand") or limb.Name:find("Foot") then limb.Color
+				elseif limb.Name:find("Leg") then trousers else shirt
+			tint(limb, color)
+		end
+	end
+	if hasHeadwear then
+		for _, detail in model:FindFirstChild("HostileOrdersUniform"):GetChildren() do
+			if detail.Name == "Hair Crown" or detail.Name == "Tied Hair" then
+				detail:Destroy()
+			end
+		end
+	end
+end
+
 local function outfit(name)
 	local identity = operatorsByName[name]
-	local dressed = identity and Operators.BuildPreview(identity.FactionId, identity.Id)
-	return dressed or makeWardrobeRig(name)
+	local style = wardrobes[name] or wardrobes.Witness
+	local asset = if identity or style.guard then "Soldier" else style.body or "Civilian"
+	local model = Assets.clone(asset)
+	if not model then
+		return if identity then Operators.BuildPreview(identity.FactionId, identity.Id) else makeWardrobeRig(name)
+	end
+	if identity then
+		dressOperator(model, identity)
+	else
+		for _, limb in model:GetChildren() do
+			if limb:IsA("BasePart") then
+				local color = if limb.Name == "Head" or limb.Name:find("Hand") then style.skin
+					elseif limb.Name:find("Foot") then style.shoes
+					elseif limb.Name:find("Leg") or limb.Name == "LowerTorso" then style.trousers else style.coat
+				tint(limb, color)
+			end
+		end
+		tailoring(model, name, style, true)
+	end
+	return model
+end
+
+local function floorOf(foot)
+	local frame, half = foot.CFrame, foot.Size * 0.5
+	return frame.Position.Y - math.abs(frame.RightVector.Y) * half.X - math.abs(frame.UpVector.Y) * half.Y
+		- math.abs(frame.LookVector.Y) * half.Z
 end
 
 local function fit(model, stage, headHeight, groups)
 	local head = model:FindFirstChild("Head")
-	local foot = model:FindFirstChild("LeftFoot")
-	local sourceFloor = foot.CFrame.Position.Y - foot.Size.Y / 2
-	local scale = headHeight / (head.CFrame.Position.Y - sourceFloor)
-	local neutral = CFrame.new(0, sourceFloor, 0)
+	local sourceFloor = math.min(floorOf(model:FindFirstChild("LeftFoot")), floorOf(model:FindFirstChild("RightFoot")))
+	local headPosition = head.CFrame.Position
+	local scale = headHeight / (headPosition.Y - sourceFloor)
+	local neutral = CFrame.new(headPosition.X, sourceFloor, headPosition.Z)
 	for _, limb in model:GetDescendants() do
 		if limb:IsA("BasePart") then
-			local group = if limb:GetAttribute("HeadFeature") then "Head" else poseGroup(limb.Name)
+			local group = if limb:GetAttribute("HeadFeature") then "Head" else poseGroup(limb:GetAttribute("RobloxBodyPart") or limb.Name)
 			local weld = limb:FindFirstChildOfClass("WeldConstraint")
 			if weld then
 				group = if weld.Part0 then poseGroup(weld.Part0.Name) else group
@@ -191,6 +255,13 @@ local function fit(model, stage, headHeight, groups)
 			limb.CanTouch = false
 			limb.CanQuery = false
 			limb.Size *= scale
+			local mesh = limb:FindFirstChildOfClass("SpecialMesh")
+			if mesh then
+				if mesh.MeshType == Enum.MeshType.FileMesh then
+					mesh.Scale *= scale
+				end
+				mesh.Offset *= scale
+			end
 			limb.CFrame = stage * CFrame.new(localPose.Position * scale) * localPose.Rotation
 			if groups and group then
 				table.insert(groups[group], {part = limb, rest = limb.CFrame})
@@ -200,10 +271,15 @@ local function fit(model, stage, headHeight, groups)
 	return head
 end
 
+local function lookAtFloor(position, target)
+	local flat = Vector3.new(target.X, position.Y, target.Z)
+	return if (flat - position).Magnitude > 0.001 then CFrame.lookAt(position, flat) else CFrame.new(position)
+end
+
 function Cast.create(name, position, lookAt)
 	local model = outfit(name)
 	model.Name = name
-	local stage = CFrame.lookAt(position, lookAt)
+	local stage = lookAtFloor(position, lookAt)
 	local groups = {Head = {}, Arm = {}}
 	local head = fit(model, stage, cameraHeadHeight, groups)
 	local forearm = model:FindFirstChild("RightLowerArm")
@@ -222,7 +298,7 @@ function Cast.attachGameplay(actor, appearance, floor)
 	local head = actor:FindFirstChild("Head")
 	local model = outfit(appearance)
 	model.Name = "GameplayAppearance"
-	local stage = CFrame.lookAt(floor, floor + root.CFrame.LookVector)
+	local stage = lookAtFloor(floor, floor + root.CFrame.LookVector)
 	fit(model, stage, head.CFrame.Position.Y - floor.Y)
 	model.Parent = actor
 	return model

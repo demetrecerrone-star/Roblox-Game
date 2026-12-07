@@ -81,7 +81,11 @@ function Appearance.open(model, joints, kind)
 	local scale = torso.part.Size.X / 2.05
 	local skin, coat = head.part.Color, torso.part.Color
 	local bruised = skin:Lerp(silt, 0.42)
+	local nativeFace = model:FindFirstChild("RobloxAvatar") ~= nil
 	local function add(limb, name, size, offset, color, material, shape, roll, yaw)
+		if nativeFace and name == "Sunken Cheek" then
+			return
+		end
 		local rest = CFrame.new(offset * scale) * CFrame.Angles(0, yaw or 0, roll or 0)
 		local part = Instance.new("Part")
 		part.Name = name
@@ -98,6 +102,12 @@ function Appearance.open(model, joints, kind)
 		part.Parent = folder
 		byJoint[limb] = byJoint[limb] or {}
 		table.insert(byJoint[limb], { part = part, rest = rest })
+	end
+
+	if nativeFace then
+		outfits[kind](add, coat)
+		folder.Parent = model
+		return { folder = folder, byJoint = byJoint }
 	end
 
 	local shrieker = kind == "shrieker"

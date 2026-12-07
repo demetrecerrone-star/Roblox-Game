@@ -654,7 +654,7 @@ function Loadouts.open(page, context)
 			name.Text = record.Name .. (selected[record.FactionId] == record.Id and "   •   Selected" or "")
 			use.Text = selected[record.FactionId] == record.Id and "SELECTED" or "USE " .. string.upper(record.Name)
 			view.show(record.Id, function()
-				return operators.BuildPreview(record.FactionId, record.Id)
+				return operators.BuildPreview(record.FactionId, record.Id, context.shared:FindFirstChild("RobloxOperatorPreview"))
 			end)
 		end
 		local positions = { ["faction.rookwell"] = 0, ["faction.harrow"] = 247 }

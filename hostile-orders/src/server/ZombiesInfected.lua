@@ -1,5 +1,6 @@
 local PathfindingService = game:GetService("PathfindingService")
 local Workspace = game:GetService("Workspace")
+local RobloxModelAssets = require(script.Parent.RobloxModelAssets)
 
 local Infected = {}
 
@@ -64,6 +65,76 @@ local function soften(part, scale)
 	mesh.Parent = part
 end
 
+local presentationJoints = {
+	Head = "Head", UpperTorso = "Torso", LowerTorso = "Torso",
+	LeftUpperArm = "Left Arm", LeftLowerArm = "Left Arm", LeftHand = "Left Arm",
+	RightUpperArm = "Right Arm", RightLowerArm = "Right Arm", RightHand = "Right Arm",
+	LeftUpperLeg = "Left Leg", LeftLowerLeg = "Left Leg", LeftFoot = "Left Leg",
+	RightUpperLeg = "Right Leg", RightLowerLeg = "Right Leg", RightFoot = "Right Leg",
+}
+
+local function attachAvatar(model, enemyType, floorY)
+	local zombie = RobloxModelAssets.clone("Zombie")
+	if not zombie then
+		return
+	end
+	local armored = enemyType == "bulwark" or enemyType == "containment_brute"
+	local armor = armored and RobloxModelAssets.clone(if enemyType == "bulwark" then "Soldier" else "SoldierAlt")
+	local body = armor or zombie
+	local head = body:FindFirstChild("Head")
+	local foot = body:FindFirstChild("LeftFoot")
+	local headAnchor = model:FindFirstChild("Head")
+	local zombieHead = zombie:FindFirstChild("Head")
+	if not (head and foot and zombieHead) then
+		if armor then
+			armor:Destroy()
+		end
+		zombie:Destroy()
+		return
+	end
+	if armor then
+		zombieHead = zombieHead:Clone()
+		zombieHead.Size = head.Size
+		zombieHead.CFrame = head.CFrame
+		zombieHead.Parent = armor
+		head:Destroy()
+		head = zombieHead
+		zombie:Destroy()
+	end
+	local headOrigin = head.CFrame.Position
+	local ground = foot.CFrame.Position.Y - foot.Size.Y * 0.5
+	local height = headOrigin.Y - ground
+	if height <= 0 then
+		body:Destroy()
+		return
+	end
+	local fit = (headAnchor.CFrame.Position.Y - floorY) / height
+	local proportions = Vector3.new(fit * 1.28, fit, fit)
+	for _, part in ipairs(body:GetDescendants()) do
+		if part:IsA("BasePart") then
+			local jointName = presentationJoints[part:GetAttribute("RobloxBodyPart") or part.Name]
+			local joint = jointName and model:FindFirstChild(jointName)
+			if joint then
+				local offset = (part.CFrame.Position - headOrigin) * proportions
+				part.Size *= proportions
+				part.CFrame = CFrame.new(headAnchor.CFrame.Position + offset) * part.CFrame.Rotation
+				part.Color = part.Color:Lerp(joint.Color, 0.34)
+				part.CastShadow = false
+				part:SetAttribute("InfectedVisualJoint", jointName)
+				part:SetAttribute("InfectedVisualRest", joint.CFrame:ToObjectSpace(part.CFrame))
+			end
+		end
+	end
+	for _, proxy in ipairs(model:GetChildren()) do
+		if proxy:IsA("BasePart") then
+			proxy.Transparency = 1
+			proxy.CastShadow = false
+		end
+	end
+	body.Name = "RobloxAvatar"
+	body.Parent = model
+end
+
 function Infected.spawn(parent, position, enemy, stats)
 	local model = Instance.new("Model")
 	model.Name = enemy.name
@@ -97,6 +168,7 @@ function Infected.spawn(parent, position, enemy, stats)
 			look.plate, skinMaterial)
 		soften(plate, Vector3.new(1.06, 1.13, 1.19))
 	end
+	attachAvatar(model, enemy.id, position.Y - height)
 	local highlight = Instance.new("Highlight")
 	highlight.FillColor = Color3.fromRGB(217, 143, 66)
 	highlight.OutlineColor = highlight.FillColor

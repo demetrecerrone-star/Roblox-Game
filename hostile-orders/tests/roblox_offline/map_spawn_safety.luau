@@ -36,6 +36,8 @@ local loadModule = fixture.serverModuleLoader(workspace, {
 	typeof = function(value)
 		return if type(value) == "table" and value.MockPlayer then "Instance" else typeof(value)
 	end,
+}, {
+	RobloxModelAssets = { clone = function() return nil end },
 })
 local maps = loadModule("MapService")
 local localPlayer = participant("Rookwell", Vector3.new(0, 3.15, 650))

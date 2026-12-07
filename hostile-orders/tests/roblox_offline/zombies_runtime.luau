@@ -97,6 +97,7 @@ local services = {
 }
 local dependencies = {
 	Arsenal = Arsenal, ZombiesCatalog = Catalog, ZombiesRules = Rules, ZombiesSession = Session,
+	RobloxModelAssets = { clone = function() return nil end },
 	CombatService = {
 		GetEquippedSlot = function() return 1 end,
 		RefreshLoadout = function() return true end,
@@ -125,7 +126,7 @@ rawLoader = fixture.serverModuleLoader(workspace, {
 	script = { Parent = {
 		WaitForChild = function(_, name) return name end,
 		ProfileService = "ProfileService", CombatService = "CombatService", ZombiesService = "ZombiesService",
-		ZombiesLoreCatalog = "ZombiesLoreCatalog",
+		ZombiesLoreCatalog = "ZombiesLoreCatalog", RobloxModelAssets = "RobloxModelAssets",
 	} },
 	os = { clock = function() return workspace.Now end, time = os.time },
 	require = function(name) return dependencies[name] or rawLoader(name) end,

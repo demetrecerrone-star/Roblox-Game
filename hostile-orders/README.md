@@ -5,7 +5,7 @@ Original Roblox FPS for private testing in Experience 4. The game sources and wo
 ## Current build
 
 - Standard and Hardcore 5v5 Team Deathmatch, local parties and queues, streamed arena readiness, map voting, and five multiplayer maps with distinct landmarks. The results screen shows the earned XP breakdown, rank and weapon progression, unlocks, challenge progress and reward save status. The solo firing range has adjustable stationary or moving targets, Standard and Hardcore target health, unlimited reserve ammo, and live damage, accuracy and time-to-down readouts. Turn around from the firing line to reach the movement course for vault, mantle, wall-run and slide practice. Test eligible loadout drafts from Gunsmith without saving the class.
-- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, and equippable Blackout and other earned weapon finishes. Gunsmith compares attachment previews against your current draft, including the magazine capacity and reload time. Apply an attachment to the draft and save the class when ready. Gunsmith and operator selection have generated 3D previews. First-person presentation includes weapon inspection, holster and draw transitions, and distinct empty reloads. Three daily and five weekly challenges rotate on UTC boundaries.
+- 45 fictional weapons, attachment eligibility and loadout editing, ten operators, equipment and perks, rank and Prestige, and equippable Blackout and other earned weapon finishes. Gunsmith compares attachment previews against your current draft, including the magazine capacity and reload time. Apply an attachment to the draft and save the class when ready. Gunsmith has 3D weapon previews, and operator selection uses Roblox’s soldier rig with Hostile Orders faction markings. First-person presentation includes weapon inspection, holster and draw transitions, and distinct empty reloads. Three daily and five weekly challenges rotate on UTC boundaries.
 - In multiplayer, **Change Class** opens a quick picker from the match menu or redeployment screen. It shows your equipped class and your selection for the next spawn. On Xbox use D-pad Left during redeployment. On keyboard use **K**.
 - In Standard Team Deathmatch, the minimap shows arena landmarks, your direction and teammate elevations. The HUD names your current area and shows whether your lethal and tactical equipment are available. Xbox shows the corresponding bumper for each item.
 - Both Team Deathmatch playlists show a white chevron over nearby, visible teammates. Cover, spectator views, and the flash effect hide these markers.
@@ -22,6 +22,14 @@ Original audio source clips live in `assets/audio/`. Run `python3 tools/synthesi
 Inspect your equipped weapon with D-pad Down on Xbox, the configurable **INSPECT** button on Android, or **I** on keyboard. Inspection is a local animation and cancels when you aim, fire, reload, swap, sprint, or use equipment.
 
 On Android, the lobby gives Standard, Hardcore, Zombies, and Campaign their own buttons. Settings has full-size tabs for Display, Look, Touch Controls, and Audio. In a match, hold **FIRE** to keep shooting. Drag the firing thumb to aim, or aim with a second finger. Open **Settings → Touch Controls → Drag to Edit HUD** to move the action buttons at gameplay size and apply the layout to your profile.
+
+## Model sources
+
+Campaign guards and operator previews use Roblox's Rthro soldier meshes. Zombies use the Drooling Zombie kit body, and armored infected use soldier gear with the zombie face. Civilian NPCs use Roblox's Man and Woman avatar outfits when the avatar service loads them. The models use Hostile Orders movement, dialogue, and combat. [Roblox NPC kit](https://create.roblox.com/docs/resources/npc-kit) · [Roblox avatar packages](https://en.help.roblox.com/hc/en-us/articles/203313700-How-do-I-make-my-Avatar-a-girl-or-boy)
+
+The City Props Pack supplies street lamps, dumpsters, and rooftop HVAC units across the multiplayer maps. These pieces are visual scenery and leave the established collision and spawn layout intact. [Roblox City Props Pack](https://create.roblox.com/store/asset/6370681139/City-Props-Pack)
+
+The Sidewinder P9 and Pump shotgun can use Roblox Weapons Kit meshes for their receivers and moving components. They retain the original Hostile Orders grip, aim, attachments, and reload mounts. The original visuals remain available if mesh or texture content cannot load. [Roblox Weapons Kit](https://create.roblox.com/docs/resources/weapons-kit)
 
 ## Build and verify
 

@@ -17,7 +17,15 @@ local function instance(class)
 	local item = fixture.newInstance(class)
 	function item:IsA(name)
 		return self.ClassName == name or (name == 'BasePart'
-			and (class == 'Part' or class == 'WedgePart' or class == 'CornerWedgePart'))
+			and (class == 'Part' or class == 'WedgePart' or class == 'CornerWedgePart' or class == 'MeshPart'))
+	end
+	function item:Clone()
+		local copy = instance(class)
+		for _, key in {'Name', 'CFrame', 'Size', 'Color', 'CanQuery', 'CanTouch', 'CanCollide', 'Anchored', 'CastShadow'} do
+			copy[key] = self[key]
+		end
+		copy.Attributes = table.clone(self.Attributes)
+		return copy
 	end
 	function item:GetAttribute(name) return self.Attributes[name] end
 	function item:GetChildren() return self.Children end
@@ -62,8 +70,34 @@ function world:Raycast(origin, direction, params)
 end
 local mobs = instance('Folder')
 mobs.Parent = world
+local templatesEnabled = false
+local function instantiateTemplate(source)
+	local copy = instance(source.ClassName)
+	copy.Name = source.Name
+	copy.Attributes = source:GetAttributes()
+	if source:IsA('BasePart') then
+		for _, key in {'CFrame', 'Size', 'Color', 'CanQuery', 'CanTouch', 'CanCollide', 'Anchored', 'CastShadow'} do
+			copy[key] = source[key]
+		end
+	end
+	for _, child in source:GetChildren() do
+		instantiateTemplate(child).Parent = copy
+	end
+	return copy
+end
+local modelAssets = {
+	clone = function(name)
+		if templatesEnabled then
+			local path = 'assets/roblox-model-templates/' .. name .. '.rbxmx'
+			return instantiateTemplate(roblox.deserializeModel(fs.readFile(path))[1])
+		end
+		return nil
+	end,
+}
 local scriptLoader = fixture.serverModuleLoader(world, {
 	Instance = { new = instance },
+	script = { Parent = { RobloxModelAssets = modelAssets } },
+	require = function(dependency) return dependency end,
 	task = { spawn = function(callback) callback() end },
 })
 local Infected = scriptLoader('ZombiesInfected')
@@ -323,4 +357,39 @@ drifter.model.Parent = nil
 assert(#deferred == 1 and not streamedCostume.Destroyed)
 deferred[1]()
 assert(streamedCostume.Destroyed and not cameraDistance(70), 'Streamed-out rigs must release their local costumes')
+
+templatesEnabled = true
+local realDrifter = Infected.spawn(mobs, Vector3.new(4, 0, 1), Catalog.EnemyById.drifter, { health = 100 }).model
+local realBulwark = Infected.spawn(mobs, Vector3.new(1, 0, 4), Catalog.EnemyById.bulwark, { health = 100 }).model
+for _, model in {realDrifter, realBulwark} do
+	local avatar = assert(model:FindFirstChild('RobloxAvatar'))
+	local hitbox = assert(model:FindFirstChild('Head'))
+	local head = assert(avatar:FindFirstChild('Head'))
+	local expectedAsset = if model == realDrifter then 3924238625 else 3924234975
+	assert(avatar:GetAttribute('RobloxAssetId') == expectedAsset)
+	assert(head:IsA('MeshPart') and hitbox.Transparency == 1 and hitbox.CanQuery)
+	assert((head.CFrame.Position - hitbox.CFrame.Position).Magnitude < 0.001)
+	local bodyParts = 0
+	for _, part in avatar:GetDescendants() do
+		if part:IsA('BasePart') then
+			assert(part.Anchored and not part.CanQuery and not part.CanTouch and not part.CanCollide)
+			assert(model:FindFirstChild(part:GetAttribute('InfectedVisualJoint')))
+			bodyParts += 1
+		end
+	end
+	assert(bodyParts == (if model == realDrifter then 15 else 17))
+	world.DescendantAdded:Fire(model)
+end
+world.CurrentCamera.CFrame = CFrame.identity
+for _ = 1, 3 do
+	world.Now += 0.05
+	heartbeat:Fire(0.05)
+end
+local visualHead = realDrifter:FindFirstChild('RobloxAvatar'):FindFirstChild('Head')
+local headHitbox = realDrifter:FindFirstChild('Head')
+local relative = headHitbox.CFrame:ToObjectSpace(visualHead.CFrame)
+assert((relative.Position - visualHead:GetAttribute('InfectedVisualRest').Position).Magnitude < 0.003)
+local appearance = assert(realDrifter:FindFirstChild('InfectedAppearance'))
+assert(appearance:FindFirstChild('Torn Work Shirt') and not appearance:FindFirstChild('Weathered Jaw'),
+	'Official meshes should have class-specific dress details without a second procedural face')
 print('Infected motion passed: eight costumes, visual-only geometry, pose attachment, hit regions, attack timing, distance and cadence budgets')

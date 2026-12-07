@@ -1,3 +1,5 @@
+local RobloxModelAssets = require(script.Parent.RobloxModelAssets)
+
 local MapBuilder = {}
 MapBuilder.__index = MapBuilder
 
@@ -51,6 +53,23 @@ function MapBuilder:Detail(name, size, position, role, options)
 	local part = self:Part(name, size, position, role, visual)
 	part:SetAttribute("MapDetail", true)
 	return part
+end
+
+function MapBuilder:Prop(key, frame, scale)
+	local model = RobloxModelAssets.clone(key)
+	if not model then
+		return nil
+	end
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			local rest = part.CFrame
+			part.Size *= scale
+			part.CFrame = frame * CFrame.new(rest.Position * scale) * (rest - rest.Position)
+			part:SetAttribute("MapDetail", true)
+		end
+	end
+	model.Parent = self.Parent
+	return model
 end
 
 function MapBuilder:Pipe(name, from, to, diameter, role)

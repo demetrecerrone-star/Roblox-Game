@@ -25,8 +25,9 @@ local masteryFinishes = {
 	aftermath = { body = Color3.fromRGB(81, 75, 85), trim = Color3.fromRGB(156, 129, 119), matte = true },
 	last_stand = { body = Color3.fromRGB(48, 60, 73), trim = Color3.fromRGB(167, 142, 103) },
 }
-local bodyPanels = { Body = true, TubeShroud = true, Rear = true, Blade = true, AxeHead = true }
-local trimPanels = { Panel = true, MakerStripe = true, ForwardGrip = true, BladeInlay = true, CuttingEdge = true }
+local bodyPanels = { Body = true, TubeShroud = true, Rear = true, Blade = true, AxeHead = true, RobloxReceiver = true }
+local trimPanels = { Panel = true, MakerStripe = true, ForwardGrip = true, BladeInlay = true, CuttingEdge = true,
+	RobloxSlide = true, RobloxPump = true }
 
 local function paintMastery(model, camouflageId)
 	if type(camouflageId) ~= "string" or camouflageId == "" then
@@ -45,6 +46,9 @@ local function paintMastery(model, camouflageId)
 			part.Material = if finish.matte then Enum.Material.SmoothPlastic else Enum.Material.Metal
 		elseif trimPanels[part.Name] then
 			part.Color = finish.trim
+		end
+		if part:IsA("MeshPart") and (bodyPanels[part.Name] or trimPanels[part.Name]) then
+			part.TextureID = ""
 		end
 	end
 end
@@ -120,16 +124,7 @@ local profiles = {
 	},
 }
 
-local function addPart(model, name, size, frame, color, form)
-	local part = Instance.new(form == "Wedge" and "WedgePart" or "Part")
-	part.Name = name
-	part.Size = size
-	part.CFrame = frame
-	part.Color = color
-	part.Material = color == rubber and Enum.Material.SmoothPlastic or Enum.Material.Metal
-	if form == "Cylinder" then
-		part.Shape = Enum.PartType.Cylinder
-	end
+local function mountPart(model, part)
 	part.CanCollide = false
 	part.CanTouch = false
 	part.CanQuery = false
@@ -143,6 +138,109 @@ local function addPart(model, name, size, frame, color, form)
 		weld.Parent = part
 	end
 	return part
+end
+
+local function addPart(model, name, size, frame, color, form)
+	local part = Instance.new(form == "Wedge" and "WedgePart" or "Part")
+	part.Name = name
+	part.Size = size
+	part.CFrame = frame
+	part.Color = color
+	part.Material = color == rubber and Enum.Material.SmoothPlastic or Enum.Material.Metal
+	if form == "Cylinder" then
+		part.Shape = Enum.PartType.Cylinder
+	end
+	return mountPart(model, part)
+end
+
+-- Roblox Weapons Kit visuals, fitted to the existing Hostile Orders mounts.
+-- https://create.roblox.com/docs/resources/weapons-kit
+local importedLooks = {
+	["weapon.pistol.01"] = {
+		asset = "118912302094201",
+		pieces = { "RobloxReceiver", "RobloxSlide", "ReloadPart" },
+		replaced = { "Front", "Grip", "Panel", "ReloadPart" },
+	},
+	["weapon.shotgun.01"] = {
+		asset = "104068096273092",
+		pieces = { "RobloxReceiver", "RobloxPump" },
+		replaced = { "Front", "Grip", "Panel", "Rear", "ForwardGrip" },
+	},
+}
+
+local preloadStatus = {}
+
+local function weaponTemplates()
+	return script and script.Parent and script.Parent:FindFirstChild("RobloxWeaponTemplates")
+end
+
+local function preloadVisuals(template, pieces)
+	if preloadStatus[template] == nil then
+		preloadStatus[template] = false
+		task.spawn(function()
+			local loaded = false
+			local failed = false
+			local ok = pcall(function()
+				game:GetService("ContentProvider"):PreloadAsync(pieces, function(_, status)
+					loaded = true
+					failed = failed or status ~= Enum.AssetFetchStatus.Success
+				end)
+			end)
+			preloadStatus[template] = ok and loaded and not failed
+		end)
+	end
+	return preloadStatus[template]
+end
+
+local templates = weaponTemplates()
+if templates then
+	for weaponId in importedLooks do
+		local template = templates:FindFirstChild(weaponId)
+		if template and template:IsA("Model") then
+			preloadVisuals(template, template:GetChildren())
+		end
+	end
+end
+
+local function applyImportedLook(model, weaponId, design)
+	local look = importedLooks[weaponId]
+	if not look then
+		return
+	end
+	local available = weaponTemplates()
+	local template = available and available:FindFirstChild(weaponId)
+	if not template or not template:IsA("Model") then
+		return
+	end
+	local railTop = design.depth * 0.5 + 0.0445
+	local pieces = {}
+	for _, name in look.pieces do
+		local part = template:FindFirstChild(name)
+		if not part or not part:IsA("MeshPart") or part.MeshId == "" or #part:GetChildren() > 0 then
+			return
+		end
+		local halfHeight = part.Size.Y * 0.5
+		if part.CFrame.UpVector.Y < 0.999 or part.CFrame.Position.Y + halfHeight > railTop then
+			return
+		end
+		table.insert(pieces, part)
+	end
+	if not preloadVisuals(template, pieces) then
+		return
+	end
+	for _, name in look.replaced do
+		local part = model:FindFirstChild(name)
+		if part then
+			part:Destroy()
+		end
+	end
+	model.PrimaryPart.Transparency = 1
+	for _, piece in pieces do
+		local part = piece:Clone()
+		part.Anchored = false
+		mountPart(model, part)
+	end
+	model:SetAttribute("VisualAssetId", look.asset)
 end
 
 local function box(model, name, size, position, color, form)
@@ -411,6 +509,7 @@ function WeaponPresentation.Build(category, weaponId, attachmentIds, camouflageI
 		box(model, "ReloadPart", Vector3.new(width * 0.73, depth * (category == "lmg" and 0.71 or 0.52), length * 0.23),
 			Vector3.new(0, -depth * 0.58, feedOffset), rubber)
 	end
+	applyImportedLook(model, weaponId, design)
 	local addons, opticIndex = selectedAddons(attachmentIds)
 	buildSight(model, category, design, opticIndex)
 	for _, addon in addons do

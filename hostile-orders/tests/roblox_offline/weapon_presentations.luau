@@ -5,8 +5,40 @@ local luau = require('@lune/luau')
 local roblox = require('@lune/roblox')
 local root = 'src/shared/'
 local arsenal = luau.load(fs.readFile(root .. 'Arsenal.lua'))()
+local shared = roblox.Instance.new('Folder')
+local templates = roblox.Instance.new('Folder')
+templates.Name = 'RobloxWeaponTemplates'
+templates.Parent = shared
+local imported = {
+	['weapon.pistol.01'] = { category = 'pistol', asset = '118912302094201', mesh = 'rbxassetid://2492922600' },
+	['weapon.shotgun.01'] = { category = 'shotgun', asset = '104068096273092', mesh = 'rbxassetid://2492972199' },
+}
+for id in pairs(imported) do
+	local elements = roblox.deserializeModel(fs.readFile('assets/roblox-weapon-templates/' .. id .. '.rbxmx'))
+	local model = elements[1]
+	assert(#elements == 1 and model:IsA('Model') and model.Name == id)
+	for _, piece in model:GetDescendants() do
+		assert(piece:IsA('MeshPart') and piece.MeshId ~= '' and #piece:GetChildren() == 0)
+	end
+	model.Parent = templates
+end
+local rejectedMesh
+local contentProvider = {}
+function contentProvider:PreloadAsync(pieces, complete)
+	for _, piece in pieces do
+		assert(piece:IsA('MeshPart'))
+		complete(piece.MeshId, if piece.MeshId == rejectedMesh then roblox.Enum.AssetFetchStatus.Failure
+			else roblox.Enum.AssetFetchStatus.Success)
+	end
+end
 local compile = luau.load(fs.readFile(root .. 'WeaponPresentation.lua'))
-setfenv(compile, setmetatable({}, { __index = function(_, key) return roblox[key] or getfenv()[key] end }))
+setfenv(compile, setmetatable({
+	script = { Parent = shared },
+	game = { GetService = function(_, name) assert(name == 'ContentProvider') return contentProvider end },
+	task = { spawn = function(preload) preload() end },
+}, {
+	__index = function(_, key) return roblox[key] or getfenv()[key] end,
+}))
 local builder = compile()
 local axes = { 'X', 'Y', 'Z' }
 
@@ -113,6 +145,45 @@ for _, weapon in arsenal.Weapons do
 	end
 end
 assert(#arsenal.Weapons == 45)
+
+for id, source in imported do
+	local model = builder.Build(source.category, id)
+	assert(model:GetAttribute('VisualAssetId') == source.asset and model.PrimaryPart.Transparency == 1)
+	local receiver = model:FindFirstChild('RobloxReceiver')
+	assert(receiver and receiver:IsA('MeshPart') and receiver.MeshId == source.mesh and receiver.TextureID ~= '')
+	assert(receiver:FindFirstChildOfClass('WeldConstraint').Part0 == model.PrimaryPart)
+	local reload = model:FindFirstChild('ReloadPart')
+	assert(reload and reload:FindFirstChildOfClass('WeldConstraint').Part0 == model.PrimaryPart)
+	if source.category == 'pistol' then
+		assert(reload:IsA('MeshPart') and reload.MeshId == 'rbxassetid://2492925447')
+	else
+		assert(model:FindFirstChild('RobloxPump'):IsA('MeshPart'))
+	end
+	local gun = builder.Build(source.category, id, nil, 'camouflage.blackout')
+	assert(gun:FindFirstChild('RobloxReceiver').TextureID == '' and gun:GetAttribute('CamouflageFinish') == 'camouflage.blackout')
+	gun:Destroy()
+	templates.Name = 'UnavailableWeaponTemplates'
+	local fallback = builder.Build(source.category, id)
+	assert(fallback.PrimaryPart.Transparency == 0 and fallback:GetAttribute('VisualAssetId') == nil)
+	for _, marker in { 'GripRight', 'GripLeft', 'Muzzle', 'AimReference' } do
+		assert(model.PrimaryPart:FindFirstChild(marker).Position == fallback.PrimaryPart:FindFirstChild(marker).Position)
+	end
+	assertClearSight(fallback, source.category)
+	fallback:Destroy()
+	model:Destroy()
+	templates.Name = 'RobloxWeaponTemplates'
+	local original = templates:FindFirstChild(id)
+	local inaccessible = original:Clone()
+	original.Parent = nil
+	inaccessible.Parent = templates
+	rejectedMesh = source.mesh
+	local rejected = builder.Build(source.category, id)
+	assert(rejected.PrimaryPart.Transparency == 0 and rejected:GetAttribute('VisualAssetId') == nil)
+	assertClearSight(rejected, source.category)
+	rejected:Destroy()
+	inaccessible:Destroy()
+	original.Parent = templates
+end
 
 local ar = 'weapon.ar.01'
 local baseline = builder.Build('ar', ar)

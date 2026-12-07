@@ -180,7 +180,7 @@ local function dressBody(folder, character, torso, record, palette)
 	end
 end
 
-function OperatorAppearance.Apply(_player, character, factionShortName, operatorId)
+function OperatorAppearance.Apply(_player, character, factionShortName, operatorId, keepRigHeadwear)
 	if type(factionShortName) ~= "string" then
 		return nil
 	end
@@ -222,7 +222,9 @@ function OperatorAppearance.Apply(_player, character, factionShortName, operator
 	local folder = Instance.new("Folder")
 	folder.Name = "HostileOrdersUniform"
 	folder.Parent = character
-	dressHead(folder, head, record, palette)
+	if not keepRigHeadwear then
+		dressHead(folder, head, record, palette)
+	end
 	dressBody(folder, character, torso, record, palette)
 	character:SetAttribute("OperatorId", selectedId)
 	character:SetAttribute("UniformSleeve", record.Sleeve)
@@ -230,10 +232,8 @@ function OperatorAppearance.Apply(_player, character, factionShortName, operator
 	return selectedId
 end
 
--- The menu uses the same uniforms and palette on a neutral, non-physical display rig.
-function OperatorAppearance.BuildPreview(factionId, operatorId)
+local function createPreviewBody()
 	local model = Instance.new("Model")
-	model.Name = "OperatorPreview"
 	local sizes = {
 		{ "Head", Vector3.new(0.78, 0.88, 0.73), Vector3.new(0, 2.48, 0), Enum.PartType.Ball },
 		{ "UpperTorso", Vector3.new(1.45, 0.94, 0.72), Vector3.new(0, 1.62, 0) },
@@ -262,8 +262,14 @@ function OperatorAppearance.BuildPreview(factionId, operatorId)
 		limb.Parent = model
 	end
 	model.PrimaryPart = model:FindFirstChild("UpperTorso")
+	return model
+end
 
-	local selected = OperatorAppearance.Apply(nil, model, factionId, operatorId)
+-- Match and menu uniforms share the same faction colors.
+function OperatorAppearance.BuildPreview(factionId, operatorId, template)
+	local model = if template then template:Clone() else createPreviewBody()
+	model.Name = "OperatorPreview"
+	local selected = OperatorAppearance.Apply(nil, model, factionId, operatorId, template ~= nil)
 	if not selected then
 		model:Destroy()
 		return nil
@@ -272,33 +278,30 @@ function OperatorAppearance.BuildPreview(factionId, operatorId)
 	local record = records[selected]
 	for _, limb in ipairs(model:GetChildren()) do
 		if limb:IsA("BasePart") then
-			if limb.Name == "Head" then
-				limb.Color = record.Skin
-			elseif string.find(limb.Name, "Leg") then
-				limb.Color = palette.Trousers
-			elseif string.find(limb.Name, "Hand") then
-				limb.Color = palette.Gloves
-			elseif string.find(limb.Name, "Foot") then
-				limb.Color = palette.Trim
-			else
-				limb.Color = record.Sleeve
-			end
+			local tint = if limb.Name == "Head" then record.Skin
+				elseif string.find(limb.Name, "Leg") then palette.Trousers
+				elseif string.find(limb.Name, "Hand") then palette.Gloves
+				elseif string.find(limb.Name, "Foot") then palette.Trim
+				else record.Sleeve
+			limb.Color = if template then limb.Color:Lerp(tint, 0.48) else tint
 		end
 	end
 
-	local head = model:FindFirstChild("Head")
 	local uniform = model:FindFirstChild("HostileOrdersUniform")
-	local eye = rgb(32, 34, 33)
-	for _, side in ipairs({ -1, 1 }) do
-		accessory(uniform, head, "Eye", Vector3.new(0.082, 0.05, 0.035), Vector3.new(0.16 * side, 0.035, -0.468),
-			eye, Enum.Material.SmoothPlastic, CFrame.Angles(0, -side * 0.08, 0), Enum.PartType.Ball)
-		accessory(uniform, head, "Brow", Vector3.new(0.12, 0.024, 0.028), Vector3.new(0.16 * side, 0.105, -0.465),
-			record.Hair, Enum.Material.SmoothPlastic, CFrame.Angles(0, 0, side * 0.13))
+	if not template then
+		local head = model:FindFirstChild("Head")
+		local eye = rgb(32, 34, 33)
+		for _, side in ipairs({ -1, 1 }) do
+			accessory(uniform, head, "Eye", Vector3.new(0.082, 0.05, 0.035), Vector3.new(0.16 * side, 0.035, -0.468),
+				eye, Enum.Material.SmoothPlastic, CFrame.Angles(0, -side * 0.08, 0), Enum.PartType.Ball)
+			accessory(uniform, head, "Brow", Vector3.new(0.12, 0.024, 0.028), Vector3.new(0.16 * side, 0.105, -0.465),
+				record.Hair, Enum.Material.SmoothPlastic, CFrame.Angles(0, 0, side * 0.13))
+		end
+		accessory(uniform, head, "Nose", Vector3.new(0.13, 0.19, 0.058), Vector3.new(0, -0.03, -0.49),
+			record.Skin:Lerp(rgb(158, 113, 91), 0.20), Enum.Material.SmoothPlastic, nil, Enum.PartType.Ball)
+		accessory(uniform, head, "Mouth", Vector3.new(0.15, 0.023, 0.026), Vector3.new(0, -0.16, -0.475),
+			record.Skin:Lerp(rgb(76, 47, 43), 0.29), Enum.Material.SmoothPlastic, nil, Enum.PartType.Ball)
 	end
-	accessory(uniform, head, "Nose", Vector3.new(0.13, 0.19, 0.058), Vector3.new(0, -0.03, -0.49),
-		record.Skin:Lerp(rgb(158, 113, 91), 0.20), Enum.Material.SmoothPlastic, nil, Enum.PartType.Ball)
-	accessory(uniform, head, "Mouth", Vector3.new(0.15, 0.023, 0.026), Vector3.new(0, -0.16, -0.475),
-		record.Skin:Lerp(rgb(76, 47, 43), 0.29), Enum.Material.SmoothPlastic, nil, Enum.PartType.Ball)
 	-- ViewportFrame omits nested surface UI, so use a small physical faction mark in this model.
 	local torso = model.PrimaryPart
 	for _, side in ipairs({ -1, 1 }) do

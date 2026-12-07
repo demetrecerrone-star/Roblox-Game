@@ -30,7 +30,7 @@ function Fixture.parts(container, result)
 	result = result or {}
 	for _, child in container.Children do
 		if not child.Destroyed then
-			if child.ClassName == 'Part' then
+			if child.ClassName == 'Part' or child.ClassName == 'MeshPart' then
 				table.insert(result, child)
 			end
 			Fixture.parts(child, result)
@@ -119,8 +119,8 @@ function methods:GetServerTimeNow()
 	return self.Now
 end
 
-function Fixture.serverModuleLoader(workspace, overrides)
-	local modules = {}
+function Fixture.serverModuleLoader(workspace, overrides, mocks)
+	local modules = table.clone(mocks or {})
 	local function loadModule(name)
 		if not modules[name] then
 			local source = fs.readFile(string.format('src/server/%s.lua', name))
@@ -134,7 +134,7 @@ function Fixture.serverModuleLoader(workspace, overrides)
 				UDim2 = roblox.UDim2,
 				Instance = roblox.Instance,
 				game = {GetService = function() return workspace end},
-				script = {Parent = {MapBuilder = 'MapBuilder', MapLayouts = 'MapLayouts'}},
+				script = {Parent = {MapBuilder = 'MapBuilder', MapLayouts = 'MapLayouts', RobloxModelAssets = 'RobloxModelAssets'}},
 				require = loadModule,
 				warn = print,
 			}

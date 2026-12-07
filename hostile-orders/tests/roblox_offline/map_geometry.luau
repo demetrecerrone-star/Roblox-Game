@@ -1,4 +1,5 @@
 local fixture = require('./geometry_fixture')
+local fs = require('@lune/fs')
 local roblox = require('@lune/roblox')
 local Vector3 = setmetatable({
 	xAxis = roblox.Vector3.new(1, 0, 0),
@@ -8,6 +9,52 @@ local Vector3 = setmetatable({
 local workspace = fixture.newInstance('Workspace')
 workspace.Now = 100
 
+local meshReferences = {
+	CityAirConditioner = {'rbxassetid://5849668048'},
+	CityGarbageBin = {'rbxassetid://5678029902'},
+	CityStreetLamp = {'rbxassetid://5263095549', 'rbxassetid://5263095385'},
+}
+local templates = {}
+for key, meshIds in meshReferences do
+	local roots = roblox.deserializeModel(fs.readFile('assets/roblox-model-templates/' .. key .. '.rbxmx'))
+	local template = assert(roots[1])
+	assert(#roots == 1 and template:IsA('Model') and template.Name == key)
+	assert(template:GetAttribute('RobloxAssetId') == '6370681139')
+	assert(#template:GetChildren() == #meshIds)
+	for _, object in template:GetDescendants() do
+		assert(object:IsA('MeshPart') or object:IsA('SurfaceAppearance'), 'Unexpected prop template component')
+		if object:IsA('MeshPart') then
+			assert(table.find(meshIds, object.MeshId), 'Unexpected mesh reference in ' .. key)
+			assert(object.Anchored and not object.CanCollide and not object.CanQuery and not object.CanTouch)
+		end
+	end
+	templates[key] = template
+end
+
+local function cloneProp(key)
+	local template = assert(templates[key], key)
+	local model = fixture.newInstance('Model')
+	model.Name = key
+	function model:GetDescendants()
+		return self.Children
+	end
+	for _, mesh in template:GetChildren() do
+		local part = fixture.newInstance('MeshPart')
+		part.Name = mesh.Name
+		part.CFrame = mesh.CFrame
+		part.Size = mesh.Size
+		part.Anchored = mesh.Anchored
+		part.CanCollide = mesh.CanCollide
+		part.CanQuery = mesh.CanQuery
+		part.CanTouch = mesh.CanTouch
+		function part:IsA(class)
+			return class == 'BasePart'
+		end
+		part.Parent = model
+	end
+	return model
+end
+
 local loadModule = fixture.serverModuleLoader(workspace, {
 	Vector3 = Vector3,
 	Instance = {new = fixture.newInstance},
@@ -16,6 +63,8 @@ local loadModule = fixture.serverModuleLoader(workspace, {
 	end},
 	RaycastParams = {new = function() return {} end},
 	OverlapParams = {new = function() return {} end},
+}, {
+	RobloxModelAssets = {clone = cloneProp},
 })
 local service = loadModule('MapService')
 local layouts = loadModule('MapLayouts')
@@ -26,6 +75,13 @@ local landmarks = {
 	dustline = {'Relay Mast', 'Relay Array', 'Sandstone Ridge'},
 	ironworks = {'Cold Furnace', 'Furnace Exhaust', 'Overhead Utility Conduit'},
 	whiteout = {'Radar Dome', 'Radome Service Ring', 'Bunker Bulkhead Header'},
+}
+local propsByMap = {
+	black_harbor = { CityStreetLamp = 2, CityGarbageBin = 2 },
+	lockdown = { CityStreetLamp = 2, CityGarbageBin = 2 },
+	dustline = { CityAirConditioner = 4 },
+	ironworks = { CityAirConditioner = 2 },
+	whiteout = { CityAirConditioner = 2 },
 }
 local mobilePartBudget = 500
 local mobileLightBudget = 12
@@ -145,6 +201,19 @@ for index, record in service.Catalog do
 		table.insert(spawnPoints, point)
 	end
 	local parts = fixture.parts(map)
+	local visibleProps = {}
+	for _, child in map.Children do
+		if templates[child.Name] then
+			visibleProps[child.Name] = (visibleProps[child.Name] or 0) + 1
+			for _, part in child.Children do
+				assert(part.Attributes.MapDetail and part.Anchored)
+				assert(not part.CanCollide and not part.CanQuery and not part.CanTouch)
+			end
+		end
+	end
+	for name, total in propsByMap[record.Id] do
+		assert(visibleProps[name] == total, string.format('%s missing sourced props %s', record.Name, name))
+	end
 	local names = {}
 	local wallRuns, pointLights = 0, 0
 	for _, part in parts do

@@ -1,0 +1,85 @@
+<roblox version="4">
+  <Item class="Model" referent="0">
+    <Properties>
+      <string name="Name">weapon.shotgun.01</string>
+    </Properties>
+    <Item class="MeshPart" referent="1">
+      <Properties>
+        <string name="Name">RobloxPump</string>
+        <CoordinateFrame name="CFrame">
+          <X>-0.0018005371</X>
+          <Y>-0.043380737</Y>
+          <Z>-0.32099915</Z>
+          <R00>-1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>-1</R22>
+        </CoordinateFrame>
+        <Content name="MeshContent">
+          <uri>rbxassetid://2492972666</uri>
+        </Content>
+        <bool name="Anchored">true</bool>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.25733507</X>
+          <Y>0.4778025</Y>
+          <Z>2.815924</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>0.18022156</X>
+          <Y>0.25434875</Y>
+          <Z>0.77500916</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://2492974637</uri>
+        </Content>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="2">
+      <Properties>
+        <string name="Name">RobloxReceiver</string>
+        <CoordinateFrame name="CFrame">
+          <X>-0.050430298</X>
+          <Y>-0.21174622</Y>
+          <Z>-0.1138916</Z>
+          <R00>-1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>-1</R22>
+        </CoordinateFrame>
+        <Content name="MeshContent">
+          <uri>rbxassetid://2492972199</uri>
+        </Content>
+        <bool name="Anchored">true</bool>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.45691636</X>
+          <Y>1.499755</Y>
+          <Z>7.3025656</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>0.32000732</X>
+          <Y>0.7983551</Y>
+          <Z>2.0098267</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://2492974190</uri>
+        </Content>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

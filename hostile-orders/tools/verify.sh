@@ -34,7 +34,29 @@ assert {
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
                  "TitleMenu", "LobbyMenu", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
-                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance")
+                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance", "RobloxModelAssets")
 } <= items
-print("Place XML contains the expected scripts and modules.")
+
+def model_child(parent, name):
+    return next(item for item in parent.findall("Item") if item.findtext('./Properties/string[@name="Name"]') == name)
+
+server_templates = model_child(model_child(root, "ServerStorage"), "HostileOrdersModelTemplates")
+shared = model_child(model_child(root, "ReplicatedStorage"), "HostileOrders")
+weapon_templates = model_child(shared, "RobloxWeaponTemplates")
+visual_classes = {"Model", "Folder", "MeshPart", "SurfaceAppearance", "Decal"}
+for parent, models in (
+    (server_templates, {"Soldier": 17, "SoldierAlt": 17, "Zombie": 15, "CityAirConditioner": 1, "CityGarbageBin": 1, "CityStreetLamp": 2}),
+    (weapon_templates, {"weapon.pistol.01": 3, "weapon.shotgun.01": 2}),
+    (shared, {"RobloxOperatorPreview": 17}),
+):
+    for name, count in models.items():
+        template = model_child(parent, name)
+        descendants = list(template.iter("Item"))
+        assert template.attrib["class"] == "Model", name
+        assert all(item.attrib["class"] in visual_classes for item in descendants), name
+        assert sum(item.attrib["class"] == "MeshPart" for item in descendants) == count, name
+        for item in descendants:
+            if item.attrib["class"] == "MeshPart":
+                assert item.findtext('./Properties/bool[@name="CanQuery"]') == "false", name
+print("Place XML contains the expected scripts, modules, and Roblox visual models.")
 PY

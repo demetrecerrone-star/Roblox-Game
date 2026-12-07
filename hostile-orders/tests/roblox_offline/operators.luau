@@ -55,4 +55,12 @@ for _, record in ipairs(operators.Catalog) do
 	local uniform = assert(preview:FindFirstChild('HostileOrdersUniform'))
 	assert(uniform:FindFirstChild('Eye') and uniform:FindFirstChild('Preview Insignia'))
 end
-print('All 10 R15, R6, and generated menu appearances passed faction, collision, and replacement checks')
+local soldier = roblox.deserializeModel(fs.readFile('assets/roblox-model-templates/Soldier.rbxmx'))[1]
+for _, record in ipairs(operators.Catalog) do
+	local preview = assert(operators.BuildPreview(record.FactionId, record.Id, soldier))
+	assert(preview:GetAttribute('OperatorId') == record.Id and preview:GetAttribute('RobloxAssetId') == 3924234975)
+	assert(preview.Head:IsA('MeshPart') and preview.PrimaryPart.Name == 'UpperTorso')
+	assert(preview:FindFirstChild('Accessories') and preview.HostileOrdersUniform:FindFirstChild('Preview Insignia'))
+	assert(not preview.HostileOrdersUniform:FindFirstChild('Eye'), 'The Roblox model should keep its native face')
+end
+print('All 10 operators passed avatar uniform and official soldier preview checks')

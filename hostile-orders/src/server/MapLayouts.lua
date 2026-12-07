@@ -106,6 +106,12 @@ local function planter(builder, x, z, width, depth)
 end
 
 local function highVent(builder, x, y, z, length)
+	local offset = length * 0.23
+	local roofHeight = y - 0.75
+	if builder:Prop("CityAirConditioner", CFrame.new(x - offset, roofHeight, z), 0.64) then
+		builder:Prop("CityAirConditioner", CFrame.new(x + offset, roofHeight, z), 0.64)
+		return
+	end
 	builder:Detail("Ventilation Housing", Vector3.new(length, 1.6, 6.8), Vector3.new(x, y, z), "Panel")
 	for _, offset in {-0.26, 0, 0.26} do
 		builder:Detail("Intake Grate", Vector3.new(0.48, 0.22, 5.3),
@@ -173,6 +179,10 @@ local layouts = {
 			b:Crate(c[4].X + 25, c[4].Z - 15, 12, 5, 14, "Cover")
 			loadingMarks(b, c[4].X - 2, c[4].Z + 2, 32, 105)
 			stripes(b, c[4].X, c[4].Z + 38, 12, 5)
+			for _, side in {-1, 1} do
+				b:Prop("CityStreetLamp", CFrame.new(c[4].X + side * 40, 0, 161), 2.15)
+				b:Prop("CityGarbageBin", CFrame.new(c[5].X + side * 22, 0, c[5].Z - 34), 0.29)
+			end
 			b:Detail("Harbor Water", Vector3.new(620, 0.3, 180), Vector3.new(0, -6, 260), "Scenery", {Reflectance = 0.11})
 			b:Detail("Dock Retaining Sill", Vector3.new(421, 7.3, 2.4), Vector3.new(0, -3.15, 170.4), "Panel")
 			local craneX, craneZ = c[4].X, 185
@@ -221,6 +231,8 @@ local layouts = {
 			for _, side in {-1, 1} do
 				planter(b, c[5].X + 24 * side, c[5].Z, 12, 34)
 				b:Crate(c[6].X + 17 * side, c[6].Z + side * 18, 12, 4, 21, "Scenery")
+				b:Prop("CityGarbageBin", CFrame.new(c[6].X + 17 * side + 2, 0, c[6].Z + side * 18 - 11.9), 0.31)
+				b:Prop("CityStreetLamp", CFrame.new(plaza.X + side * 27, 0.3, plaza.Z + side * 24), 2.15)
 				b:Mark("Sidewalk Band", c[3].X + 37 * side, 0, 4.2, 34, {Angle = math.pi / 2, Role = "Panel", Y = 0.04})
 			end
 			stripes(b, c[6].X, 0, 10, 4)

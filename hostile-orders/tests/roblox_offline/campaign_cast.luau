@@ -16,6 +16,37 @@ local function load(path, globals)
 end
 
 local Operators = load("src/shared/OperatorAppearance.lua")
+local useNative = false
+local function cloneNative(key)
+	if not useNative then return nil end
+	local rig = Roblox.Instance.new("Model")
+	rig:SetAttribute("TestSource", key)
+	local proxy = Operators.BuildPreview("faction.rookwell", "operator.mason")
+	for _, limb in proxy:GetChildren() do
+		if limb:IsA("BasePart") then
+			local mesh = Roblox.Instance.new("MeshPart")
+			mesh.Name = limb.Name
+			mesh.Size = limb.Size * (if key == "Soldier" then 1.36 else 1.12)
+			mesh.CFrame = limb.CFrame + Roblox.Vector3.new(0.12, 0.32, -0.08)
+			mesh.TextureID = "rbxassetid://1"
+			mesh.Parent = rig
+		end
+	end
+	proxy:Destroy()
+	local gear = Roblox.Instance.new("Folder")
+	gear.Name = "NativeGear"
+	gear.Parent = rig
+	for _, spec in { {"Helmet", "Head"}, {"Glove Trim", "RightHand"} } do
+		local part = Roblox.Instance.new("Part")
+		part.Name = spec[1]
+		part.Size = Roblox.Vector3.new(0.3, 0.2, 0.2)
+		part.CFrame = rig:FindFirstChild(spec[2]).CFrame * Roblox.CFrame.new(0, 0.43, 0.14)
+		part:SetAttribute("RobloxBodyPart", spec[2])
+		part.Parent = gear
+	end
+	rig.PrimaryPart = rig:FindFirstChild("UpperTorso")
+	return rig
+end
 local recorded = {}
 local tween = {}
 function tween:Create(part, _, values)
@@ -29,8 +60,12 @@ end
 
 local Cast = load("src/server/CampaignCast.lua", {
 	game = {GetService = function(_, name) assert(name == "TweenService") return tween end},
-	script = {Parent = {OperatorService = "OperatorService"}},
-	require = function(name) assert(name == "OperatorService") return Operators end,
+	script = {Parent = {OperatorService = "OperatorService", RobloxModelAssets = "RobloxModelAssets"}},
+	require = function(name)
+		if name == "RobloxModelAssets" then return {clone = cloneNative} end
+		assert(name == "OperatorService")
+		return Operators
+	end,
 	TweenInfo = {new = function(seconds) return seconds end},
 })
 local Actors = load("src/server/CampaignActors.lua", {
@@ -60,7 +95,7 @@ local function inspect(name, floor, facing)
 		end
 		assert(not descendant:IsA("WeldConstraint") and not descendant:IsA("Accessory"))
 	end
-	assert(parts >= 23 and parts <= 70)
+	assert(parts >= (if useNative then 15 else 23) and parts <= 70)
 	return rig
 end
 
@@ -112,6 +147,25 @@ assert(foot.CFrame == footRest and #recorded > 4)
 Cast.cue({rigs.Mason, rigs.Vega}, "Vega", 3)
 assert((masonArm.CFrame.Position - mocap.Position).Magnitude < 0.002 and vegaArm.CFrame ~= vegaRest)
 assert(foot.CFrame == footRest)
+
+useNative = true
+local nativeFloor = Roblox.Vector3.new(30, 8, 12)
+local nativeFacing = nativeFloor + Roblox.Vector3.new(5, 4, -6)
+local soldier = inspect("Mason", nativeFloor, nativeFacing)
+assert(soldier.model:GetAttribute("TestSource") == "Soldier" and soldier.model:FindFirstChild("Head"):IsA("MeshPart"))
+assert(not soldier.model.HostileOrdersUniform:FindFirstChild("Hair Crown"))
+assert(soldier.model.HostileOrdersUniform:FindFirstChild("Faction Patch"))
+local helmet = soldier.model.NativeGear.Helmet
+local glove = soldier.model.NativeGear["Glove Trim"]
+local helmetAt, gloveAt = helmet.CFrame, glove.CFrame
+Cast.cue({soldier}, "Mason", 2)
+assert(helmet.CFrame ~= helmetAt and glove.CFrame ~= gloveAt, "Imported gear must follow the speaking head and arm")
+for name, marker in wardrobe do
+	local civilian = inspect(name, nativeFloor, nativeFacing).model
+	assert(civilian:GetAttribute("TestSource") == (if name == "Mercer" then "Civilian" else "CivilianWoman"))
+	assert(civilian.Head:IsA("MeshPart") and civilian.CampaignWardrobe:FindFirstChild(marker))
+	assert(not civilian.CampaignWardrobe:FindFirstChild("Eye"), "Imported meshes keep their native faces")
+end
 
 local workspace = Fixture.newInstance("Workspace")
 local function mirrorGeometry(actor, kind)
@@ -168,12 +222,14 @@ for index, subject in subjects do
 	assert(hitboxes == 6)
 	local appearance = actor:FindFirstChild("GameplayAppearance")
 	assert(appearance and appearance ~= actor and not appearance:FindFirstChildOfClass("Humanoid"))
+	assert(appearance.Head:IsA("MeshPart"))
 	if subject.marker then
 		assert(appearance:FindFirstChild("CampaignWardrobe"):FindFirstChild(subject.marker))
 	else
 		assert(appearance:GetAttribute("OperatorId") == "operator.graves")
 	end
 	if subject.name == "Opposing guard" then
+		assert(appearance:GetAttribute("TestSource") == "Soldier")
 		local guardColor = tostring(appearance.PrimaryPart.Color)
 		assert(not guardColors[guardColor])
 		guardColors[guardColor] = true

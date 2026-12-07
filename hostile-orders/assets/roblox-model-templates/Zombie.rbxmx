@@ -1,0 +1,669 @@
+<roblox version="4">
+  <Item class="Model" referent="0">
+    <Properties>
+      <string name="Name">Zombie</string>
+      <BinaryString name="AttributesSerialize">AQAAAA0AAABSb2Jsb3hBc3NldElkBgAAICTkPO1B</BinaryString>
+      <Ref name="PrimaryPart">1</Ref>
+    </Properties>
+    <Item class="MeshPart" referent="2">
+      <Properties>
+        <string name="Name">Head</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.000030517578</X>
+          <Y>2.0056458</Y>
+          <Z>-0.02279663</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.6520386</X>
+          <Y>1.106842</Y>
+          <Z>0.84710693</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202971</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.6520386</X>
+          <Y>1.106842</Y>
+          <Z>0.84710693</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205395</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="1">
+      <Properties>
+        <string name="Name">UpperTorso</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0.010009766</X>
+          <Y>0.72280884</Y>
+          <Z>-0.023864746</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>1.3097992</X>
+          <Y>2.0927887</Y>
+          <Z>1.3468018</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202967</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>1.3097992</X>
+          <Y>2.0927887</Y>
+          <Z>1.3468018</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206678</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="3">
+      <Properties>
+        <string name="Name">LowerTorso</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0</X>
+          <Y>-0.39086914</Y>
+          <Z>0.09033203</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>1.2258148</X>
+          <Y>0.75071716</Y>
+          <Z>1.1203918</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202986</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>1.2258148</X>
+          <Y>0.75071716</Y>
+          <Z>1.1203918</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206678</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="4">
+      <Properties>
+        <string name="Name">LeftUpperArm</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.7099304</X>
+          <Y>0.9099426</Y>
+          <Z>0.21342468</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.5989227</X>
+          <Y>1.254715</Y>
+          <Z>0.50875854</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202958</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.5989227</X>
+          <Y>1.254715</Y>
+          <Z>0.50875854</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205732</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="5">
+      <Properties>
+        <string name="Name">LeftLowerArm</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.98527527</X>
+          <Y>-0.055648804</Y>
+          <Z>0.1519928</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.43833923</X>
+          <Y>0.9503479</Y>
+          <Z>0.4821167</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202957</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.43833923</X>
+          <Y>0.9503479</Y>
+          <Z>0.4821167</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205732</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="6">
+      <Properties>
+        <string name="Name">LeftHand</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-1.0558624</X>
+          <Y>-0.8079071</Y>
+          <Z>-0.049468994</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.35575867</X>
+          <Y>0.7953186</Y>
+          <Z>0.49827576</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202965</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.35575867</X>
+          <Y>0.7953186</Y>
+          <Z>0.49827576</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205732</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="7">
+      <Properties>
+        <string name="Name">RightUpperArm</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0.7631378</X>
+          <Y>0.6489563</Y>
+          <Z>0.21601868</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.5623169</X>
+          <Y>1.2984314</Y>
+          <Z>0.4968109</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202959</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.5623169</X>
+          <Y>1.2984314</Y>
+          <Z>0.4968109</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206211</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="8">
+      <Properties>
+        <string name="Name">RightLowerArm</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>1.0137024</X>
+          <Y>-0.304245</Y>
+          <Z>0.1550293</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.487854</X>
+          <Y>1.0488586</Y>
+          <Z>0.5240631</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202960</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.487854</X>
+          <Y>1.0488586</Y>
+          <Z>0.5240631</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206211</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="9">
+      <Properties>
+        <string name="Name">RightHand</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>1.0983887</X>
+          <Y>-1.0533295</Y>
+          <Z>-0.04386902</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.3734436</X>
+          <Y>0.85375977</Y>
+          <Z>0.513916</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202962</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.3734436</X>
+          <Y>0.85375977</Y>
+          <Z>0.513916</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206211</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="10">
+      <Properties>
+        <string name="Name">LeftUpperLeg</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.45454407</X>
+          <Y>-1.1418457</Y>
+          <Z>0.03933716</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.7822418</X>
+          <Y>1.5116425</Y>
+          <Z>0.785553</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202972</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.7822418</X>
+          <Y>1.5116425</Y>
+          <Z>0.785553</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205952</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="11">
+      <Properties>
+        <string name="Name">LeftLowerLeg</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.5471039</X>
+          <Y>-2.4329987</Y>
+          <Z>0.08149719</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.50239563</X>
+          <Y>1.7795563</Y>
+          <Z>0.56936646</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202970</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.50239563</X>
+          <Y>1.7795563</Y>
+          <Z>0.56936646</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205952</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="12">
+      <Properties>
+        <string name="Name">LeftFoot</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>-0.5304413</X>
+          <Y>-3.397232</Y>
+          <Z>-0.21905518</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.5816498</X>
+          <Y>0.5222931</Y>
+          <Z>0.9020233</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202969</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.5816498</X>
+          <Y>0.5222931</Y>
+          <Z>0.9020233</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182205952</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="13">
+      <Properties>
+        <string name="Name">RightUpperLeg</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0.45454407</X>
+          <Y>-1.1418457</Y>
+          <Z>0.03933716</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.7822418</X>
+          <Y>1.5116425</Y>
+          <Z>0.785553</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202980</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.7822418</X>
+          <Y>1.5213318</Y>
+          <Z>0.785553</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206464</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="14">
+      <Properties>
+        <string name="Name">RightLowerLeg</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0.49201965</X>
+          <Y>-2.5343933</Y>
+          <Z>-0.0063323975</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.51651</X>
+          <Y>1.7617035</Y>
+          <Z>0.41438293</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202979</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.51651</X>
+          <Y>1.772995</Y>
+          <Z>0.41438293</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206464</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+    <Item class="MeshPart" referent="15">
+      <Properties>
+        <string name="Name">RightFoot</string>
+        <bool name="Anchored">true</bool>
+        <CoordinateFrame name="CFrame">
+          <X>0.48460388</X>
+          <Y>-3.4544067</Y>
+          <Z>-0.1982727</Z>
+          <R00>1</R00>
+          <R01>0</R01>
+          <R02>0</R02>
+          <R10>0</R10>
+          <R11>1</R11>
+          <R12>0</R12>
+          <R20>0</R20>
+          <R21>0</R21>
+          <R22>1</R22>
+        </CoordinateFrame>
+        <bool name="CanCollide">false</bool>
+        <bool name="CanQuery">false</bool>
+        <bool name="CanTouch">false</bool>
+        <Color3uint8 name="Color3uint8">10724005</Color3uint8>
+        <bool name="DoubleSided">false</bool>
+        <Vector3 name="InitialSize">
+          <X>0.52845764</X>
+          <Y>0.36791992</Y>
+          <Z>0.89341736</Z>
+        </Vector3>
+        <bool name="Massless">true</bool>
+        <token name="Material">1312</token>
+        <Content name="MeshContent">
+          <uri>rbxassetid://3182202982</uri>
+        </Content>
+        <Vector3 name="size">
+          <X>0.52845764</X>
+          <Y>0.37028503</Y>
+          <Z>0.89341736</Z>
+        </Vector3>
+        <Content name="TextureContent">
+          <uri>rbxassetid://3182206464</uri>
+        </Content>
+        <float name="Transparency">0</float>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
