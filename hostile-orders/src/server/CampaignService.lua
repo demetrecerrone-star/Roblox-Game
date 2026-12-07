@@ -138,6 +138,14 @@ local function preparePrompt(session, name, action, position, callback, visual)
 			local rig = Cast.create(visual.key, frame.Position, frame.Position + frame.LookVector)
 			rig.model.Parent = device
 		else
+			if visual.surface then
+				local scale = if visual.surface == "CampaignEvidenceTable" then 1.04 else 0.78
+				local surface = Models.place(device, visual.surface, frame, scale)
+				if surface then
+					frame += Vector3.yAxis * surface:GetAttribute("StoreSize").Y * scale
+					device.Position = frame.Position + Vector3.yAxis * 0.42
+				end
+			end
 			Models.place(device, visual.key, frame, visual.scale)
 		end
 	end
@@ -247,13 +255,16 @@ local function finishScene(session, phase)
 	return true
 end
 
-local function promptVisual(session, zone, key, side, forward, height, scale)
+local function promptVisual(session, zone, key, side, forward, scale, surface)
 	if not key then
 		return nil
 	end
-	local frame = World.frame(session.origin, zone, side, forward, height or 0) * CFrame.Angles(0, math.pi, 0)
+	local frame = World.frame(session.origin, zone, side, forward, 0) * CFrame.Angles(0, math.pi, 0)
 	local actorVisual = not key:match("^Campaign")
-	return { key = key, frame = frame, scale = scale, actor = actorVisual }
+	if not surface and (key == "CampaignBriefcase" or key == "CampaignDispatchRecord") then
+		surface = "CampaignRecordsDesk"
+	end
+	return { key = key, frame = frame, scale = scale, actor = actorVisual, surface = surface }
 end
 
 local function evidenceProps(session)
@@ -262,8 +273,8 @@ local function evidenceProps(session)
 			local missionNumber = session.state.mission.number
 			local side = if (index + missionNumber) % 2 == 0 then 1 else -1
 			local zone = session.layout.zones[index]
-			local forward = 3 + index * 2.5
-			local position = localPoint(session, zone, side * 10.8, forward, 0.88)
+			local forward = 4.5
+			local position = localPoint(session, zone, side * 10.8, forward, 0.42)
 			local model = if index == 2 then "CampaignBriefcase" else "CampaignDispatchRecord"
 			local device
 			device = preparePrompt(session, evidence.title, "Collect evidence", position, function()
@@ -271,7 +282,7 @@ local function evidenceProps(session)
 					device:Destroy()
 					session.player:SetAttribute("CampaignSubtitle", "Evidence collected · " .. evidence.title)
 				end
-			end, promptVisual(session, zone, model, side * 10.8, forward, 0, 0.78))
+			end, promptVisual(session, zone, model, side * 10.8, forward, 0.78, "CampaignEvidenceTable"))
 		end
 	end
 end
@@ -394,7 +405,7 @@ local function escortObjective(session, stage, objective, zone)
 			else
 				setDisplay(session, "Wait here for " .. companionName, zone.name)
 			end
-		end, promptVisual(session, zone, "CampaignCargoPallet", -3.2, zone.forwardSize / 2 - 7, 0, 0.52))
+		end, promptVisual(session, zone, "CampaignCargoPallet", -3.2, zone.forwardSize / 2 - 7, 0.52))
 		task.spawn(function()
 			local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
 			local arrivalStarted
@@ -514,7 +525,7 @@ local function encounter(session, stage, objective, zone)
 				task.wait(0.18)
 			end
 		end)
-	end, if details then nil else promptVisual(session, zone, "CampaignFreightConsole", 0, -10, 0, 0.86))
+	end, if details then nil else promptVisual(session, zone, "CampaignFreightConsole", 0, -10, 0.86))
 end
 
 local function gameplay(session, stage)
@@ -536,7 +547,7 @@ local function gameplay(session, stage)
 		end
 		for index, id in objective.interactions do
 			devices[index] = preparePrompt(session, session.state.mission.evidence[index].title, "Copy record",
-				localPoint(session, zone, (index - 2) * 7, 7 + index * 3, 0.36), function()
+				localPoint(session, zone, (index - 2) * 7, 7 + index * 3, 1.45), function()
 					local accepted, finished = Rules.recordObjectiveInteraction(session.state, objective.id, id)
 					if accepted and not finished then
 						devices[index]:Destroy()
@@ -551,7 +562,7 @@ local function gameplay(session, stage)
 						save(session)
 						showStage(session)
 					end
-				end, promptVisual(session, zone, "CampaignFilingCabinet", (index - 2) * 7, 7 + index * 3, 0, 0.7))
+				end, promptVisual(session, zone, "CampaignFilingCabinet", (index - 2) * 7, 7 + index * 3, 0.7))
 		end
 		trackNextRecord()
 	elseif objective.kind == "escort" then
@@ -565,11 +576,11 @@ local function gameplay(session, stage)
 			else "Regroup"
 		local forward = zone.forwardSize / 2 - 8
 		local position = localPoint(session, zone, 0, forward, if objective.kind == "collect" then 0.36 else 1.15)
-		setWaypoint(session, position, zone.name)
-		preparePrompt(session, objective.prompt, action, position, function()
+		local device = preparePrompt(session, objective.prompt, action, position, function()
 			objectiveComplete(session, objective)
 		end, promptVisual(session, zone, Models.forObjective(session.state.mission.id,
-			session.state.checkpoint.objectiveIndex + 1), 0, forward, 0, 0.8))
+			session.state.checkpoint.objectiveIndex + 1), 0, forward, 0.8))
+		setWaypoint(session, device.Position, zone.name)
 	end
 end
 

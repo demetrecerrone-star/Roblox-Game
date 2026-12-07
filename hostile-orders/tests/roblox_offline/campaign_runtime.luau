@@ -244,6 +244,15 @@ local function copy(value)
 	return result
 end
 local stored, saves = {}, 0
+local assetFolder = "assets/roblox-model-templates"
+local modelSizes = {}
+for _, file in FS.readDir(assetFolder) do
+	local key = file:match("^(Campaign.+)%.rbxmx$")
+	if key then
+		local imported = Roblox.deserializeModel(FS.readFile(assetFolder .. "/" .. file))[1]
+		modelSizes[key] = imported:GetAttribute("StoreSize")
+	end
+end
 local modules = {
 	CampaignCatalog = Catalog,
 	CampaignRules = Rules,
@@ -253,9 +262,11 @@ local modules = {
 		end
 		local model = instance("Model")
 		model.Name = key
-		model:SetAttribute("StoreSize", Vector3.new(2, 2.6, 2))
+		local size = assert(modelSizes[key], key)
+		model:SetAttribute("StoreSize", size)
 		local body = instance("Part")
-		body.CFrame = CFrame.new(0, 1.3, 0)
+		body.Size = size
+		body.CFrame = CFrame.new(0, size.Y / 2, 0)
 		body.Parent = model
 		return model
 	end},
@@ -345,6 +356,17 @@ local function stageFor(player)
 	end
 	error("Campaign stage unavailable")
 end
+local function verifyPlacedRecord(anchor, surfaceName)
+	local surface = assert(anchor:FindFirstChild(surfaceName), "Missing records table")
+	local record = anchor:FindFirstChild("CampaignDispatchRecord") or anchor:FindFirstChild("CampaignBriefcase")
+	assert(record, "Missing record or case on the table")
+	local top = surface:FindFirstChildOfClass("Part")
+	local document = record:FindFirstChildOfClass("Part")
+	local surfaceY = top.Position.Y + top.Size.Y / 2
+	assert(math.abs(document.Position.Y - document.Size.Y / 2 - surfaceY) < 0.002, "The record must rest on the tabletop")
+	assert(anchor.Position.Y > surfaceY and anchor.Position.Y - surfaceY < 0.6, "The record prompt must sit above its table")
+end
+
 local function findPrompt(player, action, object)
 	local found
 	for _, item in stageFor(player):GetDescendants() do
@@ -356,6 +378,11 @@ local function findPrompt(player, action, object)
 				local visual = assert(anchor:FindFirstChildOfClass("Model"), "Missing model for " .. item.ObjectText)
 				local part = assert(visual:FindFirstChildOfClass("Part"))
 				assert((anchor.Position - part.Position).Magnitude < 8, item.ObjectText .. " is too far from its model")
+			end
+			if action == "Collect evidence" then
+				verifyPlacedRecord(anchor, "CampaignEvidenceTable")
+			elseif action == "Recover" or item.ObjectText == "Exchange records" then
+				verifyPlacedRecord(anchor, "CampaignRecordsDesk")
 			end
 			found = item
 		end

@@ -27,6 +27,14 @@ local function cloneStoreModel(key)
 	model.Name = template.Name
 	model.GetAttribute = function(_, name) return template:GetAttribute(name) end
 	model.GetDescendants = Fixture.parts
+	model.FindFirstChild = function(self, name)
+		for _, child in self.Children do
+			if child.Name == name then
+				return child
+			end
+		end
+		return nil
+	end
 	for _, original in template:GetDescendants() do
 		if original:IsA("BasePart") then
 			local copy = Fixture.newInstance(original.ClassName)
@@ -67,7 +75,14 @@ for number, mission in Catalog.Missions do
 	World.build(geometry, layout, origin)
 	local params = {FilterDescendantsInstances = {geometry}}
 	local parts = Fixture.parts(geometry)
-	checked(#parts >= 60 and #parts <= 260, mission.title .. " exceeds the stage scenery budget")
+	checked(#parts >= 60 and #parts <= 260, ("%s has %d parts outside its stage scenery budget"):format(mission.title, #parts))
+	local expectedIndoors = 0
+	for _, zone in layout.zones do
+		if zone.style == "office" or zone.style == "archive" or zone.style == "clinic" or zone.name == "Executive Chamber" then
+			expectedIndoors += 1
+		end
+	end
+	local ceilings, lamps = 0, 0
 	local sceneNames = {}
 	local sceneMeshes = 0
 	for _, child in geometry.Children do
@@ -83,6 +98,13 @@ for number, mission in Catalog.Missions do
 		end
 	end
 	for _, part in parts do
+		if part.Name == "RoomCeiling" then
+			ceilings += 1
+		elseif part.Name == "Bulb" and part.Parent.Name == "CampaignCeilingFixture" then
+			checked(#part.Children == 1 and part.Children[1].ClassName == "PointLight",
+				mission.title .. " has an indoor fixture without a light")
+			lamps += 1
+		end
 		if part.Name == "WaypointSign" then
 			for _, child in part.Children do
 				local caption = child.Children[1]
@@ -93,6 +115,7 @@ for number, mission in Catalog.Missions do
 		end
 	end
 
+	checked(ceilings == expectedIndoors and lamps == expectedIndoors * 2, mission.title .. " is missing its interior set")
 	local function clearFooting(point, expected)
 		local footing = workspace:Raycast(point + Vector3.yAxis * 3, -Vector3.yAxis * 5, params)
 		checked(footing ~= nil, mission.title .. " has a floor gap at " .. tostring(point))

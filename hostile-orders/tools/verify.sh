@@ -60,7 +60,7 @@ for parent, models in (
                 assert item.findtext('./Properties/bool[@name="CanQuery"]') == "false", name
 campaign_store = [template for template in server_templates.findall("Item")
                   if (template.findtext('./Properties/string[@name="Name"]') or "").startswith("Campaign")]
-assert len(campaign_store) >= 27
+assert len(campaign_store) >= 36
 for template in campaign_store + [model_child(server_templates, "Civilian"), model_child(server_templates, "CivilianWoman")]:
     name = template.findtext('./Properties/string[@name="Name"]')
     descendants = list(template.iter("Item"))

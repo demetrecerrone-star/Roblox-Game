@@ -86,9 +86,14 @@ local ENTRIES = {
 	{key = "South", dx = 0, dz = 1}, {key = "North", dx = 0, dz = -1},
 }
 
-local function makeBoundary(parent, origin, zone, palette)
-	local indoor = zone.style == "office" or zone.style == "archive" or zone.style == "clinic"
-	local height = if indoor then 8.5 else 2.65
+local roomLights = {
+	office = rgb(255, 228, 192),
+	archive = rgb(225, 232, 255),
+	clinic = rgb(222, 247, 240),
+}
+
+local function makeBoundary(parent, origin, zone, palette, indoor)
+	local height = if indoor then 13.75 else 2.65
 	local material = if indoor then palette[5] else Enum.Material.Metal
 	for _, side in ENTRIES do
 		local normalExtent = (if side.dx ~= 0 then zone.width else zone.depth) / 2
@@ -101,8 +106,16 @@ local function makeBoundary(parent, origin, zone, palette)
 			local position = edgePoint + tangent * (sign * (entryHalf + length / 2))
 			local frame = CFrame.lookAt(position + Vector3.yAxis * (height / 2), position + Vector3.yAxis * (height / 2) + tangent)
 			local barrier = block(parent, "Perimeter", frame, Vector3.new(0.65, height, length), palette[2], material, true)
-			block(parent, "PerimeterTrim", barrier.CFrame * CFrame.new(0, height / 2 + 0.12, 0),
-				Vector3.new(0.76, 0.24, length), palette[3], Enum.Material.Metal, false)
+			if not indoor then
+				block(parent, "PerimeterTrim", barrier.CFrame * CFrame.new(0, height / 2 + 0.12, 0),
+					Vector3.new(0.76, 0.24, length), palette[3], Enum.Material.Metal, false)
+			end
+		end
+		if indoor and entryHalf > 0 then
+			local passageHeight = 10
+			local center = edgePoint + Vector3.yAxis * ((height + passageHeight) / 2)
+			block(parent, "RoomDoorHeader", CFrame.lookAt(center, center + tangent),
+				Vector3.new(0.65, height - passageHeight, entryHalf * 2), palette[2], material, true)
 		end
 	end
 end
@@ -119,6 +132,35 @@ local function scenery(parent, origin, zone, key, x, z, height, scale, yaw, soli
 	return model
 end
 
+local function makeInterior(parent, origin, zone, palette, lightColor)
+	local ceiling = 13.75
+	block(parent, "RoomCeiling", World.frame(origin, zone, 0, 0, ceiling + 0.4),
+		Vector3.new(zone.sideSize, 0.8, zone.forwardSize), palette[2]:Lerp(rgb(175, 181, 183), 0.32),
+		palette[5], true)
+	for _, side in {-1, 1} do
+		for _, forward in {-13, 0, 13} do
+			if forward ~= 0 or not Layouts.hasSideGate(zone, side) then
+				scenery(parent, origin, zone, "CampaignWallPanel", side * (zone.sideSize / 2 - 0.76), forward, 0.25,
+					1.23, side * math.pi / 2, false)
+			end
+		end
+	end
+	for _, forward in {-11, 11} do
+		local fixture = scenery(parent, origin, zone, "CampaignCeilingFixture", 0, forward, ceiling - 3.18, 0.53, 0, false)
+		local bulb = fixture and fixture:FindFirstChild("Bulb")
+		if bulb then
+			bulb.Color = lightColor
+			bulb.Material = Enum.Material.Neon
+			local light = Instance.new("PointLight")
+			light.Color = lightColor
+			light.Range = 25
+			light.Brightness = 2.1
+			light.Shadows = false
+			light.Parent = bulb
+		end
+	end
+end
+
 -- Store props on the edges of the scene give each setting a distinct silhouette.
 -- The central lane stays open for the cast, camera, and checkpoint approaches.
 local sceneProps = {
@@ -132,10 +174,16 @@ local sceneProps = {
 	mountain = {"CampaignVentUnit", "CampaignCargoCrate"},
 	relay = {"CampaignRelayDish", "CampaignUtilityPipe"},
 	transit = {"CampaignStationSeating", "CampaignTransitKiosk"},
-	clinic = {"CampaignSupplyCart", "CampaignReceptionConsole"},
+	clinic = {"CampaignSupplyCart", "CampaignStationSeating"},
 	executive = {"CampaignConferenceTable", "CampaignCityPlanter"},
 	foundry = {"CampaignDuct", "CampaignUtilityPipe"},
 	coast = {"CampaignCityBench", "CampaignRelayDish"},
+}
+
+local skylineTowers = {
+	["Dockside Training"] = 1,
+	["Signal Platform"] = -1,
+	["Coastal Station"] = 1,
 }
 
 local function dressScene(parent, origin, zone)
@@ -157,6 +205,25 @@ local function dressScene(parent, origin, zone)
 	end
 	if zone.name == "Evacuation Walk" then
 		scenery(parent, origin, zone, "CampaignAmbulance", -zone.sideSize / 2 - 7, 7, -1, 0.8, math.pi)
+	elseif zone.style == "plaza" then
+		for _, side in {-1, 1} do
+			scenery(parent, origin, zone, "CampaignParkTree", side * (zone.sideSize / 2 + 7), 17, -2.3, 1.2)
+		end
+	end
+	local towerSide = skylineTowers[zone.name]
+	if towerSide then
+		scenery(parent, origin, zone, "CampaignWaterTower", towerSide * (zone.sideSize / 2 + 22), 12, -5.5, 1.48)
+	end
+	if zone.style == "dock" or zone.style == "coast" then
+		for _, side in {-1, 1} do
+			if not Layouts.hasSideGate(zone, side) then
+				local edge = side * (zone.sideSize / 2 + 3.2)
+				for _, forward in {-13, 0, 13} do
+					scenery(parent, origin, zone, "CampaignQuayWall", edge, forward, -15.1, 0.94, side * math.pi / 2)
+				end
+				scenery(parent, origin, zone, "CampaignQuayPipe", edge + side * 5, 0, -6.2, 0.85, side * math.pi / 2)
+			end
+		end
 	end
 end
 
@@ -303,15 +370,20 @@ local function makeLanding(parent, origin, zone, palette, layout)
 		Vector3.new(zone.width, 2, zone.depth), palette[1], palette[5], true)
 	block(parent, "LandingFooting", CFrame.new(position - Vector3.yAxis * 4.7),
 		Vector3.new(zone.width + 1, 6, zone.depth + 1), footing, if layout.theme == "Desert" then Enum.Material.Sandstone else Enum.Material.Slate, false)
-	if layout.theme == "Mountain" or layout.theme == "Coast" or layout.theme == "Desert" then
+	if zone.name and (layout.theme == "Mountain" or layout.theme == "Coast" or layout.theme == "Desert") then
 		for _, side in {-1, 1} do
-			local rough = position + Vector3.new(side * (zone.width / 2 + 5), -6.4, side * 4)
-			local shape = CFrame.new(rough) * CFrame.Angles(0, math.rad(side * 24), 0)
-			block(parent, "WeatheredOutcrop", shape, Vector3.new(12.5, 9.5, 19), footing:Lerp(palette[2], 0.24),
-				palette[5], false)
+			scenery(parent, origin, zone, "CampaignRockOutcrop", side * (zone.sideSize / 2 + 11.5), 10, -9.2,
+				if layout.theme == "Mountain" then 2.45 else 1.7, math.rad(side * 24))
 		end
 	end
-	makeBoundary(parent, origin, zone, palette)
+	local roomTone = roomLights[zone.style]
+	if zone.name == "Executive Chamber" then
+		roomTone = rgb(255, 226, 207)
+	end
+	makeBoundary(parent, origin, zone, palette, roomTone ~= nil)
+	if roomTone then
+		makeInterior(parent, origin, zone, palette, roomTone)
+	end
 	guideExit(parent, origin, zone, palette)
 	if zone.name then
 		architecture(parent, origin, zone, palette)
