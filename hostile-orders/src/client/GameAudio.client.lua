@@ -86,8 +86,17 @@ local function makeSound(key, clip, parent)
 	sound.RollOffMode = Enum.RollOffMode.InverseTapered
 	sound.RollOffMinDistance = 8
 	sound.RollOffMaxDistance = 90
+	if clip.previewEnd then
+		sound.PlaybackRegionsEnabled = true
+		sound.PlaybackRegion = NumberRange.new(0, clip.previewEnd)
+	end
 	sound.Parent = parent
 	return sound
+end
+
+local function playSound(sound)
+	sound.TimePosition = 0
+	sound:Play()
 end
 
 local localVoices = {}
@@ -101,9 +110,18 @@ for key, clip in catalog.clips do
 end
 local rangeShots = {}
 for category, clip in catalog.rangeShots do
-	local sound = makeSound("range_" .. category, clip, SoundService)
-	rangeShots[category] = sound
-	table.insert(preload, sound)
+	local key = "range_" .. category
+	local first = makeSound(key, clip, SoundService)
+	local second = makeSound(key, clip, SoundService)
+	rangeShots[category] = { cursor = 1, first, second }
+	local function updateReadiness()
+		player:SetAttribute("HORangePreviewReady_" .. category, first.IsLoaded or second.IsLoaded)
+	end
+	first.Loaded:Connect(updateReadiness)
+	second.Loaded:Connect(updateReadiness)
+	updateReadiness()
+	table.insert(preload, first)
+	table.insert(preload, second)
 end
 if #preload > 0 then
 	task.spawn(function()
@@ -127,8 +145,7 @@ local function play(key, parent, voices)
 		sound = makeSound(key, clip, parent)
 		pair[index] = sound
 	end
-	sound.TimePosition = 0
-	sound:Play()
+	playSound(sound)
 	pair.cursor = 3 - index
 end
 
@@ -203,12 +220,19 @@ local function watchPlayer(source)
 		end
 		listen("ShotPulse", function()
 			local category = character:GetAttribute("WeaponCategory")
-			local preview = rangeShots[category]
-			if private and source.Character == character and preview and preview.IsLoaded
+			local pair = rangeShots[category]
+			if private and source.Character == character and pair and player:GetAttribute("HORangeOriginalShots") ~= true
 				and catalog.activity(player, matchState) == "Range" then
-				preview.TimePosition = 0
-				preview:Play()
-				return
+				local index = pair.cursor
+				if not pair[index].IsLoaded then
+					index = 3 - index
+				end
+				local sound = pair[index]
+				if sound.IsLoaded then
+					playSound(sound)
+					pair.cursor = 3 - index
+					return
+				end
 			end
 			emit(catalog.shotClip(category))
 		end)
@@ -264,10 +288,12 @@ end
 
 local function updateActivityAudio()
 	local activity = catalog.activity(player, matchState)
-	if activity ~= "Range" then
-		for _, sound in rangeShots do
-			if sound.IsPlaying then
-				sound:Stop()
+	if activity ~= "Range" or player:GetAttribute("HORangeOriginalShots") == true then
+		for _, pair in rangeShots do
+			for _, sound in ipairs(pair) do
+				if sound.IsPlaying then
+					sound:Stop()
+				end
 			end
 		end
 	end
@@ -284,7 +310,7 @@ local function updateActivityAudio()
 	end
 end
 
-for _, attribute in { "InMatch", "InCampaign", "InRange", "ZombiesActive" } do
+for _, attribute in { "InMatch", "InCampaign", "InRange", "ZombiesActive", "HORangeOriginalShots" } do
 	player:GetAttributeChangedSignal(attribute):Connect(updateActivityAudio)
 end
 updateActivityAudio()

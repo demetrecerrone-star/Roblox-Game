@@ -1687,6 +1687,33 @@ assert(find("MatchNotice").Text:find("DAMAGE", 1, true), "Practice results repla
 service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
 input("Pause")
 auditMenu("Range Pause")
+do
+	local before = lobby.LastAction
+	local original = assert(find("RangeOriginalShotAudio"))
+	local creatorStore = assert(find("RangeCreatorStoreShotAudio"))
+	local status = assert(find("RangeShotAudioStatus"))
+	assert(original.NextSelectionRight == creatorStore and creatorStore.NextSelectionLeft == original)
+	player.Character:SetAttribute("WeaponCategory", "ar")
+	player:SetAttribute("HORangePreviewReady_ar", false)
+	frame()
+	assert(status.Text == "Preview unavailable • using original")
+	player:SetAttribute("HORangePreviewReady_ar", true)
+	frame()
+	assert(status.Text == "Preview ready")
+	click("RangeOriginalShotAudio")
+	frame()
+	assert(player:GetAttribute("HORangeOriginalShots") == true and status.Text == "")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Touch
+	auditMenu("Range Pause Touch")
+	click("RangeCreatorStoreShotAudio")
+	frame()
+	assert(player:GetAttribute("HORangeOriginalShots") == false and status.Text == "Preview ready")
+	player.Character:SetAttribute("WeaponCategory", "smg")
+	frame()
+	assert(status.Text == "Original audio for this weapon")
+	assert(lobby.LastAction == before, "The local comparison should never send a server request")
+	service.UserInputService.PreferredInput = roblox.Enum.PreferredInput.Gamepad
+end
 click("Resume")
 
 -- Play a synthetic native camera update through the real pre/post ordering.

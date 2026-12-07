@@ -91,8 +91,9 @@ local scriptChunk = assert(loadstring(fs.readFile("src/client/GameAudio.client.l
 setfenv(scriptChunk, setmetatable({
 	game = { GetService = function(_, name) return assert(services[name]) end },
 	Enum = Roblox.Enum,
+	NumberRange = Roblox.NumberRange,
 	Instance = { new = function(class)
-		local object = { ClassName = class }
+		local object = { ClassName = class, IsLoaded = false, Loaded = signal() }
 		function object:Play()
 			self.IsPlaying = true
 			table.insert(played, self)
@@ -107,22 +108,32 @@ setfenv(scriptChunk, setmetatable({
 scriptChunk()
 
 local remaining = table.clone(catalog.clips)
-for category, clip in catalog.rangeShots do
-	remaining["range_" .. category] = clip
-end
 local previews = {}
 for _, sound in preloadedSounds do
 	local key = sound.Name:match("^HostileOrders_(.+)$")
-	local clip = key and remaining[key]
-	assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
 	local category = key:match("^range_(.+)$")
 	if category then
-		previews[category] = sound
-		sound.IsLoaded = category ~= "shotgun"
+		local clip = catalog.rangeShots[category]
+		assert(clip and sound.SoundId == "rbxassetid://" .. clip.id)
+		assert(sound.PlaybackRegionsEnabled and sound.PlaybackRegion.Min == 0)
+		assert(math.abs(sound.PlaybackRegion.Max - clip.previewEnd) < 0.0001)
+		previews[category] = previews[category] or {}
+		table.insert(previews[category], sound)
+		if category ~= "shotgun" then
+			sound.IsLoaded = true
+			sound.Loaded:Fire()
+		end
+	else
+		local clip = remaining[key]
+		assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
+		remaining[key] = nil
 	end
-	remaining[key] = nil
 end
 assert(next(remaining) == nil, "An audio cue missed the preload")
+for category in catalog.rangeShots do
+	assert(#previews[category] == 2, "Each preview should reuse exactly two voices")
+	assert(player:GetAttribute("HORangePreviewReady_" .. category) == (category ~= "shotgun"))
+end
 assert(instances[1].Name == "HostileOrdersEffects" and math.abs(instances[1].Volume - 0.2) < 0.001)
 assert(instances[2].Name == "HostileOrdersMusic" and instances[2].Volume == 0.5)
 assert(#played == 1 and played[1].Name == "HostileOrders_staging" and played[1].Looped)
@@ -225,27 +236,37 @@ local function expectShot(category, pulse, sound)
 	character:SetAttribute("ShotPulse", pulse)
 	assert(#played == previous + 1)
 	local fired = played[#played]
-	assert(fired.TimePosition == 0 and fired.SoundGroup == instances[1] and fired.Parent == services.SoundService)
+	assert(fired.SoundGroup == instances[1] and fired.Parent == services.SoundService)
 	if sound then
 		assert(fired == sound, "Incorrect Creator Store preview")
+		assert(fired.TimePosition == fired.PlaybackRegion.Min, "Preview started before its selected report")
 	else
 		assert(fired.Name == "HostileOrders_shot", "The standard shot did not play")
+		assert(fired.TimePosition == 0)
 	end
 end
-expectShot("ar", 1, previews.ar)
-previews.ar.TimePosition = 0.2
-expectShot("ar", 2, previews.ar)
-expectShot("pistol", 3, previews.pistol)
+expectShot("ar", 1, previews.ar[1])
+expectShot("ar", 2, previews.ar[2])
+previews.ar[1].TimePosition = 0.2
+expectShot("ar", 3, previews.ar[1])
+expectShot("pistol", 4, previews.pistol[1])
+player:SetAttribute("HORangeOriginalShots", true)
+assert(not previews.ar[1].IsPlaying and not previews.ar[2].IsPlaying and not previews.pistol[1].IsPlaying)
+expectShot("ar", 5)
+player:SetAttribute("HORangeOriginalShots", false)
+expectShot("ar", 6, previews.ar[2])
 catalog.clips.heavy.granted = false
-expectShot("shotgun", 4)
-previews.shotgun.IsLoaded = true
-expectShot("shotgun", 5, previews.shotgun)
-expectShot("smg", 6)
+expectShot("shotgun", 7)
+previews.shotgun[2].IsLoaded = true
+previews.shotgun[2].Loaded:Fire()
+assert(player:GetAttribute("HORangePreviewReady_shotgun") == true)
+expectShot("shotgun", 8, previews.shotgun[2])
+expectShot("smg", 9)
 player:SetAttribute("InCampaign", true)
 player:SetAttribute("InRange", false)
-for _, preview in previews do
-	assert(not preview.IsPlaying, "A preview continued playing after leaving the range")
+for _, pair in previews do
+	assert(not pair[1].IsPlaying and not pair[2].IsPlaying, "A preview continued playing after leaving the range")
 end
-expectShot("ar", 7)
+expectShot("ar", 10)
 
 print("Audio client mock passed session routing, Creator Store previews and fallback, mixing, positional playback, decoys, Hardcore feedback, and disconnect cleanup")
