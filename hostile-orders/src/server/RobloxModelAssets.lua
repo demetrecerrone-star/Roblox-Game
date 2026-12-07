@@ -11,6 +11,11 @@ local bodyNames = {
 	"LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
 	"LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
 }
+local function findTemplate(name)
+	local templates = ServerStorage:FindFirstChild("HostileOrdersModelTemplates")
+	return templates and templates:FindFirstChild(name)
+end
+
 local civilianModels = {}
 local loading = false
 
@@ -69,6 +74,9 @@ function Assets.warm()
 	end
 	loading = true
 	for name, outfitId in pairs(civilianOutfits) do
+		if findTemplate(name) then
+			continue
+		end
 		task.spawn(function()
 			for attempt = 1, 2 do
 				local ok, body = pcall(loadCivilian, name, outfitId)
@@ -85,8 +93,7 @@ function Assets.warm()
 end
 
 function Assets.clone(name)
-	local templates = ServerStorage:FindFirstChild("HostileOrdersModelTemplates")
-	local source = civilianModels[name] or (templates and templates:FindFirstChild(name))
+	local source = findTemplate(name) or civilianModels[name]
 	return if source and source:IsA("Model") then source:Clone() else nil
 end
 

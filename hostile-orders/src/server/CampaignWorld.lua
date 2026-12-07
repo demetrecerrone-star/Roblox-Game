@@ -1,6 +1,7 @@
 local Layouts = require(script.Parent.CampaignLayouts)
+local Models = require(script.Parent.CampaignModels)
 
-local World = {}
+local World = {FreightTerminalSide = 4.5}
 local rgb = Color3.fromRGB
 
 local themes = {
@@ -106,6 +107,59 @@ local function makeBoundary(parent, origin, zone, palette)
 	end
 end
 
+local function scenery(parent, origin, zone, key, x, z, height, scale, yaw, solid)
+	local frame = World.frame(origin, zone, x, z, height) * CFrame.Angles(0, yaw or 0, 0)
+	local model = Models.place(parent, key, frame, scale)
+	if model and solid then
+		local size = model:GetAttribute("StoreSize") * scale
+		local blocker = block(model, "SceneryCollision", frame * CFrame.new(0, size.Y / 2, 0), size,
+			Color3.new(), Enum.Material.SmoothPlastic, true)
+		blocker.Transparency = 1
+	end
+	return model
+end
+
+-- Store props on the edges of the scene give each setting a distinct silhouette.
+-- The central lane stays open for the cast, camera, and checkpoint approaches.
+local sceneProps = {
+	freight = {"CampaignCargoCrate", "CampaignCargoPallet"},
+	dock = {"CampaignCargoCrate", "CampaignHarborVan"},
+	plaza = {"CampaignCityBench", "CampaignCityPlanter"},
+	street = {"CampaignBusShelter", "CampaignStreetLamp"},
+	archive = {"CampaignFilingCabinet", "CampaignArchiveShelf"},
+	office = {"CampaignOfficeChair", "CampaignWorkstation"},
+	desert = {"CampaignRelayDish", "CampaignCargoPallet"},
+	mountain = {"CampaignVentUnit", "CampaignCargoCrate"},
+	relay = {"CampaignRelayDish", "CampaignUtilityPipe"},
+	transit = {"CampaignStationSeating", "CampaignTransitKiosk"},
+	clinic = {"CampaignSupplyCart", "CampaignReceptionConsole"},
+	executive = {"CampaignConferenceTable", "CampaignCityPlanter"},
+	foundry = {"CampaignDuct", "CampaignUtilityPipe"},
+	coast = {"CampaignCityBench", "CampaignRelayDish"},
+}
+
+local function dressScene(parent, origin, zone)
+	local props = sceneProps[zone.style]
+	for index, key in ipairs(props) do
+		local side = if index == 1 then -1 else 1
+		local scale = if key == "CampaignBusShelter" then 0.45 elseif key == "CampaignConferenceTable" then 0.58 else 0.8
+		local x = side * math.min(zone.sideSize / 2 - 6, 13.5)
+		scenery(parent, origin, zone, key, x, 11 + 3 * index, 0, scale, side * math.pi / 2, true)
+	end
+	local backdrop = if zone.style == "plaza" then "CampaignStreetFront"
+		elseif zone.style == "executive" then "CampaignExecutiveFront"
+		elseif zone.style == "freight" or zone.style == "dock" then "CampaignWharfOffice" else nil
+	if backdrop then
+		for _, side in {-1, 1} do
+			scenery(parent, origin, zone, backdrop, side * (zone.sideSize / 2 + 13), 10, -2, 0.58,
+				-side * math.pi / 2)
+		end
+	end
+	if zone.name == "Evacuation Walk" then
+		scenery(parent, origin, zone, "CampaignAmbulance", -zone.sideSize / 2 - 7, 7, -1, 0.8, math.pi)
+	end
+end
+
 local function architecture(parent, origin, zone, palette)
 	local sideEdge = zone.sideSize / 2
 	local normalSide = sideEdge - 5
@@ -124,19 +178,20 @@ local function architecture(parent, origin, zone, palette)
 	if style == "freight" or style == "dock" then
 		for _, side in {-1, 1} do
 			local x = side * normalSide
-			plot("FreightContainer", x, -4, 4.05, 7.6, 8.1, 17.2, if side > 0 then accent:Lerp(base, 0.43) else light, Enum.Material.Metal, true)
-			for z = -11, 3, 2 do
-				plot("ContainerRib", x + side * -3.86, z, 4.05, 0.25, 7.9, 0.38, base, Enum.Material.Metal, false)
+			if not Layouts.hasSideGate(zone, side) then
+				for _, forward in {-10, -4, 2} do
+					scenery(parent, origin, zone, "CampaignCargoCrate", x, forward, 0, 1.36, side * math.pi / 2, true)
+				end
+				scenery(parent, origin, zone, "CampaignCargoPallet", x, -4, 6.1, 1.36, side * math.pi / 2, true)
 			end
 			if style == "dock" then
 				plot("PierPost", side * (sideEdge - 2), 13, -4, 3.4, 12, 3.4, base, Enum.Material.Metal, false)
 			end
 		end
 		if zone.name == "Freight Stacks" then
-			plot("Freight Control Desk", 0, -10, 1.25, 3.5, 2.5, 2.15, base, Enum.Material.Metal, true)
-			plot("Freight Control Display", 0, -9.62, 3.03, 2.45, 0.95, 0.24, accent, Enum.Material.Neon, false)
+			scenery(parent, origin, zone, "CampaignFreightConsole", World.FreightTerminalSide, -10, 0, 1, math.pi, true)
 			for _, side in {-1, 1} do
-				plot("Freight Pallet Cover", side * 6.7, 0, 1.35, 4.15, 2.7, 3.15, light, Enum.Material.WoodPlanks, true)
+				scenery(parent, origin, zone, "CampaignCargoPallet", side * 6.7, 0, 0, 1.05, side * math.pi / 2, true)
 			end
 		end
 		if style == "freight" then
@@ -147,28 +202,26 @@ local function architecture(parent, origin, zone, palette)
 		end
 	elseif style == "street" then
 		for _, side in {-1, 1} do
-			local x = side * (sideEdge - 5)
-			plot("StreetFrontage", x, 0, 8.5, 8, 17, 31, if side > 0 then light else base, Enum.Material.Brick, true)
-			for index = -1, 1 do
-				for _, height in {3.6, 10.6} do
-					plot("StreetGlass", x - side * 4.11, index * 8, height, 0.12, 4.5, 4.9, accent:Lerp(base, 0.35), Enum.Material.Glass, false)
+			if not Layouts.hasSideGate(zone, side) then
+				for _, forward in {-12, 7} do
+					scenery(parent, origin, zone, "CampaignStreetFront", side * (sideEdge - 2), forward, 0, 0.83,
+						-side * math.pi / 2, true)
 				end
 			end
-			plot("StreetAwning", x - side * 1.8, 0, 6.1, 10, 0.32, 29, accent, Enum.Material.Metal, false)
 		end
 	elseif style == "archive" or style == "office" then
 		for _, side in {-1, 1} do
 			local x = side * normalSide
 			if style == "archive" then
 				for _, row in {-9, 7} do
-					plot("RecordShelf", x, row, 3.9, 6.6, 7.8, 8.6, base, Enum.Material.Metal, true)
-					for level = 1, 3 do
-						plot("ArchiveIndex", x - side * 3.38, row, level * 2, 0.18, 0.8, 7.8, accent:Lerp(light, level / 6), Enum.Material.SmoothPlastic, false)
+					if not Layouts.hasSideGate(zone, side) then
+						scenery(parent, origin, zone, "CampaignArchiveShelf", x, row, 0, 0.94, side * math.pi / 2, true)
 					end
 				end
 			else
-				plot("OfficeDesk", x, -8, 1.65, 7.4, 3.3, 10.5, base, Enum.Material.Wood, true)
-				plot("DeskMonitor", x, -8, 4.0, 0.8, 2, 3.8, accent, Enum.Material.SmoothPlastic, false)
+				if not Layouts.hasSideGate(zone, side) then
+					scenery(parent, origin, zone, "CampaignWorkstation", x, -8, 0, 0.95, side * math.pi / 2, true)
+				end
 				plot("OfficePartition", x, 10, 3.9, 0.38, 7.8, 9, light, Enum.Material.Glass, true, 0.35)
 			end
 		end
@@ -201,7 +254,10 @@ local function architecture(parent, origin, zone, palette)
 		for _, side in {-1, 1} do
 			local x = side * normalSide
 			plot("ClinicPartition", x, -4, 4.4, 0.42, 8.8, 22, light, Enum.Material.Glass, true, 0.38)
-			plot("ClinicCounter", x + side * 1.8, -5, 1.65, 3.2, 3.3, 13, base, Enum.Material.SmoothPlastic, true)
+			if not Layouts.hasSideGate(zone, side) then
+				scenery(parent, origin, zone, "CampaignReceptionConsole", x - side * 2.9, -5, 0, 0.9,
+					side * math.pi / 2, true)
+			end
 			plot("ClinicFrame", x, -4, 8.9, 0.63, 0.26, 22.5, accent, Enum.Material.Metal, false)
 		end
 	elseif style == "executive" then
@@ -218,14 +274,6 @@ local function architecture(parent, origin, zone, palette)
 			plot("FoundryChamber", side * normalSide, 0, 4.4, 8, 8.8, 22, light, Enum.Material.Brick, true)
 			plot("FoundryFlue", side * normalSide, -5, 12.5, 3, 7.5, 3, base, Enum.Material.Metal, false)
 			plot("FoundryBeam", side * (sideEdge - 4), 6, 9.04, 8.8, 0.48, 20, accent, Enum.Material.Metal, false)
-		end
-	elseif style == "plaza" or style == "coast" then
-		for _, side in {-1, 1} do
-			local x = side * (sideEdge - 5.5)
-			for _, offset in {-7, 9} do
-				plot("Planter", x, offset, 1.7, 6.2, 3.4, 5.5, base, Enum.Material.Slate, true)
-				plot("Topiary", x, offset, 4.1, 3.9, 2.4, 3.75, rgb(86, 116, 86), Enum.Material.Grass, false)
-			end
 		end
 	end
 	-- Trim is below the root collider, leaving the route open from each checkpoint.
@@ -267,6 +315,7 @@ local function makeLanding(parent, origin, zone, palette, layout)
 	guideExit(parent, origin, zone, palette)
 	if zone.name then
 		architecture(parent, origin, zone, palette)
+		dressScene(parent, origin, zone)
 		zoneSign(parent, zone, origin, palette)
 	end
 end

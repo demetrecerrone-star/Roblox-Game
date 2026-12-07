@@ -1,13 +1,56 @@
+local fs = require("@lune/fs")
 local Fixture = require("./geometry_fixture")
 local Roblox = require("@lune/roblox")
 local Catalog = require("../../src/shared/CampaignCatalog")
 local workspace = Fixture.newInstance("Workspace")
+local templates = {}
+local function cloneStoreModel(key)
+	local template = templates[key]
+	if not template then
+		template = Roblox.deserializeModel(fs.readFile("assets/roblox-model-templates/" .. key .. ".rbxmx"))[1]
+		assert(template:GetAttribute("CreatorStoreAssetId") and template:GetAttribute("CreatorStoreModelName"), key)
+		local meshes = 0
+		for _, part in template:GetDescendants() do
+			if part:IsA("BasePart") then
+				assert(part.Anchored and not part.CanCollide and not part.CanQuery and not part.CanTouch, key)
+			end
+			if part:IsA("MeshPart") or part:IsA("SpecialMesh") then
+				assert(part.MeshId ~= "", key .. " is missing its Store mesh")
+				meshes += 1
+			end
+			assert(not part:IsA("LuaSourceContainer") and not part:IsA("ProximityPrompt"), key)
+		end
+		assert(meshes > 0, key)
+		templates[key] = template
+	end
+	local model = Fixture.newInstance("Model")
+	model.Name = template.Name
+	model.GetAttribute = function(_, name) return template:GetAttribute(name) end
+	model.GetDescendants = Fixture.parts
+	for _, original in template:GetDescendants() do
+		if original:IsA("BasePart") then
+			local copy = Fixture.newInstance(original.ClassName)
+			copy.Name = original.Name
+			copy.Size = original.Size
+			copy.CFrame = original.CFrame
+			copy.CanCollide = original.CanCollide
+			copy.CanQuery = original.CanQuery
+			copy.IsA = function(_, name) return name == "BasePart" end
+			copy.Parent = model
+		end
+	end
+	return model
+end
+
 local module = Fixture.serverModuleLoader(workspace, {
 	Instance = {new = Fixture.newInstance},
-	script = {Parent = {CampaignLayouts = "CampaignLayouts"}},
-})
+	script = {Parent = {
+		CampaignLayouts = "CampaignLayouts", CampaignModels = "CampaignModels", RobloxModelAssets = "RobloxModelAssets",
+	}},
+}, {RobloxModelAssets = {clone = cloneStoreModel}})
 local Layouts = module("CampaignLayouts")
 local World = module("CampaignWorld")
+local Models = module("CampaignModels")
 local Cinematics = module("CampaignCinematics")
 local CFrame, Vector3 = Roblox.CFrame, Roblox.Vector3
 
@@ -26,6 +69,19 @@ for number, mission in Catalog.Missions do
 	local parts = Fixture.parts(geometry)
 	checked(#parts >= 60 and #parts <= 260, mission.title .. " exceeds the stage scenery budget")
 	local sceneNames = {}
+	local sceneMeshes = 0
+	for _, child in geometry.Children do
+		if child.ClassName == "Model" and child:GetAttribute("CreatorStoreAssetId") then
+			sceneMeshes += 1
+		end
+	end
+	checked(sceneMeshes >= #layout.zones * 2, mission.title .. " is missing its authored scene models")
+	for index in mission.objectives do
+		local key = Models.forObjective(mission.id, index)
+		if key and key:match("^Campaign") then
+			cloneStoreModel(key)
+		end
+	end
 	for _, part in parts do
 		if part.Name == "WaypointSign" then
 			for _, child in part.Children do
@@ -109,7 +165,7 @@ for number, mission in Catalog.Missions do
 			local portal = pair[2] + Vector3.yAxis * 2.85
 			local center = origin + Vector3.new(pair[1].x, pair[1].y + 2.85, pair[1].z)
 			local approach = workspace:Raycast(center, portal + direction * pair[3] * 0.01 - center, params)
-			checked(not approach, mission.title .. " path to " .. (pair[1].name or "landing") .. " is blocked")
+			checked(not approach, mission.title .. " path to " .. (pair[1].name or "landing") .. " is blocked by " .. (approach and approach.Instance.Parent.Name .. "/" .. approach.Instance.Name or "nothing"))
 		end
 	end
 end

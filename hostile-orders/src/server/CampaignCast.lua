@@ -207,7 +207,8 @@ end
 local function outfit(name)
 	local identity = operatorsByName[name]
 	local style = wardrobes[name] or wardrobes.Witness
-	local asset = if identity or style.guard then "Soldier" else style.body or "Civilian"
+	local asset = if name == "ExecutiveSecurity" or (identity and identity.FactionId == "faction.harrow") then "SoldierAlt"
+		elseif identity or style.guard then "Soldier" else style.body or "Civilian"
 	local model = Assets.clone(asset)
 	if not model then
 		return if identity then Operators.BuildPreview(identity.FactionId, identity.Id) else makeWardrobeRig(name)

@@ -17,8 +17,14 @@ end
 
 local Operators = load("src/shared/OperatorAppearance.lua")
 local useNative = false
+local bundled = false
 local function cloneNative(key)
 	if not useNative then return nil end
+	if bundled then
+		local model = Roblox.deserializeModel(fs.readFile("assets/roblox-model-templates/" .. key .. ".rbxmx"))[1]
+		model:SetAttribute("TestSource", key)
+		return model
+	end
 	local rig = Roblox.Instance.new("Model")
 	rig:SetAttribute("TestSource", key)
 	local proxy = Operators.BuildPreview("faction.rookwell", "operator.mason")
@@ -229,7 +235,7 @@ for index, subject in subjects do
 		assert(appearance:GetAttribute("OperatorId") == "operator.graves")
 	end
 	if subject.name == "Opposing guard" then
-		assert(appearance:GetAttribute("TestSource") == "Soldier")
+		assert(appearance:GetAttribute("TestSource") == (if subject.appearance == "ExecutiveSecurity" then "SoldierAlt" else "Soldier"))
 		local guardColor = tostring(appearance.PrimaryPart.Color)
 		assert(not guardColors[guardColor])
 		guardColors[guardColor] = true
@@ -264,5 +270,26 @@ for index, subject in subjects do
 		end
 	end
 end
+bundled = true
+for _, name in {"Mason", "Vega", "Graves", "Sable", "Mercer", "Witness", "Vale", "RelaySecurity", "ExecutiveSecurity"} do
+	local rig = Cast.create(name, nativeFloor, nativeFacing)
+	local model = rig.model
+	local left, right = model.LeftFoot, model.RightFoot
+	near(math.min(left.CFrame.Position.Y - left.Size.Y / 2, right.CFrame.Position.Y - right.Size.Y / 2), nativeFloor.Y)
+	near(model.Head.CFrame.Position.Y - nativeFloor.Y, 4.2)
+	local headMesh = if model.Head:IsA("MeshPart") then model.Head else model.Head:FindFirstChildOfClass("SpecialMesh")
+	assert(headMesh and (headMesh.MeshId ~= "" or headMesh.MeshType == Roblox.Enum.MeshType.Head), name)
+	local asset = model:GetAttribute("TestSource")
+	if name == "Sable" or name == "ExecutiveSecurity" then
+		assert(asset == "SoldierAlt", name)
+	end
+	if asset == "Civilian" or asset == "CivilianWoman" then
+		assert(model:GetAttribute("RobloxOutfitId"), name)
+		assert(model.RobloxAvatarAccessories:FindFirstChild("Roblox Hair"), name .. " is missing imported hair")
+	end
+	Cast.cue({rig}, name, 1)
+	model:Destroy()
+end
+
 assert(cosmeticOnly > 15, "The test must cover rays that would hit a queried costume part")
 print(("Campaign cast verified scene and gameplay appearances, floor/head alignment, dialogue poses, and %d unchanged gameplay rays."):format(comparisons))

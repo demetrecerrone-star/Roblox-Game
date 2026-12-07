@@ -8,6 +8,7 @@ local Rules = require(shared:WaitForChild("CampaignRules"))
 local Profiles = require(script.Parent:WaitForChild("ProfileService"))
 local Layouts = require(script.Parent.CampaignLayouts)
 local World = require(script.Parent.CampaignWorld)
+local Models = require(script.Parent.CampaignModels)
 local Cinematics = require(script.Parent.CampaignCinematics)
 local Screen = require(script.Parent.CampaignSceneSession)
 local Cast = require(script.Parent.CampaignCast)
@@ -126,16 +127,20 @@ local function recoverFallenPlayer(session)
 	end)
 end
 
-local function preparePrompt(session, name, action, position, callback, compact)
-	local accent = World.accent(session.layout)
-	local size = if compact then Vector3.new(1.5, 0.65, 1.1) else Vector3.new(2.3, 2.2, 1.5)
-	local device = part(session.stage, name, position, size, Color3.fromRGB(40, 46, 52), Enum.Material.Metal, false)
+local function preparePrompt(session, name, action, position, callback, visual)
+	local device = part(session.stage, name, position, Vector3.one * 0.2, Color3.new(), Enum.Material.SmoothPlastic, false)
+	device.Transparency = 1
 	device.CanQuery = false
 	device.CanTouch = false
-	local signal = part(device, "InteractionLight", position + Vector3.yAxis * (size.Y / 2 + 0.04),
-		Vector3.new(size.X - 0.15, 0.08, size.Z - 0.15), accent, Enum.Material.Neon, false)
-	signal.CanQuery = false
-	signal.CanTouch = false
+	if visual then
+		local frame = visual.frame
+		if visual.actor then
+			local rig = Cast.create(visual.key, frame.Position, frame.Position + frame.LookVector)
+			rig.model.Parent = device
+		else
+			Models.place(device, visual.key, frame, visual.scale)
+		end
+	end
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = action
 	prompt.ObjectText = name
@@ -242,19 +247,31 @@ local function finishScene(session, phase)
 	return true
 end
 
+local function promptVisual(session, zone, key, side, forward, height, scale)
+	if not key then
+		return nil
+	end
+	local frame = World.frame(session.origin, zone, side, forward, height or 0) * CFrame.Angles(0, math.pi, 0)
+	local actorVisual = not key:match("^Campaign")
+	return { key = key, frame = frame, scale = scale, actor = actorVisual }
+end
+
 local function evidenceProps(session)
 	for index, evidence in session.state.mission.evidence do
 		if not session.state.evidence[evidence.id] then
 			local missionNumber = session.state.mission.number
 			local side = if (index + missionNumber) % 2 == 0 then 1 else -1
-			local position = localPoint(session, session.layout.zones[index], side * 10.8, 3 + index * 2.5, 0.36)
+			local zone = session.layout.zones[index]
+			local forward = 3 + index * 2.5
+			local position = localPoint(session, zone, side * 10.8, forward, 0.88)
+			local model = if index == 2 then "CampaignBriefcase" else "CampaignDispatchRecord"
 			local device
 			device = preparePrompt(session, evidence.title, "Collect evidence", position, function()
 				if Rules.collectEvidence(session.state, evidence.id) then
 					device:Destroy()
 					session.player:SetAttribute("CampaignSubtitle", "Evidence collected · " .. evidence.title)
 				end
-			end, true)
+			end, promptVisual(session, zone, model, side * 10.8, forward, 0, 0.78))
 		end
 	end
 end
@@ -377,7 +394,7 @@ local function escortObjective(session, stage, objective, zone)
 			else
 				setDisplay(session, "Wait here for " .. companionName, zone.name)
 			end
-		end)
+		end, promptVisual(session, zone, "CampaignCargoPallet", -3.2, zone.forwardSize / 2 - 7, 0, 0.52))
 		task.spawn(function()
 			local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
 			local arrivalStarted
@@ -415,10 +432,11 @@ local function encounter(session, stage, objective, zone)
 	local action = if details then details.action else "Begin"
 	local holdInstruction = if details then details.status else "Hold the area"
 	local holdSeconds = if details then details.seconds else encounterHoldSeconds
-	local startingPoint = localPoint(session, zone, 0, -10, 1.15)
+	local side = if details then World.FreightTerminalSide else 0
+	local startingPoint = localPoint(session, zone, side, if details then -12 else -10, 1.15)
 	local support
 	if details and details.support then
-		support = Cast.create(details.support, localPoint(session, zone, 0, -7.7, 0), startingPoint)
+		support = Cast.create(details.support, localPoint(session, zone, side - 1.9, -7.7, 0), startingPoint)
 		support.model.Parent = stage
 	end
 	setWaypoint(session, startingPoint, if details then station else "Start encounter")
@@ -496,7 +514,7 @@ local function encounter(session, stage, objective, zone)
 				task.wait(0.18)
 			end
 		end)
-	end)
+	end, if details then nil else promptVisual(session, zone, "CampaignFreightConsole", 0, -10, 0, 0.86))
 end
 
 local function gameplay(session, stage)
@@ -533,7 +551,7 @@ local function gameplay(session, stage)
 						save(session)
 						showStage(session)
 					end
-				end, true)
+				end, promptVisual(session, zone, "CampaignFilingCabinet", (index - 2) * 7, 7 + index * 3, 0, 0.7))
 		end
 		trackNextRecord()
 	elseif objective.kind == "escort" then
@@ -550,7 +568,8 @@ local function gameplay(session, stage)
 		setWaypoint(session, position, zone.name)
 		preparePrompt(session, objective.prompt, action, position, function()
 			objectiveComplete(session, objective)
-		end, objective.kind == "collect")
+		end, promptVisual(session, zone, Models.forObjective(session.state.mission.id,
+			session.state.checkpoint.objectiveIndex + 1), 0, forward, 0, 0.8))
 	end
 end
 

@@ -31,7 +31,7 @@ assert {
     for name in ("Config", "Match", "MatchRules", "Arsenal", "ProfileService", "Progression", "MapService",
                  "CombatService", "MovementService", "RangeService", "CampaignService", "ZombiesService",
                  "PartyService", "QueueRules", "OperatorService", "SideModes", "MapPreview", "TeamMinimap", "TeammateMarkers", "CampaignLayouts",
-                 "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
+                 "CampaignWorld", "CampaignModels", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
                  "TitleMenu", "LobbyMenu", "MenuBackdrop", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
                  "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance", "InfectedVisualAssets", "RobloxModelAssets")
@@ -58,5 +58,18 @@ for parent, models in (
         for item in descendants:
             if item.attrib["class"] == "MeshPart":
                 assert item.findtext('./Properties/bool[@name="CanQuery"]') == "false", name
+campaign_store = [template for template in server_templates.findall("Item")
+                  if (template.findtext('./Properties/string[@name="Name"]') or "").startswith("Campaign")]
+assert len(campaign_store) >= 27
+for template in campaign_store + [model_child(server_templates, "Civilian"), model_child(server_templates, "CivilianWoman")]:
+    name = template.findtext('./Properties/string[@name="Name"]')
+    descendants = list(template.iter("Item"))
+    assert all(item.get("class") in visual_classes | {"Part", "SpecialMesh"} for item in descendants), name
+    assert any(item.get("class") in {"MeshPart", "SpecialMesh"} for item in descendants), name
+    for item in descendants:
+        if item.get("class") in {"MeshPart", "Part"}:
+            assert item.findtext('./Properties/bool[@name="Anchored"]') == "true", name
+            assert all(item.findtext(f'./Properties/bool[@name="{prop}"]') == "false"
+                       for prop in ("CanCollide", "CanTouch", "CanQuery")), name
 print("Place XML contains the expected scripts, modules, and Roblox visual models.")
 PY

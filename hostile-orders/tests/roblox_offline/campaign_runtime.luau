@@ -247,7 +247,18 @@ local stored, saves = {}, 0
 local modules = {
 	CampaignCatalog = Catalog,
 	CampaignRules = Rules,
-	RobloxModelAssets = {clone = function() return nil end},
+	RobloxModelAssets = {clone = function(key)
+		if not key:match("^Campaign") then
+			return nil
+		end
+		local model = instance("Model")
+		model.Name = key
+		model:SetAttribute("StoreSize", Vector3.new(2, 2.6, 2))
+		local body = instance("Part")
+		body.CFrame = CFrame.new(0, 1.3, 0)
+		body.Parent = model
+		return model
+	end},
 	ProfileService = {
 		getCampaignProgress = function(player)
 			if player:GetAttribute("ProfileStatus") ~= "Ready" then
@@ -339,6 +350,13 @@ local function findPrompt(player, action, object)
 	for _, item in stageFor(player):GetDescendants() do
 		if item:IsA("ProximityPrompt") and item.ActionText == action and (not object or item.ObjectText == object) then
 			assert(not found, "Ambiguous prompt: " .. action)
+			local anchor = item.Parent
+			assert(anchor.Transparency == 1 and not anchor.CanCollide and not anchor.CanTouch and not anchor.CanQuery)
+			if action ~= "Start backup" and action ~= "Start escort" and action ~= "Skip scene" and action ~= "Start next mission" then
+				local visual = assert(anchor:FindFirstChildOfClass("Model"), "Missing model for " .. item.ObjectText)
+				local part = assert(visual:FindFirstChildOfClass("Part"))
+				assert((anchor.Position - part.Position).Magnitude < 8, item.ObjectText .. " is too far from its model")
+			end
 			found = item
 		end
 	end
@@ -489,7 +507,17 @@ for number, mission in Catalog.Missions do
 			local startPosition = starter.Parent.Position
 			if number == 1 then
 				assert(starter.ObjectText == "Freight terminal" and action == "Start backup")
-				assert(stageFor(owner):FindFirstChild("Vega"), "Vega must be present at the terminal")
+				local stage = stageFor(owner)
+				assert(stage:FindFirstChild("Vega"), "Vega must be present at the terminal")
+				local terminal
+				for _, item in stage.Parent:GetDescendants() do
+					if item.Name == "CampaignFreightConsole" then
+						assert(not terminal, "Freight Stacks must have one terminal")
+						terminal = item:FindFirstChildOfClass("Part")
+					end
+				end
+				assert(terminal and (terminal.Position - startPosition).Magnitude < 3,
+					"The freight terminal prompt must be next to its model")
 				starter.Triggered:Fire(outsider)
 				assert(starter.Parent ~= nil, "A different session started the freight defense")
 			end

@@ -25,7 +25,9 @@ On Android, the lobby gives Standard, Hardcore, Zombies, and Campaign their own 
 
 ## Model sources
 
-Campaign guards and operator previews use Roblox's Rthro soldier meshes. Zombies use the Drooling Zombie kit body, and armored infected use soldier gear with the zombie face. Civilian NPCs use Roblox's Man and Woman avatar outfits when the avatar service loads them. The models use Hostile Orders movement, dialogue, and combat. [Roblox NPC kit](https://create.roblox.com/docs/resources/npc-kit) · [Roblox avatar packages](https://en.help.roblox.com/hc/en-us/articles/203313700-How-do-I-make-my-Avatar-a-girl-or-boy)
+The Campaign cast uses two Roblox soldier rigs and bundled Man and Woman avatar models with clothing and faction details for each role. Zombies use the Drooling Zombie kit body, and armored infected use soldier gear with the zombie face. The models use Hostile Orders movement, dialogue, and combat. [Roblox NPC kit](https://create.roblox.com/docs/resources/npc-kit) · [Roblox avatar packages](https://en.help.roblox.com/hc/en-us/articles/203313700-How-do-I-make-my-Avatar-a-girl-or-boy)
+
+Campaign scenery and interaction props use Creator Store meshes, including the freight terminal, cargo crates, municipal fixtures, street facades, office furniture, and archived dispatches. The campaign controls the prompts and checkpoint state. [Synty City Pack](https://create.roblox.com/store/asset/6933556508/Synty-City-Pack) · [Roblox Interior Props](https://create.roblox.com/store/asset/10981024261/Space-Station-Interior-Props) · [Duvall House Furniture Pack](https://create.roblox.com/store/asset/10847897579/Duvall-House-Furniture-Pack) · [Duvall House Props Pack](https://create.roblox.com/store/asset/10840642581/Duvall-House-Props-Pack)
 
 The City Props Pack supplies street lamps, dumpsters, and rooftop HVAC units across the multiplayer maps. These pieces are visual scenery and leave the established collision and spawn layout intact. [Roblox City Props Pack](https://create.roblox.com/store/asset/6370681139/City-Props-Pack)
 
