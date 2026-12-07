@@ -379,7 +379,13 @@ do
 		if loadingPlayer:GetAttribute("ProfileStatus") ~= "Ready" then
 			return nil, "Loading settings."
 		end
-		if action == "setSettings" then
+		if action == "getSettings" then
+			self.Reads = (self.Reads or 0) + 1
+			if (self.RejectReads or 0) > 0 then
+				self.RejectReads -= 1
+				return nil, "Please wait before trying again."
+			end
+		elseif action == "setSettings" then
 			if self.RejectSave then
 				self.RejectSave = false
 				return nil, "Please wait before trying again."
@@ -407,6 +413,25 @@ do
 	controller.edit({ lookSensitivityY = 1.75 })
 	table.remove(resume, 1)()
 	assert(#resume == 0 and saved.lookSensitivityY == 1.75 and controller.status() == "Settings applied")
+
+	request.RejectReads = 1
+	local readsBefore = request.Reads
+	local recovered = settingsController.new(loadingPlayer, scope, settingsRules, function() end)
+	assert(request.Reads == readsBefore + 1 and #resume == 1, "Startup should retry a failed settings read once.")
+	recovered.edit({ lookSensitivityY = 2 })
+	recovered.save()
+	table.remove(resume, 1)()
+	assert(recovered.get().fieldOfView == 80 and recovered.get().lookSensitivityY == 2)
+	assert(saved.lookSensitivityY == 1.75 and #resume == 1, "Queued edits must wait for the settings request cooldown.")
+	table.remove(resume, 1)()
+	assert(request.Reads == readsBefore + 2 and saved.lookSensitivityY == 2 and #resume == 0)
+
+	request.RejectReads = 2
+	readsBefore = request.Reads
+	settingsController.new(loadingPlayer, scope, settingsRules, function() end)
+	assert(#resume == 1)
+	table.remove(resume, 1)()
+	assert(request.Reads == readsBefore + 2 and #resume == 0, "Persistent settings load failures must stop after one retry.")
 	workspaceTask.delay = originalDelay
 end
 

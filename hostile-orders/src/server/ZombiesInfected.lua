@@ -165,9 +165,9 @@ function Infected.tick(enemy, target, params, now, delta)
 	local to = Vector3.new(target.X, from.Y, target.Z)
 	local displacement = to - from
 	local distance = displacement.Magnitude
-	local visible = lineClear(from, to, params)
 	local reach = if enemy.type == "containment_brute" then 7 else 4.6
-	if visible and distance >= 0.05 and distance <= reach and pivot.LookVector:Dot(displacement / distance) < 0.999 then
+	local inMeleeReach = (target - from).Magnitude <= reach and lineClear(from, target, params)
+	if inMeleeReach and distance >= 0.05 and pivot.LookVector:Dot(displacement.Unit) < 0.999 then
 		enemy.model:PivotTo(CFrame.lookAt(from, to))
 	end
 
@@ -176,7 +176,7 @@ function Infected.tick(enemy, target, params, now, delta)
 			enemy.telegraphUntil = nil
 			enemy.highlight.Enabled = false
 			pose(enemy, "Strike", now, 0.42)
-			if distance <= reach and visible then
+			if inMeleeReach then
 				return enemy.stats.damage
 			end
 		else
@@ -185,7 +185,7 @@ function Infected.tick(enemy, target, params, now, delta)
 		return nil
 	end
 
-	if distance <= reach and visible then
+	if inMeleeReach then
 		enemy.lastMoveAt = now
 		if now >= enemy.nextAttack then
 			enemy.nextAttack = now + (if enemy.type == "containment_brute" then 3.2 else 1.55)
@@ -205,6 +205,7 @@ function Infected.tick(enemy, target, params, now, delta)
 		return nil
 	end
 
+	local visible = lineClear(from, to, params)
 	if visible then
 		enemy.path = nil
 	else

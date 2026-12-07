@@ -56,7 +56,10 @@ local world = instance('Workspace')
 world.Now = 100
 world.DescendantAdded, world.DescendantRemoving = signal(), signal()
 local raycastParts = world.Raycast
-function world:Raycast() return if self.blocked then {} else nil end
+function world:Raycast(origin, direction, params)
+	if self.blocked then return {} end
+	return if params.FilterDescendantsInstances then raycastParts(self, origin, direction, params) else nil
+end
 local mobs = instance('Folder')
 mobs.Parent = world
 local scriptLoader = fixture.serverModuleLoader(world, {
@@ -115,6 +118,23 @@ local flanker = meleePivot + Vector3.zAxis * 3
 assert(Infected.tick(drifter, flanker, {}, drifter.nextAttack, 0.10) == drifter.stats.damage)
 assert(drifter.model:GetPivot().Position == meleePivot and drifter.model:GetPivot().LookVector:Dot(Vector3.zAxis) > 0.999,
 	'Infected must face a target that moves behind their swing without lunging')
+local elevationCheckAt = drifter.nextAttack + 0.05
+assert(not Infected.tick(drifter, meleePivot + Vector3.yAxis * 8, {}, elevationCheckAt, 0.10),
+	'Melee must miss a target directly above the infected but beyond its reach')
+local geometry = instance('Folder')
+local barrier = instance('Part')
+barrier.Size = Vector3.new(2.8, 0.5, 0.55)
+barrier.CFrame = CFrame.new(meleePivot + Vector3.new(0, 1.1, -1.4))
+barrier.Parent = geometry
+local geometryRay = { FilterDescendantsInstances = { geometry } }
+local raisedTarget = meleePivot + Vector3.new(0, 2.2, -2.8)
+assert(raycastParts(world, meleePivot, raisedTarget - meleePivot, geometryRay).Instance == barrier)
+assert(not raycastParts(world, meleePivot, Vector3.new(0, 0, -2.8), geometryRay))
+assert(not Infected.tick(drifter, raisedTarget, geometryRay, elevationCheckAt + 0.1, 0.10),
+	'Melee must follow the actual line to the player even if the floor-level path is clear')
+local kneeHeightTarget = drifter.model:GetPivot().Position + Vector3.new(0, 0.4, -2)
+assert(Infected.tick(drifter, kneeHeightTarget, {}, elevationCheckAt + 0.2, 0.10) == drifter.stats.damage,
+	'Melee must still hit a nearby, unobstructed target at ordinary playing height')
 local brute = actors.containment_brute
 local bossTarget = brute.model:GetPivot().Position - Vector3.zAxis * 5
 assert(not Infected.tick(brute, bossTarget, {}, 100.0, 0.1))
@@ -139,6 +159,14 @@ local nextWindupAt = brute.nextAttack + 0.05
 assert(not Infected.tick(brute, bossTarget, {}, nextWindupAt, 0.1) and brute.highlight.Enabled,
 	'The next boss swing needs a fresh telegraph')
 assert(Infected.tick(brute, bossTarget, {}, nextWindupAt + 0.8, 0.1) == brute.stats.damage)
+local bruteOrigin = brute.model:GetPivot().Position
+barrier.CFrame = CFrame.new(bruteOrigin + Vector3.new(0, 1.1, -2.5))
+for _, saferTarget in { bossTarget + Vector3.yAxis * 8, bossTarget + Vector3.yAxis * 2.2 } do
+	local swingAt = brute.nextAttack + 0.05
+	assert(not Infected.tick(brute, bossTarget, geometryRay, swingAt, 0.1) and brute.highlight.Enabled)
+	assert(not Infected.tick(brute, saferTarget, geometryRay, swingAt + 0.81, 0.1) and not brute.highlight.Enabled,
+		'The brute must recheck actual reach and cover when its windup finishes')
+end
 
 local original = getfenv()
 local heartbeat = signal()

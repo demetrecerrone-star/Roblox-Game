@@ -21,7 +21,7 @@ function SettingsController.new(player, shared, rules, onChange)
 	local busy = false
 	local loaded = false
 	local saveQueued = false
-	local saveScheduled = false
+	local requestScheduled = false
 	local status = ""
 	local controller = {}
 
@@ -46,13 +46,13 @@ function SettingsController.new(player, shared, rules, onChange)
 		onChange(current)
 	end
 
-	local function scheduleSave(callback)
-		if saveScheduled then
+	local function scheduleRequest(callback)
+		if requestScheduled then
 			return
 		end
-		saveScheduled = true
+		requestScheduled = true
 		task.delay(0.30, function()
-			saveScheduled = false
+			requestScheduled = false
 			callback()
 		end)
 	end
@@ -60,7 +60,7 @@ function SettingsController.new(player, shared, rules, onChange)
 	local function finish()
 		busy = false
 		if saveQueued and profileAvailable() then
-			scheduleSave(controller.save)
+			scheduleRequest(controller.save)
 		end
 	end
 
@@ -72,8 +72,8 @@ function SettingsController.new(player, shared, rules, onChange)
 		return status
 	end
 
-	function controller.load()
-		if loaded or busy then
+	local function load(retrying)
+		if loaded or busy or requestScheduled or not profileAvailable() then
 			return
 		end
 		busy = true
@@ -88,7 +88,16 @@ function SettingsController.new(player, shared, rules, onChange)
 				status = reason
 			end
 			finish()
+			if not snapshot and not retrying and profileAvailable() then
+				scheduleRequest(function()
+					load(true)
+				end)
+			end
 		end)
+	end
+
+	function controller.load()
+		load(false)
 	end
 
 	function controller.edit(patch)
@@ -112,7 +121,7 @@ function SettingsController.new(player, shared, rules, onChange)
 			status = "Waiting for your profile…"
 			return
 		end
-		if busy or saveScheduled then
+		if busy or requestScheduled then
 			saveQueued = true
 			return
 		end
@@ -136,7 +145,7 @@ function SettingsController.new(player, shared, rules, onChange)
 			end
 			finish()
 			if not snapshot and not retrying and profileAvailable() then
-				scheduleSave(function()
+				scheduleRequest(function()
 					submit(true)
 				end)
 			end
@@ -151,7 +160,7 @@ function SettingsController.new(player, shared, rules, onChange)
 		if profileAvailable() then
 			controller.load()
 			if not busy and saveQueued then
-				scheduleSave(controller.save)
+				scheduleRequest(controller.save)
 			end
 		end
 	end)
