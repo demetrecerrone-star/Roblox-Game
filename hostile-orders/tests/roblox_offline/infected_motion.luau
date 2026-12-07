@@ -221,11 +221,22 @@ local fetchStatus = {}
 local assetStatus = roblox.Enum.AssetFetchStatus
 local contentProvider = {}
 
-function contentProvider:PreloadAsync(ids, callback)
-	local request = { ids = table.clone(ids), thread = coroutine.running() }
+function contentProvider:PreloadAsync(targets, callback)
+	local request = { targets = table.clone(targets), ids = {}, thread = coroutine.running() }
+	local seen = {}
+	for _, target in request.targets do
+		assert(type(target) == 'table' and target:IsA('MeshPart'), 'Mesh preloading requires typed instances')
+		assert(not target.Parent and not target.Destroyed, 'Use detached meshes that can survive a zombie streaming out')
+		for _, id in {target.MeshId, target.TextureID} do
+			if id ~= '' and not seen[id] then
+				assert(type(id) == 'string' and id:match('^rbxassetid://%d+$'), 'Expected exact mesh and texture references')
+				seen[id] = true
+				table.insert(request.ids, id)
+			end
+		end
+	end
 	table.insert(preloads, request)
 	for _, id in request.ids do
-		assert(type(id) == 'string' and id:match('^rbxassetid://%d+$'), 'Preload must use exact asset URI strings')
 		fetchStatus[id] = assetStatus.Loading
 	end
 	local failedId = coroutine.yield()
@@ -521,10 +532,13 @@ assertVisualState(realDrifter, false)
 assertVisualState(secondDrifter, false)
 assert(#preloads == 2 and #scheduled == 1, 'Failure should queue one delayed retry')
 assert(realDrifter:FindFirstChild('InfectedAppearance') == fallbackAppearance)
+assert(not drifterPreload.targets[1].Destroyed and bulwarkPreload.targets[1].Destroyed,
+	'Release finished preload clones while preserving the retry targets')
 
 world.Now = scheduled[1].at + 0.01
 runScheduled()
 assert(#preloads == 3 and table.find(preloads[3].ids, drifterAsset), 'Retry should reuse the exact Drifter dependencies')
+assert(preloads[3].targets[1] == drifterPreload.targets[1], 'Retry should reuse the detached typed instances')
 assertVisualState(realDrifter, false)
 resumeWork(preloads[3].thread)
 advance(3)
@@ -576,4 +590,9 @@ advance(50)
 assertVisualState(failedDrifter, false)
 assertVisualState(realDrifter, true)
 assert(#preloads == 5 and #scheduled == 0, 'A permanently failed fetch should stop retrying without hiding the fallback')
+for _, request in preloads do
+	for _, target in request.targets do
+		assert(target.Destroyed, 'Completed or permanently failed requests must release their detached clones')
+	end
+end
 print('Infected motion passed: eight costumes, mesh readiness and retry, pose attachment, hit regions, attack timing, distance and cadence budgets')

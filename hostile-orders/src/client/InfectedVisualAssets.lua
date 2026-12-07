@@ -3,13 +3,17 @@ local ContentProvider = game:GetService("ContentProvider")
 local Assets = {}
 local requests = {}
 
-local function fetch(ids)
+local function assetKey(id)
+	return id:match("^rbxassetid://(%d+)$") or id:match("[?&]id=(%d+)") or id
+end
+
+local function fetch(targets, ids)
 	local statuses = {}
-	ContentProvider:PreloadAsync(ids, function(id, status)
-		statuses[id] = status
+	ContentProvider:PreloadAsync(targets, function(id, status)
+		statuses[assetKey(id)] = status
 	end)
 	for _, id in ipairs(ids) do
-		if statuses[id] ~= Enum.AssetFetchStatus.Success and ContentProvider:GetAssetFetchStatus(id) ~= Enum.AssetFetchStatus.Success then
+		if statuses[assetKey(id)] ~= Enum.AssetFetchStatus.Success and ContentProvider:GetAssetFetchStatus(id) ~= Enum.AssetFetchStatus.Success then
 			return false
 		end
 	end
@@ -53,18 +57,33 @@ function Assets.prepare(parts)
 	if existing then
 		return existing
 	end
+	-- Preload requires typed instances for meshes. Detached copies survive the source rig streaming out.
+	local targets = {}
+	for _, part in ipairs(parts) do
+		local copy = part:Clone()
+		if not copy then
+			for _, target in ipairs(targets) do
+				target:Destroy()
+			end
+			return nil
+		end
+		table.insert(targets, copy)
+	end
 	local request = { ready = false }
 	requests[key] = request
 	task.spawn(function()
 		for attempt = 1, 2 do
-			local ok, ready = pcall(fetch, ids)
+			local ok, ready = pcall(fetch, targets, ids)
 			if ok and ready then
 				request.ready = true
-				return
+				break
 			end
 			if attempt == 1 then
 				task.wait(2)
 			end
+		end
+		for _, target in ipairs(targets) do
+			target:Destroy()
 		end
 	end)
 	return request
