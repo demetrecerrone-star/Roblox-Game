@@ -34,7 +34,7 @@ assert {
                  "CampaignWorld", "CampaignModels", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
                  "TitleMenu", "LobbyMenu", "MenuBackdrop", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
-                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance", "InfectedVisualAssets", "RobloxModelAssets")
+                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance", "InfectedVisualAssets", "RobloxModelAssets", "RobloxModelPlacement")
 } <= items
 
 def model_child(parent, name):
@@ -61,7 +61,10 @@ for parent, models in (
 campaign_store = [template for template in server_templates.findall("Item")
                   if (template.findtext('./Properties/string[@name="Name"]') or "").startswith("Campaign")]
 assert len(campaign_store) >= 36
-for template in campaign_store + [model_child(server_templates, "Civilian"), model_child(server_templates, "CivilianWoman")]:
+zombies_store = [model_child(server_templates, "Zombies" + name) for name in
+                 ("MysteryCache", "AmmoBox", "EquipmentCase", "Pallet", "Workbench", "Barrier", "Generator",
+                  "PowerValve", "EvidenceConsole")]
+for template in campaign_store + zombies_store + [model_child(server_templates, "Civilian"), model_child(server_templates, "CivilianWoman")]:
     name = template.findtext('./Properties/string[@name="Name"]')
     descendants = list(template.iter("Item"))
     assert all(item.get("class") in visual_classes | {"Part", "SpecialMesh"} for item in descendants), name

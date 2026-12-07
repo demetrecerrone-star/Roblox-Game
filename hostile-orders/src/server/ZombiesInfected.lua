@@ -9,7 +9,7 @@ local fabric = Enum.Material.Fabric
 local skinMaterial = Enum.Material.Plastic
 local palettes = {
 	drifter = { skin = rgb(153, 154, 128), coat = rgb(72, 87, 78), trousers = rgb(61, 65, 62) },
-	runner = { skin = rgb(165, 145, 120), coat = rgb(121, 77, 61), trousers = rgb(62, 60, 59) },
+	runner = { skin = rgb(165, 145, 120), coat = rgb(234, 106, 41), trousers = rgb(38, 57, 73) },
 	crawler = { skin = rgb(131, 147, 141), coat = rgb(72, 87, 93), trousers = rgb(65, 74, 78) },
 	bulwark = { skin = rgb(149, 147, 126), coat = rgb(64, 71, 79), trousers = rgb(66, 71, 77), plate = rgb(86, 96, 104) },
 	shrieker = { skin = rgb(175, 174, 140), coat = rgb(119, 132, 113), trousers = rgb(74, 89, 78) },
@@ -78,27 +78,34 @@ local function attachAvatar(model, enemyType, floorY)
 	if not zombie then
 		return
 	end
-	local armored = enemyType == "bulwark" or enemyType == "containment_brute"
-	local armor = armored and RobloxModelAssets.clone(if enemyType == "bulwark" then "Soldier" else "SoldierAlt")
-	local body = armor or zombie
+	local runner = enemyType == "runner"
+	local outfit = if runner then "CivilianWoman" elseif enemyType == "bulwark" then "Soldier"
+		elseif enemyType == "containment_brute" then "SoldierAlt" else nil
+	local variant = outfit and RobloxModelAssets.clone(outfit)
+	local body = variant or zombie
 	local head = body:FindFirstChild("Head")
 	local foot = body:FindFirstChild("LeftFoot")
 	local headAnchor = model:FindFirstChild("Head")
 	local zombieHead = zombie:FindFirstChild("Head")
 	if not (head and foot and zombieHead) then
-		if armor then
-			armor:Destroy()
+		if variant then
+			variant:Destroy()
 		end
 		zombie:Destroy()
 		return
 	end
-	if armor then
+	if variant then
 		zombieHead = zombieHead:Clone()
-		zombieHead.Size = head.Size
-		zombieHead.CFrame = head.CFrame
-		zombieHead.Parent = armor
+		local anchor = head.CFrame
+		zombieHead.Size = if runner then head.Size * 0.94 else head.Size
+		zombieHead.CFrame = anchor
+		zombieHead.Parent = variant
 		head:Destroy()
 		head = zombieHead
+		local civilianAccessories = variant:FindFirstChild("RobloxAvatarAccessories")
+		if civilianAccessories then
+			civilianAccessories:Destroy()
+		end
 		zombie:Destroy()
 	end
 	local headOrigin = head.CFrame.Position
@@ -109,7 +116,7 @@ local function attachAvatar(model, enemyType, floorY)
 		return
 	end
 	local fit = (headAnchor.CFrame.Position.Y - floorY) / height
-	local proportions = Vector3.new(fit * 1.28, fit, fit)
+	local proportions = Vector3.new(fit * (if runner then 1.02 else 1.28), fit, fit)
 	local visualCount = 0
 	for _, part in ipairs(body:GetDescendants()) do
 		if part:IsA("BasePart") then
@@ -121,7 +128,20 @@ local function attachAvatar(model, enemyType, floorY)
 				local offset = (part.CFrame.Position - headOrigin) * proportions
 				part.Size *= proportions
 				part.CFrame = CFrame.new(headAnchor.CFrame.Position + offset) * part.CFrame.Rotation
-				part.Color = part.Color:Lerp(joint.Color, 0.34)
+				if runner and part ~= head then
+					local palette = palettes.runner
+					if part.Name:match("UpperArm") or part.Name == "UpperTorso" then
+						part.Color = palette.coat
+					elseif part.Name:match("LowerArm") then
+						part.Color = palette.coat:Lerp(palette.trousers, 0.28)
+					elseif part.Name:match("Hand") then
+						part.Color = palette.skin
+					else
+						part.Color = palette.trousers
+					end
+				else
+					part.Color = part.Color:Lerp(joint.Color, 0.34)
+				end
 				part.CastShadow = false
 				part:SetAttribute("InfectedVisualJoint", jointName)
 				part:SetAttribute("InfectedVisualRest", joint.CFrame:ToObjectSpace(part.CFrame))
@@ -150,13 +170,14 @@ function Infected.spawn(parent, position, enemy, stats)
 	local anchor = CFrame.new(position)
 	local look = palettes[enemy.id]
 	local sleeve = look.coat:Lerp(look.trousers, 0.22)
+	local runner = enemy.id == "runner"
 	local pivot = bodyPart(model, anchor, "PoseAnchor", Vector3.one * 0.24, Vector3.zero, look.coat, fabric)
 	pivot.Transparency = 1
 	pivot.CanQuery = false
 	pivot.CastShadow = false
 	model.PrimaryPart = pivot
 	local torso = bodyPart(model, anchor, "Torso", Vector3.new(2.05, 2.15, 1.1) * size, Vector3.zero, look.coat, fabric)
-	soften(torso, Vector3.new(1.13, 1.16, 1.16))
+	soften(torso, if runner then Vector3.new(0.90, 1.16, 0.94) else Vector3.new(1.13, 1.16, 1.16))
 	bodyPart(model, anchor, "Head", Vector3.new(1.25, 1.4, 1.25) * size, Vector3.new(0, 1.64, -0.06) * size,
 		look.skin, skinMaterial, Enum.PartType.Ball)
 	for _, side in ipairs({ "Left", "Right" }) do
@@ -197,6 +218,11 @@ end
 local function lineClear(from, to, params)
 	local difference = to - from
 	return difference.Magnitude < 0.05 or Workspace:Raycast(from, difference, params) == nil
+end
+
+local function travelClear(from, to, params)
+	local drop = Vector3.yAxis * (from.Y - 1.25)
+	return lineClear(from - drop, to - drop, params)
 end
 
 local function findPath(enemy, from, target, now)
@@ -282,8 +308,8 @@ function Infected.tick(enemy, target, params, now, delta)
 		return nil
 	end
 
-	local visible = lineClear(from, to, params)
-	if visible then
+	local directRoute = travelClear(from, to, params)
+	if directRoute then
 		enemy.path = nil
 	else
 		findPath(enemy, from, to, now)
@@ -304,7 +330,7 @@ function Infected.tick(enemy, target, params, now, delta)
 			return nil
 		end
 		to = Vector3.new(waypoint.Position.X, from.Y, waypoint.Position.Z)
-		if not lineClear(from, to, params) then
+		if not travelClear(from, to, params) then
 			approachPose(enemy, "Idle", now)
 			return nil
 		end
@@ -317,7 +343,7 @@ function Infected.tick(enemy, target, params, now, delta)
 		local nextPosition = from + direction * math.min(movement.Magnitude, speed * delta)
 		enemy.model:PivotTo(CFrame.lookAt(nextPosition, nextPosition + direction))
 		enemy.lastMoveAt = now
-		local closing = visible and distance <= reach + 2.2 and now >= enemy.nextAttack - 0.35
+		local closing = directRoute and distance <= reach + 2.2 and now >= enemy.nextAttack - 0.35
 		approachPose(enemy, if closing then "Approach" else "Chase", now, speed)
 	else
 		approachPose(enemy, "Idle", now)

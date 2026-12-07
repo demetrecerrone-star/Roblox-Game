@@ -298,6 +298,7 @@ local function makePickup(run, position, token, pickup)
 	item.Color = run.map.accent
 	item.Size = Vector3.new(1.1, 1.1, 1.1)
 	item.CFrame = CFrame.new(position.X, 1.25, position.Z) * CFrame.Angles(0, math.rad(45), math.rad(45))
+	Maps.dressPickup(item, position, pickup)
 	item.Parent = run.map.effects
 	local name = pickup
 	for _, candidate in Catalog.Pickups do
@@ -360,6 +361,7 @@ local function populateStations(run)
 			if Session.openZone(session, player.UserId, zone) then
 				status(run, session.map.zones[zone] .. " opened")
 				gate:Destroy()
+				Maps.openRoutes(map, session.zones)
 			else
 				status(run, "A connected zone and " .. price .. " credits are required.", player)
 			end
@@ -402,8 +404,8 @@ local function populateStations(run)
 		end
 	end)
 
-	local cache = Maps.makeStation(map, 1, "Supply Cache", Vector3.new(0, 1.4, -9))
-	addPrompt(run, cache, "Supply Cache · 60/30/10", "Open  950", function(player)
+	local cache = Maps.makeStation(map, 1, "Mystery Box", Vector3.new(0, 1.4, -9))
+	addPrompt(run, cache, "Mystery Box · 60/30/10", "Open  950", function(player)
 		if not allowReplace(run, player, "cache") then
 			return
 		end
@@ -414,7 +416,9 @@ local function populateStations(run)
 	end)
 
 	for index, label in session.map.powerInteractions do
-		local component = Maps.makeStation(map, session.map.powerZone, label, Vector3.new(if index == 1 then -8 else 8, 1.4, 8))
+		local kind = if session.map.id == "silent_ridge" and index == 2 then "breaker" elseif index == 1 then "relay" else "generator"
+		local component = Maps.makeStation(map, session.map.powerZone, label,
+			Vector3.new(if index == 1 then -8 else 8, 1.4, 8), kind)
 		local prompt
 		prompt = addPrompt(run, component, label, "Activate", function(player)
 			if Session.activatePowerInteraction(session, player.UserId, index) then
@@ -424,7 +428,7 @@ local function populateStations(run)
 		end)
 	end
 	for index, label in session.map.records do
-		local record = Maps.makeStation(map, session.map.recordZones[index], label, Vector3.new(6, 1.4, if index == 2 then -7 else 6))
+		local record = Maps.makeStation(map, session.map.recordZones[index], label, Vector3.new(6, 1.4, if index == 2 then -7 else 6), "record")
 		local prompt
 		prompt = addPrompt(run, record, label, "Recover", function(player)
 			if Session.collectRecord(session, player.UserId, index) then
@@ -456,7 +460,7 @@ local function populateStations(run)
 	local upgradeOffsets = { Vector3.new(-8, 1.4, -2), Vector3.new(8, 1.4, -2) }
 	for index, upgrade in Catalog.Upgrades do
 		local zone = 2 + math.floor((index - 1) / #upgradeOffsets)
-		local station = Maps.makeStation(map, zone, upgrade.name, upgradeOffsets[(index - 1) % #upgradeOffsets + 1])
+		local station = Maps.makeStation(map, zone, upgrade.name, upgradeOffsets[(index - 1) % #upgradeOffsets + 1], upgrade.id)
 		addPrompt(run, station, upgrade.name, "Buy  " .. upgrade.price, function(player)
 			if Session.buySurvivalUpgrade(session, player.UserId, upgrade.id) then
 				syncHealth(run, player)

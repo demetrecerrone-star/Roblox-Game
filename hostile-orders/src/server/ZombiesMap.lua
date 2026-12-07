@@ -1,4 +1,5 @@
 local Workspace = game:GetService("Workspace")
+local Placement = require(script.Parent.RobloxModelPlacement)
 
 local ZombiesMap = {}
 
@@ -11,6 +12,11 @@ local layouts = {
 		glazing = Color3.fromRGB(57, 102, 94), lamp = Color3.fromRGB(232, 242, 223),
 		outdoor = { [3] = true },
 		slots = { 2, 3, 1, 4, 5, 6 },
+		shortcuts = { [1] = 1, [5] = -2 },
+		coverSpots = { {-16, -6, 0}, {15, 5, 0}, {-13, 11, 90} },
+		supportCover = {"ZombiesBarrier", "CampaignSupplyCart"},
+		roomModels = {"CampaignReceptionConsole", "CampaignStationSeating", "CampaignCityPlanter",
+			"CampaignFilingCabinet", "ZombiesGenerator", "ZombiesBarrier"},
 		details = { "Reception Desk", "Treatment Bays", "Courtyard Planters", "Filing Room", "Generator Banks", "Containment Windows" },
 	},
 	dead_freight = {
@@ -21,6 +27,11 @@ local layouts = {
 		glazing = Color3.fromRGB(39, 63, 79), lamp = Color3.fromRGB(255, 211, 145),
 		outdoor = { [2] = true, [5] = true },
 		slots = { 4, 5, 1, 6, 2, 3 },
+		shortcuts = { [2] = 4, [5] = -4 },
+		coverSpots = { {-16, -10, 90}, {16, -3, 90}, {-11, 12, 0} },
+		supportCover = {"CampaignCargoPallet", "ZombiesEquipmentCase"},
+		roomModels = {"CampaignReceptionConsole", "CampaignCargoCrate", "CampaignArchiveShelf",
+			"ZombiesWorkbench", "ZombiesBarrier", "ZombiesEvidenceConsole"},
 		details = { "Customs Counter", "Cargo Crates", "Storage Racks", "Service Bench", "Mooring Posts", "Control Consoles" },
 	},
 	silent_ridge = {
@@ -31,6 +42,11 @@ local layouts = {
 		glazing = Color3.fromRGB(44, 82, 105), lamp = Color3.fromRGB(255, 221, 167),
 		outdoor = { [2] = true },
 		slots = { 1, 4, 2, 6, 3, 5 },
+		shortcuts = { [1] = -4, [5] = 4 },
+		coverSpots = { {-18, -3, 90}, {13, -7, 0}, {16, 9, 90} },
+		supportCover = {"CampaignVentUnit", "ZombiesBarrier"},
+		roomModels = {"CampaignWorkstation", "ZombiesBarrier", "CampaignSupplyCart",
+			"ZombiesGenerator", "CampaignFreightConsole", "CampaignVentUnit"},
 		details = { "Security Desk", "Vent Housings", "Sleeping Quarters", "Radar Consoles", "Relay Cabinets", "Utility Units" },
 	},
 }
@@ -115,33 +131,14 @@ local function roomFinish(parent, layout, label, center, gate, side, isExterior)
 	local rear = center + Vector3.new(0, 7.4, side * (depth / 2 - 1.08))
 	panel(parent, label .. " Wall Cladding", rear, width - 4, 0.7, layout.panel, Enum.Material.Metal)
 	if not isExterior then
-		detail(parent, label .. " Ceiling Baffle", center + Vector3.new(0, 15.74, side * depth * 0.17),
-			Vector3.new(width - 3, 0.52, depth * 0.59), layout.trim, Enum.Material.Metal)
+		detail(parent, label .. " Ceiling", center + Vector3.new(0, 15.74, 0),
+			Vector3.new(width - 0.6, 0.52, depth - 0.6), layout.panel, Enum.Material.Metal)
 		detail(parent, "Ceiling Crossmember", center + Vector3.new(0, 15.11, side * depth * 0.3),
 			Vector3.new(width - 3, 0.56, 1.15), layout.panel, Enum.Material.Metal)
 	end
 	local lightPosition = if isExterior then gate + Vector3.new(0, 10.5, side * 0.95)
 		else center + Vector3.new(-9, 11.25, side * 1.3)
 	taskLight(parent, label, lightPosition, layout, isExterior)
-end
-
-local function coverFinish(parent, cover, layout, mapId, zone)
-	local base = cover.Position
-	local width, height, depth = cover.Size.X, cover.Size.Y, cover.Size.Z
-	local capTint = if mapId == "dead_freight" then layout.trim else layout.panel
-	local capMaterial = if mapId == "quarantine_zero" and zone <= 2 then Enum.Material.SmoothPlastic else Enum.Material.Metal
-	detail(parent, cover.Name .. " Surface", base + Vector3.new(0, height / 2 + 0.04, 0),
-		Vector3.new(width - 0.24, 0.11, depth - 0.25), capTint, capMaterial)
-	if mapId == "dead_freight" then
-		for _, endSign in { -1, 1 } do
-			panel(parent, "Freight Crate Strap", base + Vector3.new(endSign * width * 0.34, 0.08, -depth * 0.5 - 0.07),
-				0.36, height - 0.25, layout.accent, Enum.Material.Metal)
-		end
-	else
-		local control = if zone >= 4 then layout.glazing else layout.trim
-		panel(parent, cover.Name .. " Fascia", base + Vector3.new(0, height * 0.17, -depth * 0.5 - 0.08),
-			width * 0.77, 0.35, control, Enum.Material.SmoothPlastic)
-	end
 end
 
 local function rearFace(zone, layout, center, height, inset)
@@ -262,11 +259,11 @@ local landmarksByMap = {
 	silent_ridge = ridgeLandmarks,
 }
 
-local function nameplate(parent, text, color, width)
+local function nameplate(parent, text, color, width, distance)
 	local plate = Instance.new("BillboardGui")
 	plate.Size = UDim2.fromOffset(width or 190, 32)
 	plate.StudsOffsetWorldSpace = Vector3.new(0, parent.Size.Y * 0.5 + 0.45, 0)
-	plate.MaxDistance = 45
+	plate.MaxDistance = distance or 45
 	plate.Adornee = parent
 	plate.Parent = parent
 	local label = Instance.new("TextLabel")
@@ -294,31 +291,107 @@ function ZombiesMap.addPrompt(parent, text, action, callback)
 	return prompt
 end
 
-local function makeCover(parent, scenery, layout, mapId, zone, center)
-	local material = if mapId == "dead_freight" then Enum.Material.WoodPlanks else Enum.Material.Metal
-	for index = 1, 3 do
-		local x = if index == 1 then -15 elseif index == 2 then 15 else -13
-		local z = if index <= 2 then -9 else 10
-		local size
-		if mapId == "dead_freight" then
-			size = Vector3.new(7 + zone % 3, 3 + index, 6)
-		elseif mapId == "quarantine_zero" then
-			size = Vector3.new(9, 2.8 + (zone + index) % 3, 3.6)
-		else
-			size = Vector3.new(5, 3.5, 7 + zone % 2)
+local function placeCover(parent, scenery, label, frame, key, scale, fallbackSize, layout)
+	local model = Placement.place(scenery, key, frame, scale)
+	local size = if model then model:GetAttribute("StoreSize") * scale else fallbackSize
+	local body = frame * CFrame.new(0, size.Y / 2, 0)
+	local cover = part(parent, label, body.Position, size, layout.props, Enum.Material.Metal)
+	cover.CFrame = body
+	cover.Transparency = if model then 1 else 0
+	cover.CastShadow = not model
+	cover:SetAttribute("Vaultable", size.Y <= 4)
+	return cover
+end
+
+local function makeCover(parent, scenery, layout, zone, center)
+	for index, spot in layout.coverSpots do
+		local frame = CFrame.new(center + Vector3.new(spot[1], 0, spot[2])) * CFrame.Angles(0, math.rad(spot[3]), 0)
+		local main = layout.roomModels[zone]
+		local key = if index == 1 then main else layout.supportCover[index - 1]
+		if index > 1 and key == main then
+			key = "CampaignCargoCrate"
 		end
-		local cover = part(parent, layout.details[zone], center + Vector3.new(x, size.Y * 0.5, z), size, layout.props, material)
-		cover:SetAttribute("Vaultable", size.Y <= 4)
-		coverFinish(scenery, cover, layout, mapId, zone)
+		local scale = if key == "CampaignArchiveShelf" then 0.72 elseif key == "CampaignCityPlanter" then 0.82 else 1.06
+		placeCover(parent, scenery, layout.details[zone], frame, key, scale, Vector3.new(5.2, 3, 3), layout)
 	end
 end
 
-local storageStations = {
-	["Supply Rack"] = true,
-	Ammunition = true,
-	["Equipment Supply"] = true,
-	["Supply Cache"] = true,
-}
+local function makeDividers(parent, layout, origin, zones)
+	local width, depth, aisle = layout.width, layout.depth, layout.corridor
+	local slots = {}
+	for zone, slot in layout.slots do
+		slots[slot] = zone
+	end
+	local shortcuts = {}
+	for column = 1, 2 do
+		for _, row in {0, 3} do
+			local center = origin + Vector3.new((column - 1.5) * width, 0, (if row == 0 then -1 else 1) * (aisle + depth) * 0.5)
+			local slot = row + column
+			local offset = layout.shortcuts[slot]
+			if offset then
+				local opening = center + Vector3.zAxis * offset
+				local halfDoor = 5.5
+				for _, direction in {-1, 1} do
+					local length = depth / 2 - halfDoor - direction * offset
+					part(parent, "Room Divider", opening + Vector3.new(0, 8, direction * (halfDoor + length * 0.5)),
+						Vector3.new(1.5, 16, length), layout.wall)
+				end
+				part(parent, "Shortcut Header", opening + Vector3.yAxis * 13, Vector3.new(1.5, 6, halfDoor * 2), layout.wall)
+				local gate = part(parent, "Shortcut Gate", opening + Vector3.yAxis * 5,
+					Vector3.new(0.82, 10, halfDoor * 2), layout.accent, Enum.Material.DiamondPlate)
+				local first, second = slots[slot], slots[slot + 1]
+				nameplate(gate, zones[first] .. " / " .. zones[second], layout.lamp, 218, 28)
+				table.insert(shortcuts, {first = first, second = second, gate = gate})
+			else
+				part(parent, "Room Divider", center + Vector3.yAxis * 8, Vector3.new(1.5, 16, depth), layout.wall)
+			end
+		end
+	end
+	return shortcuts
+end
+
+function ZombiesMap.openRoutes(map, zones)
+	for _, route in map.shortcuts do
+		if route.gate and zones[route.first] and zones[route.second] then
+			route.gate:Destroy()
+			route.gate = nil
+		end
+	end
+end
+
+local function facilityDetails(parent, scenery, mapId, layout, origin, centers)
+	if mapId == "quarantine_zero" then
+		local courtyard = centers[3]
+		local side = if layout.slots[3] <= 3 then -1 else 1
+		local ambulance = CFrame.new(courtyard + Vector3.new(-8, 0, side * 13)) * CFrame.Angles(0, math.pi / 2, 0)
+		placeCover(parent, scenery, "Abandoned Ambulance", ambulance, "CampaignAmbulance", 0.74,
+			Vector3.new(12, 6.5, 6.4), layout)
+		Placement.place(scenery, "CampaignParkTree", CFrame.new(courtyard + Vector3.new(13, 0, side * 16)), 0.76)
+	elseif mapId == "dead_freight" then
+		local dock = centers[5]
+		local side = if layout.slots[5] <= 3 then -1 else 1
+		for _, x in {-14, 0, 14} do
+			Placement.place(scenery, "CampaignQuayWall", CFrame.new(dock + Vector3.new(x, -14.5, side * (layout.depth / 2 + 4))), 0.92)
+		end
+		Placement.place(scenery, "CampaignWaterTower", CFrame.new(dock + Vector3.new(25, -3, side * 35)), 1.35)
+	else
+		local station = centers[4]
+		for _, x in {-16, 16} do
+			Placement.place(scenery, "CampaignRelayDish", CFrame.new(station + Vector3.new(x, 16.1, 9))
+				* CFrame.Angles(0, math.rad(x * 3), 0), 1.62)
+		end
+	end
+
+	local aisleModel = if mapId == "quarantine_zero" then "CampaignStationSeating"
+		elseif mapId == "dead_freight" then "ZombiesBarrier" else "CampaignVentUnit"
+	for _, side in {-1, 1} do
+		local z = side * (if mapId == "quarantine_zero" then 1 else layout.corridor * 0.22)
+		local frame = CFrame.new(origin + Vector3.new(side * layout.width * 0.5, 0, z))
+		placeCover(parent, scenery, "Connector Cover", frame, aisleModel, 1, Vector3.new(4, 2.8, 2.2), layout)
+		mark(scenery, "Connector Lane Marking", origin + Vector3.new(0, 0, side * (layout.corridor * 0.5 - 3)),
+			layout.width * 2.72, 0.26, layout.accent)
+	end
+end
 
 function ZombiesMap.build(map, slot, owners)
 	local layout = layouts[map.id]
@@ -347,21 +420,24 @@ function ZombiesMap.build(map, slot, owners)
 	local totalWidth = width * 3
 	local totalDepth = depth * 2 + aisle
 	part(geometry, "Facility Floor", origin + Vector3.new(0, -1, 0), Vector3.new(totalWidth, 2, totalDepth), layout.floor)
-	part(geometry, "North Boundary", origin + Vector3.new(0, 8, -totalDepth * 0.5),
-		Vector3.new(totalWidth + 2, 16, 2), layout.wall)
-	part(geometry, "South Boundary", origin + Vector3.new(0, 8, totalDepth * 0.5),
-		Vector3.new(totalWidth + 2, 16, 2), layout.wall)
+	for zone, localSlot in layout.slots do
+		local side = if localSlot <= 3 then -1 else 1
+		local column = (localSlot - 1) % 3 - 1
+		local edge = origin + Vector3.new(column * width, 0, side * totalDepth * 0.5)
+		local wall = part(geometry, "Perimeter Wall", edge + Vector3.yAxis * 8, Vector3.new(width, 16, 2), layout.wall)
+		if layout.outdoor[zone] then
+			wall.Transparency = 1
+			wall.CastShadow = false
+			detail(scenery, "Exterior Guard Wall", edge + Vector3.yAxis * 1.45, Vector3.new(width, 2.9, 2),
+				layout.trim, Enum.Material.Metal)
+		end
+	end
 	part(geometry, "West Boundary", origin + Vector3.new(-totalWidth * 0.5, 8, 0),
 		Vector3.new(2, 16, totalDepth + 2), layout.wall)
 	part(geometry, "East Boundary", origin + Vector3.new(totalWidth * 0.5, 8, 0),
 		Vector3.new(2, 16, totalDepth + 2), layout.wall)
 
-	for _, x in { -width * 0.5, width * 0.5 } do
-		for _, sign in { -1, 1 } do
-			part(geometry, "Room Divider", origin + Vector3.new(x, 8, sign * (aisle + depth) * 0.5),
-				Vector3.new(1.5, 16, depth), layout.wall)
-		end
-	end
+	local shortcuts = makeDividers(geometry, layout, origin, map.zones)
 
 	local centerByZone = {}
 	local gateByZone = {}
@@ -397,10 +473,11 @@ function ZombiesMap.build(map, slot, owners)
 				Vector3.new(doorWidth, 10, 0.8), layout.props, Enum.Material.DiamondPlate)
 		end
 
-		makeCover(geometry, scenery, layout, map.id, index, center)
+		makeCover(geometry, scenery, layout, index, center)
 		roomFinish(scenery, layout, label, center, gate, side, layout.outdoor[index])
 	end
 	landmarksByMap[map.id](scenery, layout, centerByZone, origin, totalDepth * 0.5)
+	facilityDetails(geometry, scenery, map.id, layout, origin, centerByZone)
 	world.Parent = Workspace
 	for _, owner in owners or {} do
 		world:AddPersistentPlayer(owner)
@@ -417,30 +494,85 @@ function ZombiesMap.build(map, slot, owners)
 		halfDepth = totalDepth * 0.5,
 		centerByZone = centerByZone,
 		gates = gateByZone,
+		shortcuts = shortcuts,
 		spawnByZone = spawnByZone,
 		accent = layout.accent,
 		cover = layout.props,
 	}
 end
 
-function ZombiesMap.makeStation(map, zone, name, offset, color)
+local stationArt = {
+	["Supply Rack"] = { "CampaignArchiveShelf", 0.64 },
+	Ammunition = { "ZombiesAmmoBox", 1.2, 90, "ZombiesPallet", Color3.fromRGB(165, 216, 244) },
+	["Equipment Supply"] = { "ZombiesEquipmentCase", 1.12, 90, "ZombiesPallet", Color3.fromRGB(141, 229, 191) },
+	["Mystery Box"] = { "ZombiesMysteryCache", 0.85, 0, "ZombiesPallet", Color3.fromRGB(241, 194, 126) },
+	["Evidence Terminal"] = { "ZombiesEvidenceConsole", 0.8 },
+	["Field Refit"] = { "ZombiesWorkbench", 0.74 },
+	relay = { "CampaignFreightConsole", 1.1 },
+	generator = { "ZombiesGenerator", 1.43 },
+	breaker = { "ZombiesPowerValve", 1.25, 0, "ZombiesPallet" },
+	record = { "CampaignDispatchRecord", 0.88, 0, "CampaignEvidenceTable" },
+	trauma_kit = { "CampaignBriefcase", 0.78, 0, "CampaignSupplyCart" },
+	rapid_recovery = { "CampaignCityBench", 0.69 },
+	quick_handling = { "CampaignFilingCabinet", 1.1 },
+	endurance = { "CampaignTransitKiosk", 0.72 },
+	team_medic = { "CampaignReceptionConsole", 0.63 },
+	supply_harness = { "CampaignCargoCrate", 0.74 },
+}
+
+function ZombiesMap.makeStation(map, zone, name, offset, kind)
 	local center = map.centerByZone[zone] + offset
-	local tone = color or map.accent
-	local station = part(map.stations, name, center, Vector3.new(2.5, 2.5, 2.5), tone, Enum.Material.Metal)
-	local trim = Color3.fromRGB(37, 49, 54)
-	detail(station, "Station Cap", center + Vector3.new(0, 1.24, 0), Vector3.new(2.5, 0.17, 2.5), trim, Enum.Material.Metal)
-	if storageStations[name] then
-		for _, side in { -1, 1 } do
-			panel(station, "Storage Case Latch", center + Vector3.new(side * 0.69, 0.46, -1.25),
-				0.26, 0.51, trim, Enum.Material.Metal)
+	local art = assert(stationArt[kind or name], name)
+	local key, scale, yaw, pedestal, labelColor = table.unpack(art)
+	local station = part(map.stations, name, center, Vector3.new(2.5, 2.5, 2.5), map.accent, Enum.Material.Metal)
+	local ground = Vector3.new(center.X, map.centerByZone[zone].Y, center.Z)
+	local frame = CFrame.new(ground) * CFrame.Angles(0, math.rad(yaw or 0), 0)
+	local stand = pedestal and Placement.place(station, pedestal, CFrame.new(ground), 0.9)
+	local rise = if stand then stand:GetAttribute("StoreSize").Y * 0.9 else 0
+	local visual = Placement.place(station, key, frame + Vector3.yAxis * rise, scale)
+	if visual then
+		local size = visual:GetAttribute("StoreSize") * scale
+		local width, length = size.X, size.Z
+		if yaw == 90 then
+			width, length = length, width
 		end
-	else
-		panel(station, "Station Control Surface", center + Vector3.new(0, 0.34, -1.25),
-			1.8, 0.86, trim, Enum.Material.Glass)
-		panel(station, "Station Status Mark", center + Vector3.new(0, 0.34, -1.37),
-			0.8, 0.16, tone, Enum.Material.Neon)
+		local base = if stand then stand:GetAttribute("StoreSize") * 0.9 else Vector3.zero
+		station.Size = Vector3.new(math.max(width, base.X), size.Y + rise, math.max(length, base.Z))
+		station.Position = ground + Vector3.yAxis * (station.Size.Y / 2)
+		station.Transparency = 1
+		station.CastShadow = false
+		station:SetAttribute("ZombiesProp", key)
+		if name == "Mystery Box" then
+			local rim = Instance.new("Highlight")
+			rim.Name = "Mystery Box Outline"
+			rim.Adornee = visual
+			rim.DepthMode = Enum.HighlightDepthMode.Occluded
+			rim.FillTransparency = 1
+			rim.OutlineTransparency = 0.37
+			rim.OutlineColor = labelColor
+			rim.Parent = visual
+		end
+	end
+	if labelColor then
+		nameplate(station, string.upper(name), labelColor, 142, 27)
 	end
 	return station
+end
+
+local pickupArt = {
+	ammo_supply = "ZombiesAmmoBox",
+	credit_bonus = "CampaignBriefcase",
+	repair_kit = "ZombiesPowerValve",
+	emergency_aid = "ZombiesEquipmentCase",
+	supply_charge = "CampaignVentUnit",
+}
+
+function ZombiesMap.dressPickup(item, position, pickup)
+	local key = pickupArt[pickup]
+	if key and Placement.place(item, key, CFrame.new(position.X, 0.48, position.Z) * CFrame.Angles(0, math.pi / 4, 0), 0.44) then
+		item.Transparency = 1
+		item:SetAttribute("ZombiesProp", key)
+	end
 end
 
 return ZombiesMap

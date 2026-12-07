@@ -179,6 +179,16 @@ assert(not Infected.tick(drifter, raisedTarget, geometryRay, elevationCheckAt + 
 local kneeHeightTarget = drifter.model:GetPivot().Position + Vector3.new(0, 0.4, -2)
 assert(Infected.tick(drifter, kneeHeightTarget, {}, elevationCheckAt + 0.2, 0.10) == drifter.stats.damage,
 	'Melee must still hit a nearby, unobstructed target at ordinary playing height')
+local runner = actors.runner
+local runnerStart = runner.model:GetPivot().Position
+barrier.Size = Vector3.new(3, 2, 1)
+barrier.CFrame = CFrame.new(runnerStart.X, 1, runnerStart.Z - 3)
+local distantTarget = runnerStart - Vector3.zAxis * 12
+assert(not raycastParts(world, runnerStart, distantTarget - runnerStart, geometryRay))
+assert(not Infected.tick(runner, distantTarget, geometryRay, 101, 0.1))
+assert(runner.model:GetPivot().Position == runnerStart, 'Runner chase must route around a crate below torso height')
+barrier.Size = Vector3.new(2.8, 0.5, 0.55)
+
 local brute = actors.containment_brute
 local bossTarget = brute.model:GetPivot().Position - Vector3.zAxis * 5
 assert(not Infected.tick(brute, bossTarget, {}, 100.0, 0.1))

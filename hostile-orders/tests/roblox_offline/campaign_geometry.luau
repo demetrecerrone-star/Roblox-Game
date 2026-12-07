@@ -1,61 +1,13 @@
-local fs = require("@lune/fs")
 local Fixture = require("./geometry_fixture")
 local Roblox = require("@lune/roblox")
 local Catalog = require("../../src/shared/CampaignCatalog")
 local workspace = Fixture.newInstance("Workspace")
-local templates = {}
-local function cloneStoreModel(key)
-	local template = templates[key]
-	if not template then
-		template = Roblox.deserializeModel(fs.readFile("assets/roblox-model-templates/" .. key .. ".rbxmx"))[1]
-		assert(template:GetAttribute("CreatorStoreAssetId") and template:GetAttribute("CreatorStoreModelName"), key)
-		local meshes = 0
-		for _, part in template:GetDescendants() do
-			if part:IsA("BasePart") then
-				assert(part.Anchored and not part.CanCollide and not part.CanQuery and not part.CanTouch, key)
-			end
-			if part:IsA("MeshPart") or part:IsA("SpecialMesh") then
-				assert(part.MeshId ~= "", key .. " is missing its Store mesh")
-				meshes += 1
-			end
-			assert(not part:IsA("LuaSourceContainer") and not part:IsA("ProximityPrompt"), key)
-		end
-		assert(meshes > 0, key)
-		templates[key] = template
-	end
-	local model = Fixture.newInstance("Model")
-	model.Name = template.Name
-	model.GetAttribute = function(_, name) return template:GetAttribute(name) end
-	model.GetDescendants = Fixture.parts
-	model.FindFirstChild = function(self, name)
-		for _, child in self.Children do
-			if child.Name == name then
-				return child
-			end
-		end
-		return nil
-	end
-	for _, original in template:GetDescendants() do
-		if original:IsA("BasePart") then
-			local copy = Fixture.newInstance(original.ClassName)
-			copy.Name = original.Name
-			copy.Size = original.Size
-			copy.CFrame = original.CFrame
-			copy.CanCollide = original.CanCollide
-			copy.CanQuery = original.CanQuery
-			copy.IsA = function(_, name) return name == "BasePart" end
-			copy.Parent = model
-		end
-	end
-	return model
-end
-
 local module = Fixture.serverModuleLoader(workspace, {
 	Instance = {new = Fixture.newInstance},
 	script = {Parent = {
-		CampaignLayouts = "CampaignLayouts", CampaignModels = "CampaignModels", RobloxModelAssets = "RobloxModelAssets",
+		CampaignLayouts = "CampaignLayouts", CampaignModels = "CampaignModels", RobloxModelPlacement = "RobloxModelPlacement", RobloxModelAssets = "RobloxModelAssets",
 	}},
-}, {RobloxModelAssets = {clone = cloneStoreModel}})
+}, {RobloxModelAssets = {clone = Fixture.cloneStoreModel}})
 local Layouts = module("CampaignLayouts")
 local World = module("CampaignWorld")
 local Models = module("CampaignModels")
@@ -94,7 +46,7 @@ for number, mission in Catalog.Missions do
 	for index in mission.objectives do
 		local key = Models.forObjective(mission.id, index)
 		if key and key:match("^Campaign") then
-			cloneStoreModel(key)
+			Fixture.cloneStoreModel(key)
 		end
 	end
 	for _, part in parts do

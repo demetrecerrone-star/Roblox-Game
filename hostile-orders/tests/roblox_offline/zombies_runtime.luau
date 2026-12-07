@@ -97,7 +97,9 @@ local services = {
 }
 local dependencies = {
 	Arsenal = Arsenal, ZombiesCatalog = Catalog, ZombiesRules = Rules, ZombiesSession = Session,
-	RobloxModelAssets = { clone = function() return nil end },
+	RobloxModelAssets = { clone = function(key)
+		return if key:match("^Campaign") or key:match("^Zombies") then fixture.cloneStoreModel(key) else nil
+	end },
 	CombatService = {
 		GetEquippedSlot = function() return 1 end,
 		RefreshLoadout = function() return true end,
@@ -126,7 +128,7 @@ rawLoader = fixture.serverModuleLoader(workspace, {
 	script = { Parent = {
 		WaitForChild = function(_, name) return name end,
 		ProfileService = "ProfileService", CombatService = "CombatService", ZombiesService = "ZombiesService",
-		ZombiesLoreCatalog = "ZombiesLoreCatalog", RobloxModelAssets = "RobloxModelAssets",
+		ZombiesLoreCatalog = "ZombiesLoreCatalog", RobloxModelPlacement = "RobloxModelPlacement", RobloxModelAssets = "RobloxModelAssets",
 	} },
 	os = { clock = function() return workspace.Now end, time = os.time },
 	require = function(name) return dependencies[name] or rawLoader(name) end,
@@ -746,6 +748,9 @@ for mapIndex, map in Catalog.Maps do
 		assert(teammate:GetAttribute("ZombiesCredits") == teammateCredits, "squad unlocks must charge only the buyer")
 	end
 
+	for _, child in geometry.Children do
+		assert(child.Name ~= "Shortcut Gate" or child.Destroyed, "Unlocked room pairs must open both shortcut gates")
+	end
 	assert(reader:GetAttribute("ZombiesQuestStage") == "Power")
 	local switch1 = usePrompt(stations, map.powerInteractions[1], reader, true)
 	assert(switch1.Enabled == false and not reader:GetAttribute("ZombiesPowered"))
@@ -791,6 +796,15 @@ for mapIndex, map in Catalog.Maps do
 	advance(2.1)
 	assert(assert(read(teammate, "archive")).maps[mapIndex].unlocked)
 	assert(rewards[reader.UserId][map.rewardId].zombiesXP == 1000 and rewards[teammate.UserId][map.rewardId].zombiesXP == 1000)
+
+	if mapIndex == 2 then
+		local credits = reader:GetAttribute("ZombiesCredits")
+		assert(credits >= 1200)
+		local mystery = usePrompt(stations, "Mystery Box", reader, true)
+		assert(mystery.ObjectText:find("Mystery Box", 1, true) and reader:GetAttribute("ZombiesCredits") == credits - 950)
+		usePrompt(stations, "Ammunition", reader, true)
+		assert(reader:GetAttribute("ZombiesCredits") == credits - 1200)
+	end
 
 	if mapIndex == 1 then
 		local avatar = reader.Character

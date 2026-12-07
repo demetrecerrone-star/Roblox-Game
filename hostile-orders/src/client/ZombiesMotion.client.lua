@@ -17,7 +17,7 @@ end
 
 local motions = {
 	drifter = motion(1.00, 0.31, 0.20, 0.31, -0.11, 0.065, 0.44),
-	runner = motion(1.68, 0.38, 0.31, 0.13, -0.12, 0.027, 0.49),
+	runner = motion(1.78, 0.51, 0.39, 0.04, -0.07, 0.033, 0.49),
 	crawler = motion(1.18, 0.34, 0.36, 0.46, -0.26, 0.09, 0.50),
 	bulwark = motion(0.73, 0.20, 0.12, 0.28, -0.02, 0.022, 0.40),
 	shrieker = motion(1.30, 0.27, 0.23, 0.19, -0.01, 0.079, 0.44),
@@ -180,6 +180,10 @@ local function move(rig, anchor, name, started, finished, speed, now, delta)
 		gait = math.sin(cycle)
 		roll = gait * shape.sway
 		bob = math.abs(math.cos(cycle)) * (rig.kind == "containment_brute" and 0.093 or 0.066)
+		if rig.kind == "runner" then
+			lean -= 0.23
+			bob -= 0.06
+		end
 		if name == "Approach" then
 			reach += 0.22
 			gait *= 0.67

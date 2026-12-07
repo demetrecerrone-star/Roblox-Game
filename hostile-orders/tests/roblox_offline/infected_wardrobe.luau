@@ -51,6 +51,8 @@ local function checkContact(piece, surface)
 end
 
 local wave = roblox.Instance.new('Folder')
+local drifter = infected.spawn(wave, Vector3.zero, { id = 'drifter', name = 'Drifter' }, { health = 100 }).model
+local slowBody = drifter.RobloxAvatar.UpperTorso
 for _, wardrobe in ipairs({
 	{ 'runner', 'Track Shoulder Stripe', 'LeftUpperArm' },
 	{ 'crawler', 'Grimy Bandage', 'Head' },
@@ -61,6 +63,12 @@ for _, wardrobe in ipairs({
 	local model = infected.spawn(wave, Vector3.zero, { id = kind, name = kind }, { health = 100 }).model
 	local avatar = assert(model:FindFirstChild('RobloxAvatar'))
 	local surface = assert(avatar:FindFirstChild(surfaceName))
+	if kind == 'runner' then
+		local jacket = avatar.UpperTorso
+		assert(jacket.MeshId ~= slowBody.MeshId and jacket.Size.X < slowBody.Size.X, 'Runner needs a distinct slim body mesh')
+		assert(jacket.Color.R > 0.84 and jacket.Color.G < 0.5 and jacket.Color.B < 0.25, 'Runner jacket must read as orange at distance')
+		assert(jacket.Color == model.Torso.Color and avatar.Head.MeshId == drifter.RobloxAvatar.Head.MeshId)
+	end
 	local jointName = surface:GetAttribute('InfectedVisualJoint')
 	local joint = assert(model:FindFirstChild(jointName))
 	local joints = {}

@@ -13,6 +13,7 @@ local bone = rgb(179, 176, 150)
 
 local avatarMounts = {
 	["Track Shoulder Stripe"] = { "LeftUpperArm", vector(0, 0.03, -0.40) },
+	["Right Shoulder Stripe"] = { "RightUpperArm", vector(0, 0.03, -0.40) },
 	["Grimy Bandage"] = { "Head", vector(0.22, -0.17, -0.37) },
 	["Cracked Riot Helmet"] = { "Head", vector(0, 0.32, 0.06) },
 	["Remaining Visor"] = { "Head", vector(-0.19, 0.16, -0.42) },
@@ -31,7 +32,9 @@ local outfits = {
 	end,
 	runner = function(add, coat)
 		add("Left Arm", "Track Shoulder Stripe", vector(0.22, 0.62, 0.12), vector(0.035, 0.59, -0.35),
-			rgb(158, 148, 119), fabric, nil, -0.14)
+			rgb(244, 224, 175), fabric, nil, -0.14)
+		add("Right Arm", "Right Shoulder Stripe", vector(0.22, 0.62, 0.12), vector(-0.035, 0.59, -0.35),
+			rgb(244, 224, 175), fabric, nil, 0.14)
 		add("Torso", "Windbreaker Zip", vector(0.075, 1.63, 0.30), vector(0.02, 0.04, -0.53), charcoal, fabric, rounded, 0.09)
 		add("Torso", "Dropped Hood", vector(1.13, 0.72, 0.52), vector(0, 0.63, 0.51), coat:Lerp(charcoal, 0.29), fabric, rounded)
 		add("Head", "Swept Hair", vector(1.06, 0.41, 0.96), vector(0.10, 0.43, 0.08), rgb(71, 53, 41), fabric, rounded, -0.21)
