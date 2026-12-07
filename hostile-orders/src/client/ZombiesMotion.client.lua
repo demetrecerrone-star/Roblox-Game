@@ -1,8 +1,10 @@
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local InfectedAppearance = require(script.Parent.InfectedAppearance)
 
 local animationStep = 1 / 24
 local distanceLimitSquared = 126 * 126
+local dressDistanceSquared, undressDistanceSquared = 72 * 72, 88 * 88
 local identity = CFrame.identity
 local rigs = {}
 local moveParts, moveFrames = {}, {}
@@ -12,9 +14,9 @@ local function motion(frequency, legSwing, armSwing, reach, lean, sway, attack)
 end
 
 local motions = {
-	drifter = motion(1.00, 0.31, 0.20, 0.24, -0.06, 0.065, 0.44),
+	drifter = motion(1.00, 0.31, 0.20, 0.31, -0.11, 0.065, 0.44),
 	runner = motion(1.68, 0.38, 0.31, 0.13, -0.12, 0.027, 0.49),
-	crawler = motion(1.18, 0.34, 0.36, 0.34, -0.16, 0.09, 0.50),
+	crawler = motion(1.18, 0.34, 0.36, 0.46, -0.26, 0.09, 0.50),
 	bulwark = motion(0.73, 0.20, 0.12, 0.28, -0.02, 0.022, 0.40),
 	shrieker = motion(1.30, 0.27, 0.23, 0.19, -0.01, 0.079, 0.44),
 	hazard = motion(0.92, 0.25, 0.16, 0.25, -0.046, 0.10, 0.37),
@@ -27,6 +29,13 @@ local posedParts = {
 	["Left Arm"] = true, ["Right Arm"] = true,
 	["Left Leg"] = true, ["Right Leg"] = true,
 }
+
+local function clearAppearance(rig)
+	if rig.appearance then
+		rig.appearance.folder:Destroy()
+		rig.appearance = nil
+	end
+end
 
 local function watch(item)
 	if item:IsA("Model") then
@@ -41,9 +50,11 @@ end
 
 Workspace.DescendantAdded:Connect(watch)
 Workspace.DescendantRemoving:Connect(function(item)
-	if rigs[item] then
+	local removed = rigs[item]
+	if removed then
 		rigs[item] = nil
-	elseif rigs[item.Parent] then
+		task.defer(clearAppearance, removed)
+	elseif item:IsA("BasePart") and rigs[item.Parent] then
 		rigs[item.Parent].dirty = true
 	end
 end)
@@ -52,6 +63,7 @@ for _, descendant in Workspace:GetDescendants() do
 end
 
 local function findJoints(model, rig)
+	clearAppearance(rig)
 	local updated = {}
 	for _, child in model:GetChildren() do
 		if posedParts[child.Name] and child:IsA("BasePart") then
@@ -80,11 +92,12 @@ local function limbGoal(name, joint, shape, gait, reach, brace, strike, flinch, 
 		local bend = lean + 0.065 * brace - 0.072 * strike + 0.055 * flinch
 		return CFrame.new(0, bob, 0) * CFrame.Angles(bend, 0, roll)
 	elseif name == "Head" then
-		return CFrame.new(0, bob * 0.55, 0) * CFrame.Angles(-0.045 * brace + 0.08 * strike + 0.09 * flinch, 0, -roll)
+		return CFrame.new(0, bob * 0.55, 0)
+			* CFrame.Angles(0.035 - 0.045 * brace + 0.08 * strike + 0.09 * flinch, 0, shape.sway * 1.55 - roll)
 	end
 	local side = string.sub(name, 1, 4) == "Left" and -1 or 1
 	if string.sub(name, -3) == "Arm" then
-		local pitch = reach + gait * shape.armSwing * side + shape.attack * strike - 0.22 * brace
+		local pitch = reach + side * (gait * shape.armSwing + shape.sway * 1.3) + shape.attack * strike - 0.22 * brace
 		local armsApart = side * (0.034 + 0.19 * brace + 0.12 * flinch + (crawler and 0.14 or 0))
 		return swing(joint.pivotY, math.clamp(pitch, -0.51, 0.72), armsApart)
 	end
@@ -124,13 +137,22 @@ local function move(rig, anchor, name, started, finished, speed, now, delta)
 	end
 
 	local alpha = 1 - math.exp(-delta * (name == "Strike" and 24 or 16))
+	local details = rig.appearance and rig.appearance.byJoint
 	for partName, joint in pairs(rig.joints) do
 		if joint.part.Parent then
 			local goal = limbGoal(partName, joint, shape, gait, reach, brace, strike, flinch, lean, roll, bob, rig.kind == "crawler")
 			joint.offset = joint.offset:Lerp(goal, alpha)
-			table.insert(moveParts, joint.part)
 			local torsoBound = partName == "Torso" or partName == "Shell"
-			table.insert(moveFrames, anchor * (if torsoBound then joint.offset * joint.rest else joint.rest * joint.offset))
+			local frame = anchor * (if torsoBound then joint.offset * joint.rest else joint.rest * joint.offset)
+			table.insert(moveParts, joint.part)
+			table.insert(moveFrames, frame)
+			local pieces = details and details[partName]
+			if pieces then
+				for _, piece in ipairs(pieces) do
+					table.insert(moveParts, piece.part)
+					table.insert(moveFrames, frame * piece.rest)
+				end
+			end
 		end
 	end
 end
@@ -165,7 +187,13 @@ RunService.Heartbeat:Connect(function(delta)
 		rig.health = health
 		local anchor = pivot.CFrame
 		local distance = anchor.Position - camera.CFrame.Position
-		if distance:Dot(distance) > distanceLimitSquared then
+		local distanceSquared = distance:Dot(distance)
+		if distanceSquared > undressDistanceSquared then
+			clearAppearance(rig)
+		elseif distanceSquared <= dressDistanceSquared and not rig.appearance then
+			rig.appearance = InfectedAppearance.open(model, rig.joints, rig.kind)
+		end
+		if distanceSquared > distanceLimitSquared then
 			if rig.visible then
 				for _, joint in pairs(rig.joints) do
 					if joint.part.Parent then

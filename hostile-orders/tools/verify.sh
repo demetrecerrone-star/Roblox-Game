@@ -34,7 +34,7 @@ assert {
                  "CampaignWorld", "CampaignActors", "CampaignCast", "CampaignCinematics", "CampaignGuidance", "SettingsRules", "CamouflageCatalog",
                  "TitleMenu", "LobbyMenu", "SettingsPanel", "SettingsController", "TouchLayout", "OperatorAppearance", "ChallengeRules", "AudioCatalog", "GameplayLook",
                  "WeaponActions", "WeaponSights", "RangePanel", "ResponsiveLayout", "TouchHudEditor", "DeploymentClasses", "MatchResults", "Scoreboard", "ZombiesCrossRules", "ZombiesCrossService",
-                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud")
+                 "ZombiesReconnect", "ZombiesReconnectRules", "ZombiesReconnectService", "ZombiesLore", "ZombiesLoreCatalog", "ZombiesRecords", "ZombiesCombatHud", "InfectedAppearance")
 } <= items
 print("Place XML contains the expected scripts and modules.")
 PY

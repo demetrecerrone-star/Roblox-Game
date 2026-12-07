@@ -15,7 +15,10 @@ local function signal()
 end
 local function instance(class)
 	local item = fixture.newInstance(class)
-	function item:IsA(name) return self.ClassName == name or (name == 'BasePart' and self.ClassName == 'Part') end
+	function item:IsA(name)
+		return self.ClassName == name or (name == 'BasePart'
+			and (class == 'Part' or class == 'WedgePart' or class == 'CornerWedgePart'))
+	end
 	function item:GetAttribute(name) return self.Attributes[name] end
 	function item:GetChildren() return self.Children end
 	function item:GetDescendants()
@@ -38,11 +41,21 @@ local function instance(class)
 		for _, child in self.Children do if child.Name == name then return child end end
 		return nil
 	end
+	function item:Destroy()
+		for index = #self.Children, 1, -1 do self.Children[index]:Destroy() end
+		if self.Parent then
+			local index = table.find(self.Parent.Children, self)
+			if index then table.remove(self.Parent.Children, index) end
+			self.Parent = nil
+		end
+		self.Destroyed = true
+	end
 	return item
 end
 local world = instance('Workspace')
 world.Now = 100
 world.DescendantAdded, world.DescendantRemoving = signal(), signal()
+local raycastParts = world.Raycast
 function world:Raycast() return if self.blocked then {} else nil end
 local mobs = instance('Folder')
 mobs.Parent = world
@@ -57,8 +70,21 @@ for index, entry in Catalog.Enemies do
 	actors[entry.id] = actor
 	local model = actor.model
 	assert(model:GetAttribute('InfectedPose') == 'Idle')
+	assert(model.ModelStreamingMode == roblox.Enum.ModelStreamingMode.Atomic)
 	assert(model.PrimaryPart.Name == 'PoseAnchor' and model.PrimaryPart.Transparency == 1 and not model.PrimaryPart.CanQuery)
-	assert(model:FindFirstChild('Head').CanQuery and model:FindFirstChild('Torso').CanQuery)
+	local head, torso = assert(model:FindFirstChild('Head')), assert(model:FindFirstChild('Torso'))
+	assert(head.CanQuery and torso.CanQuery)
+	local scale = if entry.id == 'containment_brute' then 1.56 elseif entry.id == 'crawler' then 0.65 else 1
+	assert(head.Shape == roblox.Enum.PartType.Ball and head.Size == Vector3.new(1.25, 1.4, 1.25) * scale)
+	assert(torso.Size == Vector3.new(2.05, 2.15, 1.1) * scale)
+	local ray = { FilterDescendantsInstances = { model } }
+	local function aimAt(part)
+		local approach = part.CFrame.LookVector * 5
+		return raycastParts(world, part.CFrame.Position + approach, -approach * 2, ray)
+	end
+	assert(aimAt(head).Instance == head, entry.name .. ' face must resolve to the Head hit region')
+	local chestHit = aimAt(torso).Instance
+	assert(chestHit == torso or chestHit == model:FindFirstChild('Shell'), entry.name .. ' chest must resolve to its body hit region')
 	local coreParts = 0
 	for _, part in model:GetChildren() do
 		if part:IsA('BasePart') then
@@ -103,23 +129,38 @@ assert(brute.model:GetAttribute('InfectedPose') == 'Stagger')
 
 local original = getfenv()
 local heartbeat = signal()
-world.CurrentCamera = { CFrame = CFrame.identity }
+local deferred = {}
+world.CurrentCamera = { CFrame = CFrame.new(6, 0, 0) }
 local batched = 0
-local moved = 0
+local coreMoved, costumeMoved = 0, 0
 function world:BulkMoveTo(parts, frames, mode)
 	assert(mode == roblox.Enum.BulkMoveMode.FireCFrameChanged and #parts == #frames)
 	batched += 1
-	moved = #parts
+	coreMoved, costumeMoved = 0, 0
 	for index, part in parts do
 		assert(part.Name ~= 'PoseAnchor' and part.Anchored)
+		if part.Parent.Name == 'InfectedAppearance' then
+			costumeMoved += 1
+		else
+			coreMoved += 1
+		end
 		part.CFrame = frames[index]
 	end
 end
-local motionScript = luau.load(fs.readFile('src/client/ZombiesMotion.client.lua'))
-setfenv(motionScript, setmetatable({
+local environment = setmetatable({
 	game = { GetService = function(_, name) return if name == 'Workspace' then world else { Heartbeat = heartbeat } end },
-}, { __index = function(_, key) return roblox[key] or original[key] end }))
-motionScript()
+	Instance = { new = instance },
+	script = { Parent = { InfectedAppearance = 'InfectedAppearance' } },
+	task = { defer = function(callback, argument)
+		table.insert(deferred, function() callback(argument) end)
+	end },
+}, { __index = function(_, key) return roblox[key] or original[key] end })
+local function loadClient(name)
+	local chunk = luau.load(fs.readFile('src/client/' .. name .. '.lua'))
+	return setfenv(chunk, environment)()
+end
+environment.require = loadClient
+loadClient('ZombiesMotion.client')
 
 for _, actor in pairs(actors) do
 	local model = actor.model
@@ -131,7 +172,37 @@ world.Now = 100.52
 heartbeat:Fire(0.024)
 assert(batched == 0, 'Motion exceeded the budgeted cadence')
 heartbeat:Fire(0.026)
-assert(batched == 1 and moved == 50)
+assert(batched == 1 and coreMoved == 50)
+local uniqueCostumePieces = {
+	drifter = 'Torn Work Shirt',
+	runner = 'Track Shoulder Stripe',
+	crawler = 'Ripped Coverall',
+	bulwark = 'Riot Shoulder Left',
+	shrieker = 'Split Collar',
+	hazard = 'Breathing Pack',
+	stalker = 'Torn Cowl',
+	containment_brute = 'Containment Collar',
+}
+local costumeParts = 0
+for id, actor in actors do
+	local costume = assert(actor.model:FindFirstChild('InfectedAppearance'), id .. ' did not get a nearby costume')
+	assert(costume:FindFirstChild(uniqueCostumePieces[id]), id .. ' is missing its recognizable costume piece')
+	local count = 0
+	for _, part in costume:GetDescendants() do
+		if part:IsA('BasePart') then
+			count += 1
+			assert(part.Anchored and not part.CanQuery and not part.CanTouch and not part.CanCollide and not part.CastShadow,
+				'Costume pieces must be visual only')
+		end
+	end
+	assert(count >= 4 and count <= 23, id .. ' exceeded the costume part budget')
+	costumeParts += count
+	local head = actor.model:FindFirstChild('Head')
+	local approach = head.CFrame.LookVector * 5
+	local hit = raycastParts(world, head.CFrame.Position + approach, -approach * 2, { FilterDescendantsInstances = { actor.model } })
+	assert(hit and hit.Instance == head, 'A nearby costume must not intercept a headshot')
+end
+assert(costumeMoved == costumeParts, 'Nearby costumes must share the existing animation batch')
 local drifterPivot = drifter.model.PrimaryPart.CFrame
 local leg = drifter.model:FindFirstChild('Right Leg')
 local crawler = actors.crawler.model
@@ -139,20 +210,66 @@ local crawlerArm = crawler:FindFirstChild('Left Arm')
 assert(leg.CFrame ~= drifterPivot * leg:GetAttribute('InfectedRest'))
 assert(crawlerArm.CFrame ~= crawler.PrimaryPart.CFrame * crawlerArm:GetAttribute('InfectedRest'))
 assert((crawler:FindFirstChild('Head').CFrame.Position - (crawler.PrimaryPart.CFrame * crawler:FindFirstChild('Head'):GetAttribute('InfectedRest')).Position).Magnitude < 0.075)
+local drifterCostume = assert(drifter.model:FindFirstChild('InfectedAppearance'))
+local linkedPieces = {
+	{ 'Eye Hollow Left', 'Head' },
+	{ 'Torn Work Shirt', 'Torso' },
+	{ 'Hand Left', 'Left Arm' },
+	{ 'Boot Left', 'Left Leg' },
+}
+local sockets = {}
+for _, pair in linkedPieces do
+	local item = assert(drifterCostume:FindFirstChild(pair[1]), pair[1])
+	local joint = assert(drifter.model:FindFirstChild(pair[2]), pair[2])
+	table.insert(sockets, { item, joint, joint.CFrame:ToObjectSpace(item.CFrame) })
+end
 local firstLeg = leg.CFrame
 world.Now += 0.13
 heartbeat:Fire(0.07)
 assert(leg.CFrame ~= firstLeg and drifter.model.PrimaryPart.CFrame == drifterPivot)
+local function assertAttached()
+	for _, socket in sockets do
+		local item, joint, expected = table.unpack(socket)
+		local relative = joint.CFrame:ToObjectSpace(item.CFrame)
+		assert((relative.Position - expected.Position).Magnitude < 0.0003
+			and relative.LookVector:Dot(expected.LookVector) > 0.9999
+			and relative.UpVector:Dot(expected.UpVector) > 0.9999, item.Name .. ' detaches in motion')
+	end
+end
+assertAttached()
+drifterPivot = CFrame.new(drifterPivot.Position + Vector3.new(1.5, 0, -2.7)) * CFrame.Angles(0, math.rad(32), 0)
+drifter.model:PivotTo(drifterPivot)
+world.Now += 0.06
+heartbeat:Fire(0.07)
+assertAttached()
 local torso = drifter.model:FindFirstChild('Torso')
 local beforeHit = torso.CFrame
 world.Now += 0.06
 drifter.model:SetAttribute('Health', 95)
 heartbeat:Fire(0.07)
 assert(torso.CFrame ~= beforeHit and (torso.CFrame.Position - drifterPivot.Position).Magnitude < 0.11)
+local function cameraDistance(studs)
+	world.CurrentCamera.CFrame = CFrame.new(drifterPivot.Position - Vector3.xAxis * studs)
+	world.Now += 0.05
+	heartbeat:Fire(0.05)
+	return drifter.model:FindFirstChild('InfectedAppearance')
+end
+assert(cameraDistance(74) == drifterCostume, 'Retain nearby detail when crossing the attach boundary')
+assert(not cameraDistance(89) and drifterCostume.Destroyed, 'Release cosmetic detail beyond the detach boundary')
+assert(not cameraDistance(74), 'Avoid rebuilding cosmetic detail within the hysteresis band')
+local rebuilt = cameraDistance(70)
+assert(rebuilt and rebuilt ~= drifterCostume, 'Rebuild detail as the infected approaches again')
 world.CurrentCamera.CFrame = CFrame.new(300, 0, 0)
 heartbeat:Fire(0.05)
 assert(leg.CFrame == drifterPivot * leg:GetAttribute('InfectedRest'))
+assert(not drifter.model:FindFirstChild('InfectedAppearance') and costumeMoved == 0)
 local culledAt = batched
 heartbeat:Fire(0.05)
 assert(batched == culledAt, 'Culled rigs kept updating')
-print('Infected motion passed: eight silhouettes, preserved hit regions and attack timing, crawler and boss poses, distance and cadence budgets')
+local streamedCostume = assert(cameraDistance(70))
+world.DescendantRemoving:Fire(drifter.model)
+drifter.model.Parent = nil
+assert(#deferred == 1 and not streamedCostume.Destroyed)
+deferred[1]()
+assert(streamedCostume.Destroyed and not cameraDistance(70), 'Streamed-out rigs must release their local costumes')
+print('Infected motion passed: eight costumes, visual-only geometry, pose attachment, hit regions, attack timing, distance and cadence budgets')

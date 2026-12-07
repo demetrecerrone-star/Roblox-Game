@@ -3,15 +3,18 @@ local Workspace = game:GetService("Workspace")
 
 local Infected = {}
 
-local colors = {
-	drifter = Color3.fromRGB(111, 130, 111),
-	runner = Color3.fromRGB(159, 133, 103),
-	crawler = Color3.fromRGB(103, 116, 123),
-	bulwark = Color3.fromRGB(103, 122, 141),
-	shrieker = Color3.fromRGB(148, 157, 107),
-	hazard = Color3.fromRGB(184, 131, 66),
-	stalker = Color3.fromRGB(139, 112, 135),
-	containment_brute = Color3.fromRGB(121, 106, 93),
+local rgb = Color3.fromRGB
+local fabric = Enum.Material.Fabric
+local skinMaterial = Enum.Material.Plastic
+local palettes = {
+	drifter = { skin = rgb(153, 154, 128), coat = rgb(72, 87, 78), trousers = rgb(61, 65, 62) },
+	runner = { skin = rgb(165, 145, 120), coat = rgb(121, 77, 61), trousers = rgb(62, 60, 59) },
+	crawler = { skin = rgb(131, 147, 141), coat = rgb(72, 87, 93), trousers = rgb(65, 74, 78) },
+	bulwark = { skin = rgb(149, 147, 126), coat = rgb(64, 71, 79), trousers = rgb(66, 71, 77), plate = rgb(86, 96, 104) },
+	shrieker = { skin = rgb(175, 174, 140), coat = rgb(119, 132, 113), trousers = rgb(74, 89, 78) },
+	hazard = { skin = rgb(153, 152, 131), coat = rgb(156, 116, 57), trousers = rgb(127, 94, 58) },
+	stalker = { skin = rgb(145, 137, 135), coat = rgb(68, 61, 72), trousers = rgb(55, 53, 63) },
+	containment_brute = { skin = rgb(154, 143, 124), coat = rgb(74, 75, 67), trousers = rgb(65, 63, 56), plate = rgb(93, 91, 78) },
 }
 
 local function pose(enemy, name, now, duration, speed)
@@ -36,7 +39,7 @@ local function approachPose(enemy, name, now, speed)
 	pose(enemy, name, now, nil, speed)
 end
 
-local function bodyPart(model, anchor, name, size, offset, color, shape)
+local function bodyPart(model, anchor, name, size, offset, color, material, shape)
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = size
@@ -46,38 +49,53 @@ local function bodyPart(model, anchor, name, size, offset, color, shape)
 	part.CanCollide = false
 	part.CanTouch = false
 	part.Color = color
-	part.Material = Enum.Material.SmoothPlastic
+	part.Material = material
 	part.Shape = shape or Enum.PartType.Block
 	part:SetAttribute("InfectedRest", rest)
 	part.Parent = model
 	return part
 end
 
+local function soften(part, scale)
+	-- Shape only the rendered surface. The original BasePart remains the hit region.
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Scale = scale
+	mesh.Parent = part
+end
+
 function Infected.spawn(parent, position, enemy, stats)
 	local model = Instance.new("Model")
 	model.Name = enemy.name
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	local size = if enemy.id == "containment_brute" then 1.56 elseif enemy.id == "crawler" then 0.65 else 1
 	local height = 3.2 * size
 	position = Vector3.new(position.X, height, position.Z)
 	local anchor = CFrame.new(position)
-	local color = colors[enemy.id]
-	local jacket = color:Lerp(Color3.fromRGB(28, 33, 34), 0.49)
-	local pivot = bodyPart(model, anchor, "PoseAnchor", Vector3.one * 0.24, Vector3.zero, jacket)
+	local look = palettes[enemy.id]
+	local sleeve = look.coat:Lerp(look.trousers, 0.22)
+	local pivot = bodyPart(model, anchor, "PoseAnchor", Vector3.one * 0.24, Vector3.zero, look.coat, fabric)
 	pivot.Transparency = 1
 	pivot.CanQuery = false
 	pivot.CastShadow = false
 	model.PrimaryPart = pivot
-	bodyPart(model, anchor, "Torso", Vector3.new(2.05, 2.15, 1.1) * size, Vector3.zero, jacket)
+	local torso = bodyPart(model, anchor, "Torso", Vector3.new(2.05, 2.15, 1.1) * size, Vector3.zero, look.coat, fabric)
+	soften(torso, Vector3.new(1.13, 1.16, 1.16))
 	bodyPart(model, anchor, "Head", Vector3.new(1.25, 1.4, 1.25) * size, Vector3.new(0, 1.64, -0.06) * size,
-		color, Enum.PartType.Ball)
-	bodyPart(model, anchor, "Left Arm", Vector3.new(0.56, 2.0, 0.69) * size, Vector3.new(-1.25, 0, -0.12) * size, color)
-	bodyPart(model, anchor, "Right Arm", Vector3.new(0.56, 2.0, 0.69) * size, Vector3.new(1.25, 0, -0.12) * size, color)
-	bodyPart(model, anchor, "Left Leg", Vector3.new(0.78, 1.95, 0.9) * size,
-		Vector3.new(-0.53, -1.96, 0) * size, jacket)
-	bodyPart(model, anchor, "Right Leg", Vector3.new(0.78, 1.95, 0.9) * size,
-		Vector3.new(0.53, -1.96, 0) * size, jacket)
-	if enemy.id == "bulwark" or enemy.id == "containment_brute" then
-		bodyPart(model, anchor, "Shell", Vector3.new(2.3, 1.5, 0.4) * size, Vector3.new(0, 0.05, -0.61) * size, color)
+		look.skin, skinMaterial, Enum.PartType.Ball)
+	for _, side in ipairs({ "Left", "Right" }) do
+		local direction = if side == "Left" then -1 else 1
+		local arm = bodyPart(model, anchor, side .. " Arm", Vector3.new(0.56, 2, 0.69) * size,
+			Vector3.new(direction * 1.25, 0, -0.12) * size, sleeve, fabric)
+		local leg = bodyPart(model, anchor, side .. " Leg", Vector3.new(0.78, 1.95, 0.9) * size,
+			Vector3.new(direction * 0.53, -1.96, 0) * size, look.trousers, fabric)
+		soften(arm, Vector3.new(1.12, 1.24, 1.05))
+		soften(leg, Vector3.new(1.11, 1.35, 1.01))
+	end
+	if look.plate then
+		local plate = bodyPart(model, anchor, "Shell", Vector3.new(2.3, 1.5, 0.4) * size, Vector3.new(0, 0.05, -0.61) * size,
+			look.plate, skinMaterial)
+		soften(plate, Vector3.new(1.06, 1.13, 1.19))
 	end
 	local highlight = Instance.new("Highlight")
 	highlight.FillColor = Color3.fromRGB(217, 143, 66)
