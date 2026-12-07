@@ -107,13 +107,22 @@ setfenv(scriptChunk, setmetatable({
 scriptChunk()
 
 local remaining = table.clone(catalog.clips)
+for category, clip in catalog.rangeShots do
+	remaining["range_" .. category] = clip
+end
+local previews = {}
 for _, sound in preloadedSounds do
 	local key = sound.Name:match("^HostileOrders_(.+)$")
 	local clip = key and remaining[key]
 	assert(clip and sound.SoundId == "rbxassetid://" .. clip.id, "Unexpected asset in audio preload")
+	local category = key:match("^range_(.+)$")
+	if category then
+		previews[category] = sound
+		sound.IsLoaded = category ~= "shotgun"
+	end
 	remaining[key] = nil
 end
-assert(next(remaining) == nil, "An approved cue missed the audio preload")
+assert(next(remaining) == nil, "An audio cue missed the preload")
 assert(instances[1].Name == "HostileOrdersEffects" and math.abs(instances[1].Volume - 0.2) < 0.001)
 assert(instances[2].Name == "HostileOrdersMusic" and instances[2].Volume == 0.5)
 assert(#played == 1 and played[1].Name == "HostileOrders_staging" and played[1].Looped)
@@ -208,4 +217,35 @@ assertCue(12, "confirm")
 matchState:SetAttribute("Phase", "Results")
 assertCue(13, "round")
 
-print("Audio client mock passed all eight asset routes, mix levels, staging, bounded positional playback, scoped decoy reports, Hardcore feedback and disconnect cleanup")
+player:SetAttribute("InRange", true)
+local character = player.Character
+local function expectShot(category, pulse, sound)
+	character:SetAttribute("WeaponCategory", category)
+	local previous = #played
+	character:SetAttribute("ShotPulse", pulse)
+	assert(#played == previous + 1)
+	local fired = played[#played]
+	assert(fired.TimePosition == 0 and fired.SoundGroup == instances[1] and fired.Parent == services.SoundService)
+	if sound then
+		assert(fired == sound, "Incorrect Creator Store preview")
+	else
+		assert(fired.Name == "HostileOrders_shot", "The standard shot did not play")
+	end
+end
+expectShot("ar", 1, previews.ar)
+previews.ar.TimePosition = 0.2
+expectShot("ar", 2, previews.ar)
+expectShot("pistol", 3, previews.pistol)
+catalog.clips.heavy.granted = false
+expectShot("shotgun", 4)
+previews.shotgun.IsLoaded = true
+expectShot("shotgun", 5, previews.shotgun)
+expectShot("smg", 6)
+player:SetAttribute("InCampaign", true)
+player:SetAttribute("InRange", false)
+for _, preview in previews do
+	assert(not preview.IsPlaying, "A preview continued playing after leaving the range")
+end
+expectShot("ar", 7)
+
+print("Audio client mock passed session routing, Creator Store previews and fallback, mixing, positional playback, decoys, Hardcore feedback, and disconnect cleanup")

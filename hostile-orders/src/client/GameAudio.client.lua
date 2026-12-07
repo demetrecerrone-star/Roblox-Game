@@ -76,8 +76,7 @@ RunService.Heartbeat:Connect(function(delta)
 	end
 end)
 
-local function makeSound(key, parent)
-	local clip = catalog.clips[key]
+local function makeSound(key, clip, parent)
 	local sound = Instance.new("Sound")
 	sound.Name = "HostileOrders_" .. key
 	sound.SoundId = "rbxassetid://" .. clip.id
@@ -95,10 +94,16 @@ local localVoices = {}
 local preload = {}
 for key, clip in catalog.clips do
 	if clip.granted then
-		local sound = makeSound(key, SoundService)
+		local sound = makeSound(key, clip, SoundService)
 		localVoices[key] = { cursor = 1, sound }
 		table.insert(preload, sound)
 	end
+end
+local rangeShots = {}
+for category, clip in catalog.rangeShots do
+	local sound = makeSound("range_" .. category, clip, SoundService)
+	rangeShots[category] = sound
+	table.insert(preload, sound)
 end
 if #preload > 0 then
 	task.spawn(function()
@@ -107,7 +112,8 @@ if #preload > 0 then
 end
 
 local function play(key, parent, voices)
-	if not catalog.clips[key].granted then
+	local clip = catalog.clips[key]
+	if not clip.granted then
 		return
 	end
 	local pair = voices[key]
@@ -118,7 +124,7 @@ local function play(key, parent, voices)
 	local index = pair.cursor
 	local sound = pair[index]
 	if not sound or sound.Parent ~= parent then
-		sound = makeSound(key, parent)
+		sound = makeSound(key, clip, parent)
 		pair[index] = sound
 	end
 	sound.TimePosition = 0
@@ -196,7 +202,15 @@ local function watchPlayer(source)
 			table.insert(characterConnections, character:GetAttributeChangedSignal(attribute):Connect(callback))
 		end
 		listen("ShotPulse", function()
-			emit(catalog.shotClip(character:GetAttribute("WeaponCategory")))
+			local category = character:GetAttribute("WeaponCategory")
+			local preview = rangeShots[category]
+			if private and source.Character == character and preview and preview.IsLoaded
+				and catalog.activity(player, matchState) == "Range" then
+				preview.TimePosition = 0
+				preview:Play()
+				return
+			end
+			emit(catalog.shotClip(category))
 		end)
 		listen("Reloading", function()
 			if character:GetAttribute("Reloading") == true then
@@ -248,12 +262,20 @@ for _, other in Players:GetPlayers() do
 	observe(other)
 end
 
-local function updateStaging()
+local function updateActivityAudio()
+	local activity = catalog.activity(player, matchState)
+	if activity ~= "Range" then
+		for _, sound in rangeShots do
+			if sound.IsPlaying then
+				sound:Stop()
+			end
+		end
+	end
 	local staging = localVoices.staging and localVoices.staging[1]
 	if not staging then
 		return
 	end
-	if catalog.activity(player, matchState) == "Lobby" then
+	if activity == "Lobby" then
 		if not staging.IsPlaying then
 			staging:Play()
 		end
@@ -263,9 +285,9 @@ local function updateStaging()
 end
 
 for _, attribute in { "InMatch", "InCampaign", "InRange", "ZombiesActive" } do
-	player:GetAttributeChangedSignal(attribute):Connect(updateStaging)
+	player:GetAttributeChangedSignal(attribute):Connect(updateActivityAudio)
 end
-updateStaging()
+updateActivityAudio()
 
 matchState:GetAttributeChangedSignal("Phase"):Connect(function()
 	local activity, phase = catalog.activity(player, matchState)

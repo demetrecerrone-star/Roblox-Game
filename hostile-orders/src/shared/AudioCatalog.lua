@@ -11,6 +11,13 @@ AudioCatalog.clips = {
 	staging = { id = "92537119163750", volume = 0.30, looped = true },
 }
 
+-- Creator Store clips for the Firing Range audition. The client checks each asset's load status.
+AudioCatalog.rangeShots = {
+	ar = { id = "9113178500", volume = 0.46 }, -- Assault Rifle 3 (SFX)
+	pistol = { id = "2811598570", volume = 0.40 }, -- Gun Shot
+	shotgun = { id = "121022761205538", volume = 0.52 }, -- Remington-870 Fire
+}
+
 local heavyCategories = { shotgun = true, launcher = true, lmg = true, sniper = true }
 
 function AudioCatalog.shotClip(category)
