@@ -132,6 +132,13 @@ local function architecture(parent, origin, zone, palette)
 				plot("PierPost", side * (sideEdge - 2), 13, -4, 3.4, 12, 3.4, base, Enum.Material.Metal, false)
 			end
 		end
+		if zone.name == "Freight Stacks" then
+			plot("Freight Control Desk", 0, -10, 1.25, 3.5, 2.5, 2.15, base, Enum.Material.Metal, true)
+			plot("Freight Control Display", 0, -9.62, 3.03, 2.45, 0.95, 0.24, accent, Enum.Material.Neon, false)
+			for _, side in {-1, 1} do
+				plot("Freight Pallet Cover", side * 6.7, 0, 1.35, 4.15, 2.7, 3.15, light, Enum.Material.WoodPlanks, true)
+			end
+		end
 		if style == "freight" then
 			plot("OverheadCargoFrame", 0, 10, 15.2, zone.sideSize - 8, 1.8, 1.3, accent, Enum.Material.Metal, false)
 			for _, side in {-1, 1} do

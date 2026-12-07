@@ -14,7 +14,7 @@ end
 
 local chapters = {
 	{ -- Contract Day
-		Opening = scene("Dockside briefing", {-0.8, 0, 3.1}, {-10, -14, 8.3}, {2.1, 1.6, -0.75}, 63,
+		Opening = scene("Missing freight", {-0.8, 0, 3.1}, {-10, -14, 8.3}, {2.1, 1.6, -0.75}, 63,
 			{"pair", "reverse", "speaker", "pair"}),
 		Ending = scene("Withdrawal order", {1, 2, -3.1}, {10.5, -12, 6.8}, {-2, 1.2, -0.6}, 60,
 			{"speaker", "reverse", "pair", "hold"}),
@@ -156,7 +156,7 @@ function Cinematics.build(number, phase, operator, lines)
 			to = shift(establishing, definition.drift),
 			focus = group,
 			fov = definition.lens,
-			duration = if phase == "Opening" then 2.55 else 2.2,
+			duration = if phase == "Opening" and number ~= 1 then 2.55 else 2.2,
 		},
 	}
 	for index, line in lines do

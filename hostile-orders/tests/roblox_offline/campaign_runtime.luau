@@ -482,14 +482,24 @@ for number, mission in Catalog.Missions do
 			advance(6)
 			perform(owner, "Finish escort")
 		elseif objective.kind == "defend" or objective.kind == "survive" then
-			local starter = assert(findPrompt(owner, "Begin"))
+			local details = objective.encounter
+			local action = if details then details.action else "Begin"
+			local starter = assert(findPrompt(owner, action))
 			checkWaypoint(owner, starter)
 			local startPosition = starter.Parent.Position
-			perform(owner, "Begin")
+			if number == 1 then
+				assert(starter.ObjectText == "Freight terminal" and action == "Start backup")
+				assert(stageFor(owner):FindFirstChild("Vega"), "Vega must be present at the terminal")
+				starter.Triggered:Fire(outsider)
+				assert(starter.Parent ~= nil, "A different session started the freight defense")
+			end
+			perform(owner, action)
 			assert((owner:GetAttribute("CampaignWaypoint") - startPosition).Magnitude >= 9, "An active encounter must guide players to its area")
 			advance(0)
-			local count = if objective.kind == "defend" then 3 else 4
-			assert(owner:GetAttribute("CampaignObjective") == string.format("Hold the area · 20s · %d guards", count),
+			local count = if details then details.guards elseif objective.kind == "defend" then 3 else 4
+			local holdStatus = if details then details.status else "Hold the area"
+			local holdSeconds = if details then details.seconds else 20
+			assert(owner:GetAttribute("CampaignObjective") == string.format("%s · %ds · %d guards", holdStatus, holdSeconds, count),
 				"An active encounter must show the hold timer and remaining guards")
 			local combatants = {}
 			for _, item in stageFor(owner):GetChildren() do
@@ -508,7 +518,7 @@ for number, mission in Catalog.Missions do
 					local hit, killed = Campaign.damageTarget(owner, guard, 55)
 					assert(hit and killed and not Campaign.canDamageTarget(owner, guard) and guard.Destroyed)
 					hostileKills += 1
-					if guardIndex == 2 then
+					if guardIndex == count - 1 then
 						advance(0.2)
 						assert(owner:GetAttribute("CampaignObjective"):find(" · 1 guard", 1, true))
 					end
@@ -630,7 +640,7 @@ for number, mission in Catalog.Missions do
 	end
 end
 
-assert(completedObjectives == 47 and hostileKills == 3 and restarted == 5 and saves > 80)
+assert(completedObjectives == 47 and hostileKills == 5 and restarted == 5 and saves > 80)
 assert(stored[31].rewards["calling_card.contract_day"])
 assert(stored[31].rewards["emblem.hostile_orders_completion"] and stored[31].rewards["cosmetic.hostile_orders_completion"])
 assert(Campaign.start(owner, 1, "Hardcore", spawn))

@@ -22,27 +22,30 @@ local missions = {
 		title = "Contract Day",
 		operator = "Mason",
 		setting = "Black Harbor",
-		briefing = "Complete the equipment check and investigate the missing freight record at Black Harbor.",
-		outcome = "Rookwell received a withdrawal order before the shipment investigation was complete. Vega retained both versions of the record.",
+		briefing = "A container vanished from Bay Four. Recover the original dispatch record before the terminal is wiped.",
+		outcome = "The original dispatch survived. Command ordered Rookwell off the wharf before Vega reported what the team had found.",
 		objectives = {
-			{ "interact", "Check equipment at the training station" },
-			{ "interact", "Inspect the shipment terminal" },
-			{ "collect", "Recover the dispatch record" },
-			{ "reach", "Regroup with the team" },
+			{ "interact", "Check your kit at the dockside station" },
+			{ "defend", "Start the backup at the freight terminal", nil, {
+				station = "Freight terminal", action = "Start backup", support = "Vega",
+				status = "Hold while Vega copies the log", seconds = 14, guards = 2,
+			} },
+			{ "collect", "Recover the original dispatch from the office" },
+			{ "reach", "Meet Vega on the east wharf" },
 		},
 		evidence = { "Training checklist", "Shipment label", "Withdrawal order" },
 		rewards = { "calling_card.contract_day" },
 		opening = {
-			{ "Vega", "Morning, Mason. Your equipment check is ready." },
-			{ "Mason", "Let's get the team moving." },
-			{ "Vega", "The shipment terminal is reporting a missing entry." },
-			{ "Mason", "Keep a copy of everything." },
+			{ "Vega", "Bay Four's empty. The manifest says it always was." },
+			{ "Mason", "I signed that container in last night." },
+			{ "Vega", "The terminal's being wiped. I need time to copy the log." },
+			{ "Mason", "I'll cover you. Then we take the original." },
 		},
 		ending = {
-			{ "Vega", "Command wants us out immediately." },
-			{ "Mason", "Before we finish the report?" },
-			{ "Vega", "That's the order." },
-			{ "Mason", "Save both versions. Something isn't right." },
+			{ "Vega", "Command wants us off the wharf. Leave the records." },
+			{ "Mason", "You told them what we found?" },
+			{ "Vega", "I hadn't sent the report yet." },
+			{ "Mason", "Then they already knew. Keep both copies." },
 		},
 	},
 	{
@@ -345,6 +348,7 @@ for number, definition in missions do
 			kind = beat[1],
 			prompt = beat[2],
 			interactions = if beat[3] then table.freeze(beat[3]) else nil,
+			encounter = if beat[4] then table.freeze(beat[4]) else nil,
 		})
 	end
 

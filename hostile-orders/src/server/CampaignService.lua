@@ -410,15 +410,28 @@ local function escortObjective(session, stage, objective, zone)
 end
 
 local function encounter(session, stage, objective, zone)
+	local details = objective.encounter
+	local station = if details then details.station else "Encounter"
+	local action = if details then details.action else "Begin"
+	local holdInstruction = if details then details.status else "Hold the area"
+	local holdSeconds = if details then details.seconds else encounterHoldSeconds
 	local startingPoint = localPoint(session, zone, 0, -10, 1.15)
-	setWaypoint(session, startingPoint, "Start encounter")
+	local support
+	if details and details.support then
+		support = Cast.create(details.support, localPoint(session, zone, 0, -7.7, 0), startingPoint)
+		support.model.Parent = stage
+	end
+	setWaypoint(session, startingPoint, if details then station else "Start encounter")
 	local starter
-	starter = preparePrompt(session, "Encounter", "Begin", startingPoint, function()
+	starter = preparePrompt(session, station, action, startingPoint, function()
 		starter:Destroy()
+		if support then
+			Cast.cue({support}, support.name, 1)
+		end
 		setWaypoint(session, localPoint(session, zone, 0, 0, 1.15), zone.name)
 		local targets = {}
 		local actorFrame = World.frame(session.origin, zone, 0, 0, 0)
-		local targetCount = if objective.kind == "survive" then 4 else 3
+		local targetCount = if details then details.guards elseif objective.kind == "survive" then 4 else 3
 		for index = 1, targetCount do
 			local position = localPoint(session, zone, (index - (targetCount + 1) / 2) * 4.25, 10 + index * 1.7, 0)
 			local model, humanoid = actor(session, "Opposing guard", position, true)
@@ -464,12 +477,12 @@ local function encounter(session, stage, objective, zone)
 						end
 					end
 				end
-				if alive == 0 or elapsed >= encounterHoldSeconds then
+				if alive == 0 or elapsed >= holdSeconds then
 					objectiveComplete(session, objective)
 					return
 				end
-				local remaining = math.ceil(encounterHoldSeconds - elapsed)
-				local status = if inRoom then string.format("Hold the area · %ds · %d %s", remaining, alive, if alive == 1 then "guard" else "guards")
+				local remaining = math.ceil(holdSeconds - elapsed)
+				local status = if inRoom then string.format("%s · %ds · %d %s", holdInstruction, remaining, alive, if alive == 1 then "guard" else "guards")
 					else string.format("Return to the marked area · %ds left", remaining)
 				if status ~= previousObjective then
 					setObjective(session.player, status)
