@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Verify the stored key with Roblox
         env:
-          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_API_KEY: ${{ secrets.BRINEWARD_ROBLOX_API_KEY }}
         run: |
           python3 - <<'PY'
           import json
