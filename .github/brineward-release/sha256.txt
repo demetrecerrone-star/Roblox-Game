@@ -1,2 +1,2 @@
-ee7f982d7463c5298978fb12af009e95c1a87cbba68a5b20f21899a25eb2d10d
-Lanternhaven Board, Loot, and Inventory
+29c7e2c41e9638875592099ff66aa8300a1cb46d31d7a73924930268e9d88066
+Random Dungeon Chests and Difficulty
