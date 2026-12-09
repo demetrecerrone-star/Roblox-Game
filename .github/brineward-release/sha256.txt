@@ -1,2 +1,2 @@
-a0e05e58a5551f42d5dc8beee33a15968f792e4a7afa6b2ce26cc3d190164e19
-Brineward model pass
+242a667130750acd852ad0af0b70ada5f664bb54a6f336b829dd0f16c3ac9033
+Brineward dungeon and combat pass
