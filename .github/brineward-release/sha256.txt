@@ -1,2 +1,2 @@
-4fb4d0b7c3a9d632be818957249598fc12061716ee2eb01ae3a5328dea2c4bb8
-Modeled Equipment and Armor
+6ba2277c2e39e46582fc82668d41ffca7b4774b08e2b0600ce15e39d77efcc8c
+Bag and Item List
