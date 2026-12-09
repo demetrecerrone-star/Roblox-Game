@@ -65,15 +65,16 @@ jobs:
                   '-keyout', private_key, '-out', certificate,
               ], check=True, stderr=subprocess.DEVNULL)
               public_certificate = base64.b64encode(certificate.read_bytes()).decode('ascii')
-              print(f'BRINEWARD_RELEASE_CERTIFICATE={public_certificate}', flush=True)
+              for offset in range(0, len(public_certificate), 320):
+                  print(f'BRINEWARD_CERT_{offset // 320}={public_certificate[offset:offset + 320]}', flush=True)
 
               run = os.environ['GITHUB_RUN_ID']
               attempt = os.environ['GITHUB_RUN_ATTEMPT']
-              path = f'.github/brineward-release/uploads/{run}-{attempt}.cms'
+              path = f'.github/brineward-release/uploads/{run}-{attempt}.cms.b64'
               deadline = time.monotonic() + 480
               while time.monotonic() < deadline:
                   try:
-                      envelope.write_bytes(read_file(path, 'brineward'))
+                      envelope.write_bytes(base64.b64decode(read_file(path, 'brineward').strip(), validate=True))
                       break
                   except HTTPError as error:
                       if error.code not in (404, 429, 500, 502, 503, 504):
