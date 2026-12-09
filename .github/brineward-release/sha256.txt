@@ -1,2 +1,2 @@
-29c7e2c41e9638875592099ff66aa8300a1cb46d31d7a73924930268e9d88066
-Random Dungeon Chests and Difficulty
+4fb4d0b7c3a9d632be818957249598fc12061716ee2eb01ae3a5328dea2c4bb8
+Modeled Equipment and Armor
