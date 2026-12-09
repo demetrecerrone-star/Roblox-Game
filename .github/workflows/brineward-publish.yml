@@ -1,0 +1,134 @@
+name: Publish Brineward to Experience 6
+
+on:
+  push:
+    branches: [brineward]
+    paths: [.github/brineward-release/sha256.txt]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brineward-experience-6
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Receive and validate the encrypted place file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+          import time
+          from urllib.error import HTTPError
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          root = 'https://api.github.com/repos/demetrecerrone-star/Roblox-Game/contents'
+          token = os.environ['GH_TOKEN']
+
+          def read_file(path, ref):
+              request = Request(
+                  f'{root}/{path}?{urlencode({"ref": ref})}',
+                  headers={
+                      'Accept': 'application/vnd.github.raw+json',
+                      'Authorization': f'Bearer {token}',
+                      'User-Agent': 'Brineward release',
+                  },
+              )
+              with urlopen(request, timeout=20) as response:
+                  return response.read()
+
+          expected = read_file('.github/brineward-release/sha256.txt', os.environ['GITHUB_SHA'])
+          expected = expected.decode('ascii').split()[0].lower()
+          if re.fullmatch('[0-9a-f]{64}', expected) is None:
+              raise SystemExit('The release needs a SHA-256 checksum.')
+
+          with tempfile.TemporaryDirectory() as work:
+              directory = Path(work)
+              certificate = directory / 'certificate.pem'
+              private_key = directory / 'private-key.pem'
+              envelope = directory / 'place.cms'
+              subprocess.run([
+                  'openssl', 'req', '-x509', '-newkey', 'rsa:3072', '-nodes',
+                  '-subj', '/CN=Brineward release', '-days', '1',
+                  '-keyout', private_key, '-out', certificate,
+              ], check=True, stderr=subprocess.DEVNULL)
+              public_certificate = base64.b64encode(certificate.read_bytes()).decode('ascii')
+              print(f'BRINEWARD_RELEASE_CERTIFICATE={public_certificate}', flush=True)
+
+              run = os.environ['GITHUB_RUN_ID']
+              attempt = os.environ['GITHUB_RUN_ATTEMPT']
+              path = f'.github/brineward-release/uploads/{run}-{attempt}.cms'
+              deadline = time.monotonic() + 480
+              while time.monotonic() < deadline:
+                  try:
+                      envelope.write_bytes(read_file(path, 'brineward'))
+                      break
+                  except HTTPError as error:
+                      if error.code not in (404, 429, 500, 502, 503, 504):
+                          raise
+                      time.sleep(10)
+              else:
+                  raise SystemExit('The encrypted place file did not arrive before the timeout.')
+
+              place = Path(os.environ['RUNNER_TEMP']) / 'Brineward.rbxl'
+              subprocess.run([
+                  'openssl', 'cms', '-decrypt', '-binary', '-inform', 'DER',
+                  '-in', envelope, '-recip', certificate, '-inkey', private_key,
+                  '-out', place,
+              ], check=True)
+              build = place.read_bytes()
+              if not build.startswith(b'<roblox!') or hashlib.sha256(build).hexdigest() != expected:
+                  raise SystemExit('The decrypted place file does not match the release checksum.')
+              print(f'Validated Brineward place file ({len(build):,} bytes).')
+          PY
+      - name: Publish the verified place file
+        env:
+          ROBLOX_API_KEY: ${{ secrets.BRINEWARD_ROBLOX_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, response, code, message, headers, url):
+                  return None
+
+          key = os.environ['ROBLOX_API_KEY']
+          if not key:
+              raise SystemExit('The Brineward publishing secret is missing.')
+          place = Path(os.environ['RUNNER_TEMP']) / 'Brineward.rbxl'
+          request = Request(
+              'https://apis.roblox.com/universes/v1/10777927039/places/136449276432203/versions?versionType=Published',
+              headers={'x-api-key': key, 'Content-Type': 'application/octet-stream'},
+              data=place.read_bytes(),
+          )
+          try:
+              with build_opener(NoRedirect()).open(request, timeout=75) as response:
+                  result = json.load(response)
+          except HTTPError as error:
+              raise SystemExit(f'Roblox rejected the publish (HTTP {error.code}).') from None
+          finally:
+              place.unlink(missing_ok=True)
+          version = result.get('versionNumber')
+          if type(version) is not int or version < 1:
+              raise SystemExit('Roblox did not return a valid published version number.')
+          message = f'Roblox confirmed Brineward version {version} in Experience 6.'
+          print(message)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              print(message, file=summary)
+          PY
