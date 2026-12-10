@@ -1,2 +1,2 @@
-c279e362cc52260f326e3e3e3dcb655d5c05f0bddd67ec57fd7774b26a1b8c5f
-Gameplay audit fixes for saved settings, town pet controls, controller focus, side encounters and banking
+1967cad39d8e53c6b06b3e3b5c3eb696ed6a69cbe412035a13c376587e9f17d8
+Expedition Outfitter route planning and tonic reservations with Auction House appraisals
