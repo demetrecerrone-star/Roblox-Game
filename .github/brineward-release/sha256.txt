@@ -1,2 +1,2 @@
-7368fba939503f0777ad08ee3db2b7317cc76f61a168e60cbea0257041b28e51
-Animation audit fixes for rider transitions, combat companions, residents, enemies, gates and chests
+c279e362cc52260f326e3e3e3dcb655d5c05f0bddd67ec57fd7774b26a1b8c5f
+Gameplay audit fixes for saved settings, town pet controls, controller focus, side encounters and banking
