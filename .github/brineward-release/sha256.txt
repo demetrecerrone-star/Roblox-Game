@@ -1,2 +1,2 @@
-ce47261c4680eff3d571e4a8c283aa62ad403ef9610e0b0cf0865bfb6a820479
-Bag in Menu with direct LB access
+846d205a8aa0a236fac9e1c23c4b64c81eff207002df0ecb502a0b08fa6b3d39
+Open-face armor, weapon grips, Honeyback Bear, and Lanternhaven storefronts
