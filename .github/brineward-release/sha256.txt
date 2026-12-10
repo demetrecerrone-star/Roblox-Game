@@ -1,2 +1,2 @@
-047610c872efa73c3d8e1e85da827537a1f651b43f00b459ec02899daded9fd7
-Visible weapon stats in Bag and the equipped loadout
+6a17e73ece18f36fca514aac673671e25f79fca5896c9f709c82fe8c168130cc
+Spendable character stats and armor/accessory reinforcement
