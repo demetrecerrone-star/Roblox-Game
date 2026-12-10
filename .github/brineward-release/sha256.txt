@@ -1,2 +1,2 @@
-681aec8af1ba255f8ef799b01b4da31f5d904115739481b8d61e66c4855fd567
-Equipment icons and category filters for the Brineward Bag and loot lists
+98747971bdc1ce763a26a65b059c73a07915e1165564d89f15947d6ef816e273
+Inventory tier and alphabetical sorting with matching controller navigation
