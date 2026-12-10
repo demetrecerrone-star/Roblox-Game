@@ -1,2 +1,2 @@
-fc26bfe223f273a1e2409354418505033e8d2c173bc8c2d665591f141f4a9f5e
-Brineward bank or descend loot summary
+ee3242cc58bc670fc1c828caf2780257f84712df60dc033ceceeb003686a4e4c
+Brineward landscape pickup, run loot timer and Xbox menu controls
