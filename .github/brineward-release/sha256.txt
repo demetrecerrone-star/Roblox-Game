@@ -1,2 +1,2 @@
-98747971bdc1ce763a26a65b059c73a07915e1165564d89f15947d6ef816e273
-Inventory tier and alphabetical sorting with matching controller navigation
+7ce44cc5a9baf320444a4a265ba22072d1b80c303aa014158261b6e9992c6b2b
+Saved HUD text and button hints settings with clearer combat warnings
