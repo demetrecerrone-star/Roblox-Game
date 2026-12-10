@@ -1,2 +1,2 @@
-c92835e172a2f15f33aa4ec5319d36a8405ca402f9579762eec831f06f0a7b30
-HUD and controller polish, dungeon palette, and Ashen Sovereign arena details
+f9f14d97f9a6c5c00f52acee5f5ba6456618cd9d601fab19fc73b8ccfbdb88fd
+New Brineward title and compact loot presentation
