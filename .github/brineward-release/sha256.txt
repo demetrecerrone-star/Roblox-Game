@@ -1,2 +1,2 @@
-f9f14d97f9a6c5c00f52acee5f5ba6456618cd9d601fab19fc73b8ccfbdb88fd
-New Brineward title and compact loot presentation
+681aec8af1ba255f8ef799b01b4da31f5d904115739481b8d61e66c4855fd567
+Equipment icons and category filters for the Brineward Bag and loot lists
