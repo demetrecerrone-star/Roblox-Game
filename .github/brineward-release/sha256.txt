@@ -1,2 +1,2 @@
-1967cad39d8e53c6b06b3e3b5c3eb696ed6a69cbe412035a13c376587e9f17d8
-Expedition Outfitter route planning and tonic reservations with Auction House appraisals
+202f8ba8afb30ada73aa17cc9f4fc425e16cf48ce0da753ad9a7360343a5c122
+Player auctions with timed bids, persistent escrow and reclaimable refunds
