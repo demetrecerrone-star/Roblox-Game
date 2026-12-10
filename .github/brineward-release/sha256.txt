@@ -1,2 +1,2 @@
-27477fbcb6befdc9f5dbcc396cb2b725044a3726e3bcec960add4b95c8693610
-Lanternhaven layout and combat pets
+ce47261c4680eff3d571e4a8c283aa62ad403ef9610e0b0cf0865bfb6a820479
+Bag in Menu with direct LB access
