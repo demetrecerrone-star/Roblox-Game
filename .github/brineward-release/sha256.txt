@@ -1,2 +1,2 @@
-e215e1c80c2d87d54f43569294903c20b15a07715b691a1e75ba4a9a9c106af5
-Saltfen Wolf companion with existing Honeyback ownership
+7368fba939503f0777ad08ee3db2b7317cc76f61a168e60cbea0257041b28e51
+Animation audit fixes for rider transitions, combat companions, residents, enemies, gates and chests
