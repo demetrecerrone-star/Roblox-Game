@@ -1,2 +1,2 @@
-202f8ba8afb30ada73aa17cc9f4fc425e16cf48ce0da753ad9a7360343a5c122
-Player auctions with timed bids, persistent escrow and reclaimable refunds
+44182e0e4887658df4051580cac2477fcd0d9306e33aef94766a365bea2e8c8b
+Tiered dungeon chest loot and 36 new equipment pieces
