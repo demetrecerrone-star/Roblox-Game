@@ -1,0 +1,67 @@
+name: Publish Bramble and Bronze private startup hotfix
+on:
+  push:
+    branches: [bramble-bronze]
+    paths: [.github/workflows/bramble-private-startup-dec11.yml]
+permissions: {}
+concurrency:
+  group: bramble-place-78778504875186
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'demetrecerrone-star/Roblox-Game' && github.ref == 'refs/heads/bramble-bronze'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Download encrypted package and verify the exact build
+        env:
+          TRANSFER_PASSPHRASE: ${{ secrets.BRAMBLE_STARTUP_TRANSFER_DEC11 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$TRANSFER_PASSPHRASE"
+          curl -fsS --max-time 25 "https://raw.githubusercontent.com/demetrecerrone-star/Roblox-Game/$GITHUB_SHA/release/bramble-startup-dec11.rbxl.enc.b64" | base64 -d > "$RUNNER_TEMP/bramble.enc"
+          printf '%s  %s\n' bba658d318ffe366ce36f709280b28e5b211245eb148f1dff09a4cee50c598e1 "$RUNNER_TEMP/bramble.enc" | sha256sum --check --status
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:TRANSFER_PASSPHRASE -in "$RUNNER_TEMP/bramble.enc" | gzip -d > "$RUNNER_TEMP/bramble-place.rbxl"
+          printf '%s  %s\n' 8243dff72f4e888982e08f4f9bbdab779f3272bf272908cbceba85bcd42fb111 "$RUNNER_TEMP/bramble-place.rbxl" | sha256sum --check
+      - name: Publish only to Bramble and Bronze and verify Roblox receipt
+        env:
+          ROBLOX_API_KEY: ${{ secrets.BRAMBLE_BRONZE_ROBLOX_API_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$ROBLOX_API_KEY"
+          receipt="$RUNNER_TEMP/bramble-receipt.json"
+          http="$(curl -sS --max-time 45 -o "$receipt" -w '%{http_code}' -X PATCH \
+            'https://apis.roblox.com/assets/v1/assets/78778504875186' \
+            -H "x-api-key: $ROBLOX_API_KEY" \
+            --form-string 'request={"assetId":78778504875186,"assetType":"Place","published":true}' \
+            -F "fileContent=@$RUNNER_TEMP/bramble-place.rbxl;type=application/octet-stream")"
+          case "$http" in 2??) ;; *) echo "Roblox upload returned HTTP $http. No publish confirmed."; exit 1;; esac
+          python3 - "$receipt" <<'PY'
+          import json, os, re, sys, time, urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, url):
+                  return None
+          with open(sys.argv[1]) as f:
+              path = json.load(f).get('path', '')
+          if not re.fullmatch(r'operations/[A-Za-z0-9_.-]+', path):
+              raise SystemExit('Upload accepted but no valid operation receipt was returned; check Creator Dashboard before retry.')
+          req = urllib.request.Request('https://apis.roblox.com/assets/v1/' + path, headers={'x-api-key': os.environ['ROBLOX_API_KEY']})
+          opener = urllib.request.build_opener(NoRedirect())
+          for _ in range(36):
+              with opener.open(req, timeout=12) as response:
+                  data = json.load(response)
+              if data.get('done'):
+                  result = data.get('response') or {}
+                  if 'error' in data:
+                      code = data['error'].get('code')
+                      raise SystemExit(f'Roblox reported publish failure, code {code}.')
+                  if result.get('path') != 'assets/78778504875186' or result.get('isPublished') is not True or not str(result.get('revisionId')).isdigit():
+                      raise SystemExit('Roblox did not return a verified published revision; check Creator Dashboard before retry.')
+                  print('VERIFIED ROBLOX PLACE 78778504875186 PUBLISHED VERSION ' + str(result['revisionId']))
+                  break
+              time.sleep(4)
+          else:
+              raise SystemExit('Roblox is still processing; check Creator Dashboard before retry.')
+          PY
