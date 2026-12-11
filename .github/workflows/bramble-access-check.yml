@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Verify existing key scope with Roblox without publishing
         env:
-          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          ROBLOX_API_KEY: ${{ secrets.BRAMBLE_BRONZE_ROBLOX_API_KEY }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.error, urllib.request
