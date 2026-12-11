@@ -1,0 +1,49 @@
+name: Check Bramble and Bronze publishing access
+on:
+  push:
+    branches: [bramble-bronze]
+    paths: [.github/workflows/bramble-access-check.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify existing key scope with Roblox without publishing
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+          key = os.environ.get('ROBLOX_API_KEY', '').strip()
+          if not key:
+              raise SystemExit('No existing repository publishing key is available.')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          req = urllib.request.Request(
+              'https://apis.roblox.com/api-keys/v1/introspect',
+              data=json.dumps({'apiKey': key}).encode('utf-8'),
+              headers={'Content-Type': 'application/json'},
+              method='POST',
+          )
+          try:
+              with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as response:
+                  info = json.load(response)
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f'Roblox rejected the read-only check (HTTP {exc.code}).') from None
+          except (OSError, ValueError):
+              raise SystemExit('The read-only check could not reach or parse Roblox.') from None
+          if info.get('enabled') is not True or info.get('expired') is True:
+              raise SystemExit('The stored key is inactive.')
+          if any(
+              isinstance(scope, dict)
+              and scope.get('name') == 'universe'
+              and 'publish' in (scope.get('operations') or [])
+              and bool({'10777927308', '*'} & {str(v) for v in (scope.get('universeIds') or [])})
+              for scope in (info.get('scopes') or [])
+          ):
+              print('Roblox reports publish permission for Bramble and Bronze. No place upload was attempted.')
+          else:
+              raise SystemExit('The stored key does not report publish access for Bramble and Bronze.')
+          PY
